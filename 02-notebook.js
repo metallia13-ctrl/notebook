@@ -181,7 +181,7 @@ function viewNotebook(id, folderId = '') {
           </div>
         </div>
       </header>
-      ${fsecs.length > 3 ? '<input type="search" class="input search" id="secSearch" placeholder="Cerca in questa cartella…" aria-label="Cerca in questa cartella">' : ''}
+      ${fsecs.length > 0 || state.pdfs.some(p => p.notebookId === nb.id) ? '<input type="search" class="input search" id="secSearch" placeholder="Cerca in questa cartella e nei PDF del notebook…" aria-label="Cerca in questa cartella e nei PDF">' : ''}
       <div id="nbFound" hidden></div>
       <div id="nbBody">
         ${subs.length ? `<section class="nb-blk"><h2 class="sub nb-sub">Cartelle <span class="muted-inline">(${subs.length})</span></h2><div class="folder-grid">${subs.map(folderCard).join('')}</div></section>` : ''}
@@ -219,7 +219,7 @@ function viewNotebook(id, folderId = '') {
       </div>
     </header>
     ${typeof eqPrepBanner === 'function' ? eqPrepBanner(nb.id) : ''}
-    ${secs.length > 3 ? '<input type="search" class="input search" id="secSearch" placeholder="Cerca nel notebook…" aria-label="Cerca nel notebook">' : ''}
+    ${secs.length > 0 || state.pdfs.some(p => p.notebookId === nb.id) ? '<input type="search" class="input search" id="secSearch" placeholder="Cerca in tutte le sezioni e nel testo dei PDF di questo notebook…" aria-label="Cerca nel notebook e nei PDF">' : ''}
     <div id="nbFound" hidden></div>
     <div id="nbBody">
       ${topGroups(nb).length ? `<section class="nb-blk"><h2 class="sub nb-sub">Cartelle <span class="muted-inline">(${topGroups(nb).length})</span></h2><div class="folder-grid">${topGroups(nb).map(folderCard).join('')}</div></section>` : ''}
@@ -431,24 +431,34 @@ function viewNotebook(id, folderId = '') {
   });
   const search = $('#secSearch');
   if (search) {
-    // si cerca in tutto quello che sta qui dentro, a qualunque livello: cartelle per nome, sezioni per titolo e testo
+    // v4.46: cerca sia nelle cartelle e sezioni sia nel testo completo, segnalibri e note dei PDF di questo notebook
     const tree = folder ? groupTreeIds(nb, folder) : null;
     const pool = tree ? secs.filter(s => tree.has(s.groupId)) : secs;
     const gPool = tree ? groups.filter(g => tree.has(g.id) && g.id !== folder.id) : groups;
-    search.addEventListener('input', () => {
-      const q = search.value.trim().toLowerCase();
-      const found = $('#nbFound');
+    const found = $('#nbFound');
+    let stT = 0;
+    const runNbSearch = () => {
+      const q = search.value.trim();
       box.hidden = !!q;
       found.hidden = !q;
       if (!q) { $('#noMatch').hidden = true; return; }
       const gHits = gPool.filter(g => matchTokens(g.name, q));
-      const hits = pool.filter(s => matchTokens(`${s.title}\n${groupPathText(s)}\n${stripCloze(s.md)}\n${htmlsOf(s).map(h => h.name).join('\n')}`, q));
-      found.innerHTML = (gHits.length ? `<div class="folder-grid">${gHits.slice(0, 60).map(g => folderCard(g).replace(/<button[\s\S]*?<\/button>/, '')).join('')}</div>` : '')
-        + (hits.length ? `<ul class="list sec-list">${hits.slice(0, 200).map(s => sectionRow(s, { showNb: true })).join('')}</ul>` : '');
-      $('#noMatch').hidden = hits.length + gHits.length > 0;
-    });
-    const found = $('#nbFound');
+      const hits = pool.filter(s => matchTokens(`${s.title}\n${groupPathText(s)}\n${stripMarks(stripCloze(s.md))}\n${htmlsOf(s).map(h => h.name).join('\n')}`, q));
+      const pdfRows = q.length >= 2 ? pdfSearchRowsHtml(q, { nbId: nb.id, maxPerPdf: 4, maxTotal: 40 }) : [];
+      const nbPdfPend = q.length >= 2 ? PdfIndex.pending().filter(p => p.notebookId === nb.id || secById(p.sectionId)?.notebookId === nb.id).length : 0;
+      found.innerHTML =
+        (gHits.length ? `<h2 class="sub nb-sub">Cartelle <span class="muted-inline">(${gHits.length})</span></h2><div class="folder-grid">${gHits.slice(0, 60).map(g => folderCard(g).replace(/<button[\s\S]*?<\/button>/, '')).join('')}</div>` : '')
+        + (hits.length ? `<h2 class="sub nb-sub">Sezioni <span class="muted-inline">(${hits.length})</span></h2><ul class="list sec-list">${hits.slice(0, 200).map(s => sectionRow(s, { showNb: true })).join('')}</ul>` : '')
+        + (pdfRows.length ? `<h2 class="sub nb-sub">PDF di ${esc(nb.name)} <span class="muted-inline">(${pdfRows.length})</span></h2><ul class="list">${pdfRows.join('')}</ul>` : '')
+        + (nbPdfPend ? `<p class="hint">Sto indicizzando il testo di ${nbPdfPend} PDF per cercarci dentro…</p>` : '');
+      $('#noMatch').hidden = (hits.length + gHits.length + pdfRows.length) > 0 || nbPdfPend > 0;
+      if (nbPdfPend) PdfIndex.run(() => { if (search.isConnected && search.value.trim() === q) runNbSearch(); });
+    };
+    loadPdfText().then(() => { if (search.isConnected && search.value.trim()) runNbSearch(); });
+    search.addEventListener('input', () => { clearTimeout(stT); stT = setTimeout(runNbSearch, 140); });
     found.addEventListener('click', e => {
+      const h = e.target.closest('[data-hitq]');
+      if (h) pdfPendingHit = { id: h.dataset.hitpdf, n: +h.dataset.hitp, q: h.dataset.hitq };
       const fc = e.target.closest('[data-open]');
       if (fc && !e.target.closest('[data-gmenu]')) go(`#/nb/${id}/${fc.dataset.open}`);
     });
@@ -3702,6 +3712,135 @@ function modeEdit(sec, body, opts = {}) {
 /* ---------------------------------------------------------------------
    Vista: importazione
    --------------------------------------------------------------------- */
+
+/* =====================================================================
+   v4.46: Importazione diretta .md / .zip / .csv (flashcard) e Google Docs
+   ===================================================================== */
+function parseFlashcardCsv(rawText) {
+  const txt = String(rawText || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  if (!txt.trim()) return [];
+  // Rileva delimitatore sulla prima riga (tab, punto e virgola o virgola)
+  const firstLine = txt.split('\n').find(l => l.trim()) || '';
+  const countOutside = (line, ch) => {
+    let q = false, n = 0;
+    for (let i = 0; i < line.length; i++) {
+      if (line[i] === '"') q = !q;
+      else if (!q && line[i] === ch) n++;
+    }
+    return n;
+  };
+  const sep = countOutside(firstLine, '\t') >= 1 ? '\t'
+    : countOutside(firstLine, ';') > countOutside(firstLine, ',') ? ';'
+    : ',';
+
+  // Parser RFC-4180 completo (gestisce virgolette e a capo dentro le celle)
+  const rows = [];
+  let row = [], cell = '', inQ = false;
+  for (let i = 0; i < txt.length; i++) {
+    const ch = txt[i];
+    if (inQ) {
+      if (ch === '"' && txt[i + 1] === '"') { cell += '"'; i++; }
+      else if (ch === '"') inQ = false;
+      else cell += ch;
+    } else {
+      if (ch === '"') inQ = true;
+      else if (ch === sep) { row.push(cell.trim()); cell = ''; }
+      else if (ch === '\n') { row.push(cell.trim()); if (row.some(Boolean)) rows.push(row); row = []; cell = ''; }
+      else cell += ch;
+    }
+  }
+  if (cell.trim() || row.length) { row.push(cell.trim()); if (row.some(Boolean)) rows.push(row); }
+  if (!rows.length) return [];
+
+  // Salta eventuale riga di intestazione standard (es. Front,Back / Domanda,Risposta / Question,Answer)
+  const h0 = foldAccents(rows[0][0] || '');
+  const h1 = foldAccents(rows[0][1] || '');
+  const isHeader = /^(front|fronte|question|domanda|term|termine|q|card front|prompt)$/.test(h0)
+    && /^(back|retro|answer|risposta|definition|definizione|a|card back|explanation)$/.test(h1);
+  const data = isHeader ? rows.slice(1) : rows;
+  return data
+    .filter(r => r.length >= 2 && r[0] && r[1])
+    .map(r => ({
+      front: cleanSimpleTex(r[0]),
+      back: cleanSimpleTex(r[1]),
+      tags: r[2] ? parseTags(r[2]) : []
+    }));
+}
+
+function cleanImportedNoteMd(raw, { format = 'md' } = {}) {
+  let md = String(raw || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  if (format === 'html') {
+    md = htmlClipboardToMd(md, { any: true }) || md.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/gi, '').replace(/<[^>]+>/g, ' ');
+  }
+  // Rimuove eventuali ancore Google Docs tipo {#id} a fine titolo
+  md = md.replace(/^(#{1,6}\s+.+?)\s*\{#[^}]+\}\s*$/gm, '$1');
+  // Ripulisce tabelle, schemi ASCII e simboli LaTeX semplici
+  md = cleanSimpleTex(repairMarkdownTables(repairAsciiDiagrams(md)));
+  return md.replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function titleFromMdFile(fileName, md) {
+  const base = String(fileName || '').replace(/^.*[\\/]/, '').replace(/\.(md|markdown|txt)$/i, '').trim();
+  if (base && !/^(nota|note|untitled|documento)$/i.test(base)) return base;
+  const h1 = String(md || '').match(/^\s*#\s+(.+)$/m);
+  if (h1) return h1[1].replace(/\*\*|__|`/g, '').trim().slice(0, 90);
+  return base || firstLineTitle(md);
+}
+
+async function readDirectImportFiles(fileList) {
+  const notes = [];
+  const cards = [];
+  for (const f of fileList) {
+    const name = f.name || '';
+    const low = name.toLowerCase();
+    if (low.endsWith('.zip')) {
+      await ensureJSZip();
+      const zip = await window.JSZip.loadAsync(f);
+      const entries = Object.values(zip.files).filter(z => !z.dir && !/(^|\/)(__MACOSX|\.)/.test(z.name)).sort((a, b) => a.name.localeCompare(b.name, 'it', { numeric: true }));
+      for (const z of entries) {
+        const zl = z.name.toLowerCase();
+        if (/\.(md|markdown|txt)$/.test(zl)) {
+          const raw = await z.async('string');
+          const md = cleanImportedNoteMd(raw, { format: 'md' });
+          if (!md) continue;
+          const segs = z.name.split('/').filter(Boolean);
+          const fname = segs.pop() || z.name;
+          notes.push({ title: titleFromMdFile(fname, md), md, path: segs, source: `${name} · ${fname}`, checked: true });
+        } else if (/\.(csv|tsv)$/.test(zl)) {
+          const raw = await z.async('string');
+          parseFlashcardCsv(raw).forEach(c => cards.push({ ...c, source: `${name} · ${z.name}` }));
+        }
+      }
+    } else if (/\.(md|markdown|txt)$/.test(low)) {
+      const raw = await f.text();
+      const md = cleanImportedNoteMd(raw, { format: 'md' });
+      if (md) notes.push({ title: titleFromMdFile(name, md), md, path: [], source: name, checked: true });
+    } else if (/\.(csv|tsv)$/.test(low)) {
+      const raw = await f.text();
+      parseFlashcardCsv(raw).forEach(c => cards.push({ ...c, source: name }));
+    }
+  }
+  return { notes, cards };
+}
+
+const DriveDocs = {
+  ready() { return Sync.configured(); },
+  async call(body) {
+    if (navigator.onLine === false) throw new Error('Sei offline: per Google Docs serve la connessione');
+    try { return await Sync.post({ secret: S().syncSecret.trim(), ...body }); }
+    catch (e) {
+      if (/Azione sconosciuta/i.test(e.message || '')) {
+        throw new Error('Per importare i Google Docs aggiorna sync-notebook.gs alla versione 4 (incluso nello zip): incollalo tenendo la tua frase segreta e fai Distribuisci › Gestisci distribuzioni › Modifica › Nuova versione.');
+      }
+      throw e;
+    }
+  },
+  listRecent() { return this.call({ action: 'drive-docs-list', mode: 'recent' }); },
+  search(q) { return this.call({ action: 'drive-docs-list', mode: 'search', q }); },
+  listFolder(folder) { return this.call({ action: 'drive-docs-list', mode: 'folder', folder: folder || 'root' }); },
+  exportDoc(id) { return this.call({ action: 'drive-doc-export', id }); }
+};
+
 function viewImport(nbParam, groupParam) {
   if (importJob) return renderProgress();
   if (nbParam && nbById(nbParam) && nbParam !== importDraft.nbId) { importDraft.nbId = nbParam; importDraft.groupId = ''; }
@@ -3726,11 +3865,44 @@ function viewImport(nbParam, groupParam) {
         <select class="input" id="imGroup"></select>
       </div>
 
-      <div class="seg" role="tablist" aria-label="Tipo di fonte">
+      <div class="seg im-seg" role="tablist" aria-label="Tipo di fonte">
         <button role="tab" data-src="text" aria-selected="${importDraft.src === 'text'}">Testo</button>
         <button role="tab" data-src="pdf" aria-selected="${importDraft.src === 'pdf'}">PDF</button>
+        <button role="tab" data-src="files" aria-selected="${importDraft.src === 'files'}">File .md / .zip / .csv</button>
+        <button role="tab" data-src="gdocs" aria-selected="${importDraft.src === 'gdocs'}">Google Docs</button>
         <button role="tab" data-src="xmind" aria-selected="${importDraft.src === 'xmind'}">XMind</button>
         <button role="tab" data-src="office" aria-selected="${importDraft.src === 'office'}">Word, PPT, foto</button>
+      </div>
+
+      <div id="srcFiles" ${importDraft.src === 'files' ? '' : 'hidden'}>
+        <label class="file-drop">
+          <input type="file" id="mdCsvFile" multiple accept=".md,.markdown,.txt,.zip,.csv,.tsv,text/markdown,text/plain,text/csv,application/zip">
+          <span id="mdCsvLabel">Scegli uno o più file Markdown (.md), archivi .zip o flashcard .csv</span>
+        </label>
+        <p class="hint">Perfetto per le note scaricate da <strong>Gemini Notebook</strong> (in <code>.md</code> o <code>.zip</code>) e per i mazzi di flashcard esportati in <code>.csv</code>: vengono importati direttamente così come sono, preservando tabelle, elenchi e schemi ASCII, senza riformattarli con l’AI.</p>
+        <div id="mdCsvInfo"></div>
+      </div>
+
+      <div id="srcGdocs" ${importDraft.src === 'gdocs' ? '' : 'hidden'}>
+        ${DriveDocs.ready() ? `
+          <p class="hint">Esporta la nota da Gemini Notebook con <strong>Esporta in Documenti</strong>, poi importala da qui: mantiene titoli, grassetti, elenchi, tabelle e schemi ASCII. Se reimporti lo stesso documento, aggiorna la sezione senza duplicarla.</p>
+          <div class="gd-bar">
+            <div class="seg sm" role="tablist" aria-label="Vista Drive">
+              <button type="button" role="tab" data-gdmode="recent" aria-selected="true">Recenti</button>
+              <button type="button" role="tab" data-gdmode="folder" aria-selected="false">Cartelle</button>
+            </div>
+            <input type="search" class="input gd-q" id="gdQ" placeholder="Cerca un Google Doc su Drive…" aria-label="Cerca Google Docs su Drive">
+            <button type="button" class="btn sm ghost" id="gdReload" title="Aggiorna elenco">↻</button>
+          </div>
+          <div class="drv-path" id="gdPath" hidden></div>
+          <div class="drv-box gd-box" id="gdBox"><p class="hint">Apro Google Docs su Drive…</p></div>
+          <div class="inline gd-opts">
+            <label class="check"><input type="checkbox" id="gdUpdate" checked><span>Aggiorna le sezioni già importate (evita doppioni)</span></label>
+            <button type="button" class="btn sm ghost" id="gdUseFolder" hidden>Usa questa cartella per questo notebook</button>
+          </div>` : `
+          <div class="callout">
+            <p>Per importare i tuoi <strong>Google Docs</strong> direttamente da Drive collega prima la sincronizzazione in <a href="#/settings">Impostazioni → Sincronizzazione con Google Drive</a> usando <code>sync-notebook.gs</code> (versione 4).</p>
+          </div>`}
       </div>
 
       <div id="srcOffice" ${importDraft.src === 'office' ? '' : 'hidden'}>
@@ -3767,7 +3939,7 @@ function viewImport(nbParam, groupParam) {
         <div id="xmInfo"></div>
       </div>
 
-      <fieldset class="opts" id="aiOpts" ${importDraft.src === 'xmind' || importDraft.src === 'office' ? 'hidden' : ''}>
+      <fieldset class="opts" id="aiOpts" ${['xmind', 'office', 'files', 'gdocs'].includes(importDraft.src) ? 'hidden' : ''}>
         <legend>Elaborazione</legend>
         <label class="check"><input type="checkbox" id="optAi" ${aiOk && st.aiFormat ? 'checked' : ''} ${aiOk ? '' : 'disabled'}>
           <span>Formatta con ${AI.name()} in elenchi puntati e tabelle</span></label>
@@ -3803,15 +3975,34 @@ function viewImport(nbParam, groupParam) {
     const nb = await createNotebookFlow();
     if (nb) { importDraft.nbId = nb.id; viewImport(); }
   });
+  const syncStartBtn = () => {
+    const btn = $('[data-act="start"]');
+    if (!btn) return;
+    if (importDraft.src === 'files') {
+      const f = importDraft.directFiles;
+      const nSec = f ? f.notes.filter(x => x.checked).length : 0;
+      const nCards = f ? f.cards.length : 0;
+      btn.textContent = nSec && nCards ? `Importa ${nSec} sezioni e ${nCards} flashcard` : nCards ? `Importa ${nCards} flashcard` : nSec ? `Importa ${nSec} ${nSec === 1 ? 'sezione' : 'sezioni'}` : 'Importa file';
+    } else if (importDraft.src === 'gdocs') {
+      const n = gdPicked.size;
+      btn.textContent = n ? `Importa ${n} ${n === 1 ? 'documento' : 'documenti'} da Google Docs` : 'Importa da Google Docs';
+    } else {
+      btn.textContent = 'Crea le sezioni';
+    }
+  };
   on('[data-src]', 'click', e => {
     importDraft.src = e.currentTarget.dataset.src;
     $$('[data-src]').forEach(b => b.setAttribute('aria-selected', b.dataset.src === importDraft.src));
     $('#srcText').hidden = importDraft.src !== 'text';
     $('#srcPdf').hidden = importDraft.src !== 'pdf';
+    $('#srcFiles').hidden = importDraft.src !== 'files';
+    $('#srcGdocs').hidden = importDraft.src !== 'gdocs';
     $('#srcXmind').hidden = importDraft.src !== 'xmind';
     $('#srcOffice').hidden = importDraft.src !== 'office';
-    $('#aiOpts').hidden = importDraft.src === 'xmind' || importDraft.src === 'office';
+    $('#aiOpts').hidden = ['xmind', 'office', 'files', 'gdocs'].includes(importDraft.src);
+    if (importDraft.src === 'gdocs' && !gdLoaded) loadGdocs();
     syncOpts();
+    syncStartBtn();
   });
 
   const textInfo = () => {
@@ -4072,14 +4263,220 @@ function viewImport(nbParam, groupParam) {
   });
   renderXmInfo();
 
-  on('[data-act="start"]', 'click', () => {
+
+  // ---------- File diretti: .md / .txt / .zip / .csv ----------
+  const renderDirectFiles = () => {
+    const box = $('#mdCsvInfo');
+    if (!box) return;
+    const d = importDraft.directFiles;
+    if (!d || (!d.notes.length && !d.cards.length)) { box.innerHTML = ''; syncStartBtn(); return; }
+    const hasSubfolders = d.notes.some(n => n.path && n.path.length);
+    const nbSecs = secsOf($('#imNb').value).sort((a, b) => a.title.localeCompare(b.title, 'it'));
+    box.innerHTML = `
+      ${d.notes.length ? `
+        <div class="im-subblk">
+          <div class="inline">
+            <strong>Note pronte (${d.notes.length})</strong>
+            <button type="button" class="btn sm ghost" data-dfall="1">Tutte</button>
+            <button type="button" class="btn sm ghost" data-dfall="0">Nessuna</button>
+          </div>
+          ${hasSubfolders ? `<label class="check"><input type="checkbox" id="dfZipFolders" ${importDraft.zipFolders !== false ? 'checked' : ''}><span>Crea le sottocartelle dal percorso dentro lo ZIP</span></label>` : ''}
+          <ul class="cand pick-list">${d.notes.map((n, i) => `
+            <li><label class="check"><input type="checkbox" data-dfnote="${i}" ${n.checked ? 'checked' : ''}>
+              <span><span class="cand-f">${esc(n.title)}</span><span class="cand-b">${esc([n.path.length ? n.path.join(' › ') : '', `${n.md.length.toLocaleString('it-IT')} caratteri`].filter(Boolean).join(' · '))}</span></span>
+            </label></li>`).join('')}</ul>
+        </div>` : ''}
+      ${d.cards.length ? `
+        <div class="im-subblk">
+          <strong>Flashcard dal CSV (${d.cards.length})</strong>
+          <label class="check"><input type="checkbox" id="dfSkipDup" checked><span>Salta le flashcard già presenti nel notebook</span></label>
+          ${nbSecs.length ? `<label class="field"><span>Collega a una sezione (facoltativo)</span>
+            <select class="input" id="dfCardSec"><option value="">Nessuna sezione specifica (tutto il notebook)</option>${nbSecs.map(s => `<option value="${s.id}">${esc(s.title)}${groupPathText(s) ? ` · ${esc(groupPathText(s))}` : ''}</option>`).join('')}</select></label>` : ''}
+          <ul class="list im-csv-prev">${d.cards.slice(0, 6).map(c => `<li class="row"><span class="row-main"><span class="row-title">${esc(c.front.slice(0, 120))}</span><span class="row-sub">${esc(c.back.slice(0, 140))}</span></span></li>`).join('')}${d.cards.length > 6 ? `<li class="hint">…e altre ${d.cards.length - 6} flashcard.</li>` : ''}</ul>
+        </div>` : ''}`;
+    $$('[data-dfnote]', box).forEach(cb => cb.addEventListener('change', () => { d.notes[+cb.dataset.dfnote].checked = cb.checked; syncStartBtn(); }));
+    $$('[data-dfall]', box).forEach(b => b.addEventListener('click', () => {
+      const on = b.dataset.dfall === '1';
+      d.notes.forEach(n => { n.checked = on; });
+      $$('[data-dfnote]', box).forEach(cb => { cb.checked = on; });
+      syncStartBtn();
+    }));
+    $('#dfZipFolders', box)?.addEventListener('change', e => { importDraft.zipFolders = e.target.checked; });
+    syncStartBtn();
+  };
+  $('#mdCsvFile')?.addEventListener('change', async e => {
+    const files = [...e.target.files];
+    e.target.value = '';
+    if (!files.length) return;
+    $('#mdCsvLabel').textContent = 'Leggo i file…';
+    try {
+      const res = await readDirectImportFiles(files);
+      if (!res.notes.length && !res.cards.length) throw new Error('Non ho trovato file .md, .txt o flashcard .csv leggibili.');
+      importDraft.directFiles = res;
+      $('#mdCsvLabel').textContent = `${files.length === 1 ? files[0].name : `${files.length} file caricati`} — tocca per cambiare`;
+      renderDirectFiles();
+    } catch (err) {
+      importDraft.directFiles = null;
+      $('#mdCsvLabel').textContent = 'Scegli uno o più file Markdown (.md), archivi .zip o flashcard .csv';
+      toast(err.message || 'Impossibile leggere questi file', 'err');
+      renderDirectFiles();
+    }
+  });
+  renderDirectFiles();
+
+  // ---------- Google Docs da Drive (via sync-notebook.gs v4) ----------
+  const gdPicked = new Map();
+  let gdMode = 'recent';
+  let gdCur = null;
+  let gdLoaded = false;
+  let gdSearchT = 0;
+
+  const paintGdocs = () => {
+    const box = $('#gdBox');
+    if (!box || !gdCur) return;
+    const nb = nbById($('#imNb').value);
+    const pathEl = $('#gdPath');
+    if (pathEl) {
+      pathEl.hidden = gdCur.mode !== 'folder';
+      if (gdCur.mode === 'folder') {
+        pathEl.innerHTML = `${gdCur.parent ? `<button type="button" class="btn sm ghost" data-gd-dir="${esc(gdCur.parent.id)}">‹ ${esc(gdCur.parent.name)}</button>` : ''}<b>${esc(gdCur.name)}</b>`;
+      }
+    }
+    const useBtn = $('#gdUseFolder');
+    if (useBtn) {
+      const isFav = nb && nb.docsFolder && nb.docsFolder.id === gdCur.id;
+      useBtn.hidden = !(gdCur.mode === 'folder' && gdCur.id !== 'root' && nb && !isFav);
+    }
+    const existingByDoc = new Map(state.sections.filter(s => s.driveDocId).map(s => [s.driveDocId, s]));
+    box.innerHTML = `
+      ${(gdCur.folders || []).length ? `<ul class="drv-list">${gdCur.folders.map(f => `<li><button type="button" class="row" data-gd-dir="${esc(f.id)}"><span class="drv-ic" aria-hidden="true">${FOLDER_SVG}</span><span class="row-main"><span class="row-title">${esc(f.name)}</span></span><span aria-hidden="true">›</span></button></li>`).join('')}</ul>` : ''}
+      ${(gdCur.files || []).length ? `
+        <ul class="drv-list">${gdCur.files.map(f => {
+          const ex = existingByDoc.get(f.id);
+          const isDoc = f.mime === 'application/vnd.google-apps.document';
+          const isCsv = /\.(csv|tsv)$/i.test(f.name || '');
+          const badge = isDoc ? 'Doc' : isCsv ? 'CSV' : 'MD';
+          const dt = f.modified ? new Date(f.modified).toLocaleDateString('it-IT', { day: 'numeric', month: 'short' }) : '';
+          return `<li><label class="row drv-file">
+            <input type="checkbox" data-gd-file="${esc(f.id)}" ${gdPicked.has(f.id) ? 'checked' : ''}>
+            <span class="gd-ic" aria-hidden="true">${badge}</span>
+            <span class="row-main">
+              <span class="row-title">${esc(f.name)}</span>
+              <span class="row-sub">${[dt, ex ? `già in “${ex.title}”` : ''].filter(Boolean).join(' · ')}</span>
+            </span>
+          </label></li>`;
+        }).join('')}</ul>`
+        : `<p class="hint">${gdCur.mode === 'search' ? 'Nessun Google Doc trovato con questo nome.' : gdCur.folders?.length ? 'Qui non ci sono documenti: apri una cartella.' : 'Nessun Google Doc o file Markdown trovato.'}</p>`}`;
+    syncStartBtn();
+  };
+
+  const loadGdocs = async ({ mode = gdMode, folder = '', q = '' } = {}) => {
+    const box = $('#gdBox');
+    if (!box || !DriveDocs.ready()) return;
+    gdLoaded = true;
+    box.innerHTML = '<p class="hint">Leggo i tuoi documenti su Google Drive…</p>';
+    try {
+      const nb = nbById($('#imNb').value);
+      if (q.trim()) gdCur = await DriveDocs.search(q.trim());
+      else if (mode === 'folder') gdCur = await DriveDocs.listFolder(folder || nb?.docsFolder?.id || 'root');
+      else gdCur = await DriveDocs.listRecent();
+      if (!box.isConnected) return;
+      paintGdocs();
+    } catch (err) {
+      if (!box.isConnected) return;
+      box.innerHTML = `<p class="err-line">${esc(err.message || 'Google Drive non risponde')}</p>`;
+    }
+  };
+
+  $$('[data-gdmode]').forEach(b => b.addEventListener('click', () => {
+    gdMode = b.dataset.gdmode;
+    $$('[data-gdmode]').forEach(x => x.setAttribute('aria-selected', String(x === b)));
+    if ($('#gdQ')) $('#gdQ').value = '';
+    loadGdocs({ mode: gdMode });
+  }));
+  $('#gdQ')?.addEventListener('input', e => {
+    clearTimeout(gdSearchT);
+    const v = e.target.value;
+    gdSearchT = setTimeout(() => loadGdocs({ mode: gdMode, q: v }), 350);
+  });
+  $('#gdReload')?.addEventListener('click', () => loadGdocs({ mode: gdMode, folder: gdCur?.mode === 'folder' ? gdCur.id : '', q: $('#gdQ')?.value || '' }));
+  $('#gdUseFolder')?.addEventListener('click', async () => {
+    const nb = nbById($('#imNb').value);
+    if (!nb || !gdCur || gdCur.mode !== 'folder') return;
+    nb.docsFolder = { id: gdCur.id, name: gdCur.name };
+    await saveNotebook(nb);
+    $('#gdUseFolder').hidden = true;
+    toast(`Cartella Google Docs salvata per ${nb.name}: “${gdCur.name}”`);
+  });
+  $('#srcGdocs')?.addEventListener('click', e => {
+    const d = e.target.closest('[data-gd-dir]');
+    if (d) { gdMode = 'folder'; loadGdocs({ mode: 'folder', folder: d.dataset.gdDir }); }
+  });
+  $('#srcGdocs')?.addEventListener('change', e => {
+    const cb = e.target.closest('[data-gd-file]');
+    if (!cb || !gdCur) return;
+    const f = (gdCur.files || []).find(x => x.id === cb.dataset.gdFile);
+    if (!f) return;
+    if (cb.checked) gdPicked.set(f.id, f); else gdPicked.delete(f.id);
+    syncStartBtn();
+  });
+  if (importDraft.src === 'gdocs') loadGdocs();
+  syncStartBtn();
+
+  on('[data-act="start"]', 'click', async () => {
     const nbId = $('#imNb').value;
     if (!nbId || !nbById(nbId)) { toast('Scegli o crea un notebook'); return; }
     const opts = { ai: $('#optAi').checked && aiOk, cloze: $('#optCloze').checked, questions: $('#optQs').checked };
     const gv = $('#imGroup').value;
     const groupId = groupsOf(nbById(nbId)).some(g => g.id === gv) ? gv : null;
     const job = { running: true, controller: new AbortController(), nbId, groupId, opts, items: [], kind: importDraft.src };
-    if (job.kind === 'xmind') {
+    if (job.kind === 'files') {
+      const d = importDraft.directFiles;
+      if (!d || (!d.notes.length && !d.cards.length)) { toast('Scegli prima almeno un file .md, .zip o .csv'); return; }
+      const pickedNotes = d.notes.filter(x => x.checked);
+      if (!pickedNotes.length && !d.cards.length) { toast('Seleziona almeno una nota da importare'); return; }
+      const useZipFolders = $('#dfZipFolders')?.checked !== false;
+      const skipDup = $('#dfSkipDup')?.checked !== false;
+      const cardSecId = $('#dfCardSec')?.value || null;
+      let createdSecs = 0, lastSecId = '';
+      for (const n of pickedNotes) {
+        const gId = (useZipFolders && n.path && n.path.length) ? await ensureTopicGroup(job, n.path) : groupId;
+        const sec = newSection(nbId, { groupId: gId, title: n.title, md: n.md, source: n.source });
+        await saveSection(sec);
+        createdSecs++;
+        lastSecId = sec.id;
+      }
+      let createdCards = 0, skippedCards = 0;
+      if (d.cards.length) {
+        const existingKeys = skipDup ? new Set(cardsOf(nbId).map(c => `${foldAccents(c.front)}||${foldAccents(c.back)}`)) : new Set();
+        const toSave = [];
+        for (const c of d.cards) {
+          const k = `${foldAccents(c.front)}||${foldAccents(c.back)}`;
+          if (skipDup && existingKeys.has(k)) { skippedCards++; continue; }
+          existingKeys.add(k);
+          const rec = newCard(nbId, { front: c.front, back: c.back, sectionId: cardSecId || (createdSecs === 1 ? lastSecId : null) });
+          if (c.tags && c.tags.length) rec.tags = c.tags;
+          toSave.push(rec);
+        }
+        if (toSave.length) { await saveCards(toSave); createdCards = toSave.length; }
+      }
+      importDraft.directFiles = null;
+      const bits = [
+        createdSecs ? `${createdSecs} ${createdSecs === 1 ? 'sezione creata' : 'sezioni create'}` : '',
+        createdCards ? `${createdCards} flashcard importate${skippedCards ? ` (${skippedCards} doppie saltate)` : ''}` : ''
+      ].filter(Boolean).join(' · ');
+      toast(bits || 'Nessun nuovo elemento importato');
+      if (createdSecs === 1 && !createdCards) go(`#/sec/${lastSecId}/read`);
+      else if (createdCards && !createdSecs) go(`#/deck/${nbId}`);
+      else go(`#/nb/${nbId}${groupId ? `/${groupId}` : ''}`);
+      return;
+    }
+    if (job.kind === 'gdocs') {
+      if (!gdPicked.size) { toast('Seleziona almeno un documento da importare'); return; }
+      job.updateExisting = $('#gdUpdate')?.checked !== false;
+      job.items = [...gdPicked.values()].map(f => ({ label: f.name, driveFile: f, status: 'wait' }));
+      gdPicked.clear();
+    } else if (job.kind === 'xmind') {
       const x = importDraft.xmind;
       if (!x) { toast('Scegli prima una mappa XMind'); return; }
       const picked = $$('[data-sheet]').filter(c => c.checked).map(c => x.sheets[+c.dataset.sheet]);
@@ -4170,6 +4567,50 @@ async function runImport(job) {
     if (signal.aborted) { it.status = 'skip'; continue; }
     it.status = 'work';
     renderProgress();
+    if (job.kind === 'gdocs') {
+      try {
+        const f = it.driveFile;
+        const exp = await DriveDocs.exportDoc(f.id);
+        if (exp.format === 'csv' || /\.(csv|tsv)$/i.test(f.name || '')) {
+          const parsed = parseFlashcardCsv(exp.content || '');
+          if (!parsed.length) throw new Error('Il file CSV non contiene flashcard valide.');
+          const existingKeys = new Set(cardsOf(job.nbId).map(c => `${foldAccents(c.front)}||${foldAccents(c.back)}`));
+          const toSave = [];
+          for (const c of parsed) {
+            const k = `${foldAccents(c.front)}||${foldAccents(c.back)}`;
+            if (existingKeys.has(k)) continue;
+            existingKeys.add(k);
+            const rec = newCard(job.nbId, { front: c.front, back: c.back });
+            if (c.tags && c.tags.length) rec.tags = c.tags;
+            toSave.push(rec);
+          }
+          if (toSave.length) await saveCards(toSave);
+          it.note = `${toSave.length} flashcard importate`;
+          it.status = 'done';
+        } else {
+          const md = cleanImportedNoteMd(exp.content || '', { format: exp.format || 'md' });
+          if (!md) throw new Error('Il documento è vuoto.');
+          const title = titleFromMdFile(exp.name || f.name, md);
+          const existing = job.updateExisting ? state.sections.find(s => s.driveDocId === f.id && s.notebookId === job.nbId) : null;
+          if (existing) {
+            existing.md = md;
+            existing.driveDocUpdated = exp.modified || Date.now();
+            await saveSection(existing);
+            it.secId = existing.id;
+            it.note = 'Sezione aggiornata (senza duplicati)';
+          } else {
+            const sec = newSection(job.nbId, { groupId: job.groupId, title, md, source: `Google Docs · ${exp.name || f.name}` });
+            sec.driveDocId = f.id;
+            sec.driveDocUpdated = exp.modified || Date.now();
+            await saveSection(sec);
+            it.secId = sec.id;
+          }
+          it.status = 'done';
+        }
+      } catch (err) { it.status = 'error'; it.error = err.message || 'Errore importazione da Drive'; }
+      renderProgress();
+      continue;
+    }
     if (job.kind === 'xmind') {
       try {
         const root = it.sheet.root;

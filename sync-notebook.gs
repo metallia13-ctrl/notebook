@@ -34,6 +34,12 @@
  *      i file audio a pezzi). Consenti;
  *   c. Distribuisci > Gestisci distribuzioni > Modifica (matita) > Versione: "Nuova versione"
  *      > Distribuisci. L'indirizzo /exec resta lo stesso.
+ *
+ * Versione 4 (Notebook 4.46): aggiunge l'importazione diretta dei Google Docs
+ * (per esempio le note esportate da Gemini Notebook con "Esporta in Documenti")
+ * e dei file .md / .txt / .csv dal tuo Drive.
+ * Se avevi già la versione 3 non servono nuovi permessi: incolla il file tenendo la tua
+ * frase segreta, poi Distribuisci > Gestisci distribuzioni > Modifica > Nuova versione.
  */
 
 const SECRET = 'CAMBIA-QUESTA-FRASE';
@@ -41,6 +47,8 @@ const FOLDER_NAME = 'StudyHub Notebook (sincronizzazione)';
 const MAX_SET_CONTENT = 7 * 1024 * 1024; // oltre questa misura il file viene ricreato invece che sovrascritto
 const DRIVE_CHUNK = 3 * 1024 * 1024;     // pezzi degli audio: 3 MB (multiplo di 256 KB, come vuole Drive)
 const AUDIO_EXT = /\.(mp3|m4a|aac|wav|ogg|oga|opus|webm|flac|mp4|3gp|amr|wma)$/i;
+const DOC_EXT = /\.(md|markdown|txt|csv|tsv)$/i;
+const GDOC_MIME = 'application/vnd.google-apps.document';
 
 /** Da eseguire una volta dall'editor: concede l'accesso a Drive e crea la cartella. */
 function autorizza() {
@@ -56,7 +64,7 @@ function autorizza() {
 }
 
 function doGet() {
-  return json_({ ok: true, app: 'studyhub-notebook-sync', version: 3, pdf: true, drive: true });
+  return json_({ ok: true, app: 'studyhub-notebook-sync', version: 4, pdf: true, drive: true, docs: true });
 }
 
 function doPost(e) {
@@ -89,7 +97,7 @@ function doPost(e) {
     if (!index.shards) index.shards = {};
     if (!index.images) index.images = {};
     if (!index.pdfs) index.pdfs = {};
-    if (req.action === 'ping') return json_({ ok: true, rev: index.rev, version: 3 });
+    if (req.action === 'ping') return json_({ ok: true, rev: index.rev, version: 4, docs: true });
     if (req.action === 'images') return json_(images_(index, req));
     if (req.action === 'pdf-info') return json_(pdfInfo_(index, req));
     if (req.action === 'pdf-up') return json_(pdfUp_(folder, indexFile, index, req));
@@ -320,7 +328,115 @@ function driveAction_(req) {
   if (req.action === 'drive-part') return drivePart_(req);
   if (req.action === 'drive-up-start') return driveUpStart_(req);
   if (req.action === 'drive-up-part') return driveUpPart_(req);
+  if (req.action === 'drive-docs-list') return driveDocsList_(req);
+  if (req.action === 'drive-doc-export') return driveDocExport_(req);
   return { ok: false, error: 'Azione sconosciuta' };
+}
+
+/** Elenca Google Docs e file .md/.txt/.csv su Drive (recenti, ricerca o cartella). */
+function driveDocsList_(req) {
+  const mode = String(req.mode || 'folder');
+  const qRaw = String(req.q || '').trim();
+  const token = ScriptApp.getOAuthToken();
+
+  if (mode === 'recent' || qRaw) {
+    const safeQ = qRaw.replace(/['\\]/g, ' ').trim();
+    const typeClause = "(mimeType = '" + GDOC_MIME + "' or name contains '.md' or name contains '.txt' or name contains '.csv' or name contains '.tsv')";
+    const query = "trashed = false and " + typeClause + (safeQ ? " and name contains '" + safeQ + "'" : "");
+    const url = 'https://www.googleapis.com/drive/v3/files?pageSize=60&orderBy=modifiedTime%20desc'
+      + '&fields=files(id,name,mimeType,modifiedTime,size)'
+      + '&supportsAllDrives=true&includeItemsFromAllDrives=true'
+      + '&q=' + encodeURIComponent(query);
+    const res = UrlFetchApp.fetch(url, { headers: { Authorization: 'Bearer ' + token }, muteHttpExceptions: true });
+    if (res.getResponseCode() < 300) {
+      const data = JSON.parse(res.getContentText() || '{}');
+      const files = (data.files || []).filter(function (x) {
+        return x.mimeType === GDOC_MIME || DOC_EXT.test(x.name || '');
+      }).map(function (x) {
+        return {
+          id: x.id,
+          name: x.name,
+          mime: x.mimeType || '',
+          size: Number(x.size) || 0,
+          modified: x.modifiedTime ? new Date(x.modifiedTime).getTime() : 0
+        };
+      });
+      return { ok: true, mode: qRaw ? 'search' : 'recent', id: 'recent', name: qRaw ? ('Ricerca: ' + qRaw) : 'Documenti recenti su Drive', parent: null, folders: [], files: files };
+    }
+    throw new Error('Drive ' + res.getResponseCode() + ': impossibile leggere i documenti');
+  }
+
+  const f = folderFrom_(req.folder);
+  const rootId = DriveApp.getRootFolder().getId();
+  const isRoot = f.getId() === rootId;
+  let parent = null;
+  if (!isRoot) {
+    try {
+      const ps = f.getParents();
+      if (ps.hasNext()) {
+        const p = ps.next();
+        parent = { id: p.getId(), name: p.getId() === rootId ? 'Il mio Drive' : p.getName() };
+      }
+    } catch (err) { /* cartella condivisa */ }
+  }
+  const folders = [];
+  const fi = f.getFolders();
+  while (fi.hasNext() && folders.length < 300) {
+    const x = fi.next();
+    if (!x.isTrashed()) folders.push({ id: x.getId(), name: x.getName() });
+  }
+  const files = [];
+  const it = f.getFiles();
+  let seen = 0;
+  while (it.hasNext() && files.length < 400 && seen < 4000) {
+    const x = it.next();
+    seen++;
+    if (x.isTrashed()) continue;
+    const mime = x.getMimeType() || '';
+    const name = x.getName();
+    if (mime !== GDOC_MIME && !DOC_EXT.test(name)) continue;
+    files.push({ id: x.getId(), name: name, size: x.getSize(), mime: mime, modified: x.getLastUpdated().getTime() });
+  }
+  const byName = function (a, b) { return a.name.localeCompare(b.name, 'it', { numeric: true }); };
+  folders.sort(byName);
+  files.sort(function (a, b) { return (b.modified || 0) - (a.modified || 0) || byName(a, b); });
+  return { ok: true, mode: 'folder', id: isRoot ? 'root' : f.getId(), name: isRoot ? 'Il mio Drive' : f.getName(), parent: parent, folders: folders, files: files };
+}
+
+/** Esporta un Google Doc in Markdown/HTML pulito, oppure legge un file .md/.txt/.csv da Drive. */
+function driveDocExport_(req) {
+  const id = String(req.id || '');
+  if (!validDriveId_(id)) return { ok: false, error: 'Documento non valido' };
+  const file = DriveApp.getFileById(id);
+  const name = file.getName();
+  const mime = file.getMimeType() || '';
+  const modified = file.getLastUpdated().getTime();
+
+  if (mime === GDOC_MIME) {
+    const token = ScriptApp.getOAuthToken();
+    const tries = [
+      ['text/markdown', 'md'],
+      ['text/html', 'html'],
+      ['text/plain', 'text']
+    ];
+    for (let i = 0; i < tries.length; i++) {
+      const expMime = tries[i][0];
+      const fmt = tries[i][1];
+      const url = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(id) + '/export?mimeType=' + encodeURIComponent(expMime);
+      const res = UrlFetchApp.fetch(url, { headers: { Authorization: 'Bearer ' + token }, muteHttpExceptions: true });
+      if (res.getResponseCode() >= 200 && res.getResponseCode() < 300) {
+        const txt = res.getContentText('UTF-8');
+        if (txt && txt.trim()) {
+          return { ok: true, id: id, name: name, mime: mime, format: fmt, content: txt, modified: modified };
+        }
+      }
+    }
+    throw new Error('Impossibile esportare il documento Google Docs');
+  }
+
+  const content = file.getBlob().getDataAsString('UTF-8');
+  const fmt = /\.(csv|tsv)$/i.test(name) ? 'csv' : 'md';
+  return { ok: true, id: id, name: name, mime: mime, format: fmt, content: content, modified: modified };
 }
 
 function driveError_(err) {

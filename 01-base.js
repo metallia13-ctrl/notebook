@@ -10,7 +10,7 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '4.45';
+const APP_VERSION = '4.47';
 
 // v4.01: Safari (iPad e iPhone) non sa ancora leggere un ReadableStream con “for await”.
 // Il lettore PDF lo usa per prendere il testo delle pagine: senza questo, su iPad il testo
@@ -1001,12 +1001,12 @@ function repairAsciiDiagrams(md) {
   return out.join('\n');
 }
 
-function htmlClipboardToMd(html) {
-  if (!html || !/<(?:table|pre)\b/i.test(html)) return null;
+function htmlClipboardToMd(html, { any = false } = {}) {
+  if (!html || (!any && !/<(?:table|pre)\b/i.test(html))) return null;
   let doc;
   try { doc = new DOMParser().parseFromString(html, 'text/html'); } catch { return null; }
   const body = doc && doc.body;
-  if (!body || !body.querySelector('table, pre')) return null;
+  if (!body || (!any && !body.querySelector('table, pre'))) return null;
 
   const cleanText = s => String(s || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ');
   const inline = node => {
@@ -3926,15 +3926,11 @@ function openPdfCropper(notebookId, { sec = null } = {}) {
 /* ---------------------------------------------------------------------
    Ricerca in tutti i notebook
    --------------------------------------------------------------------- */
-function searchSnippet(text, q) {
+function searchSnippet(text, q, len = 65) {
   const t = plainText(text, 1e9);
-  const i = t.toLowerCase().indexOf(q);
-  if (i < 0) return esc(t.slice(0, 120)) + (t.length > 120 ? '…' : '');
-  const a = Math.max(0, i - 60);
-  const b = Math.min(t.length, i + q.length + 80);
-  return `${a > 0 ? '…' : ''}${esc(t.slice(a, i))}<mark class="hit">${esc(t.slice(i, i + q.length))}</mark>${esc(t.slice(i + q.length, b))}${b < t.length ? '…' : ''}`;
+  return foldSnippet(t, q, len);
 }
-function searchResultsHtml(q, filter = 'all') {
+function searchResultsHtml(q, filter = 'all', nbId = '') {
   if (q.startsWith('#')) {
     const t = normTag(q);
     const tags = allTags().filter(([x]) => !t || x.includes(t));
@@ -3942,16 +3938,20 @@ function searchResultsHtml(q, filter = 'all') {
       ? `<h2 class="sub">Tag</h2><div class="tag-cloud big">${tags.map(([x, n]) => `<a class="tag" href="#/tag/${encodeURIComponent(x)}">#${esc(x)} <small>${n}</small></a>`).join('')}</div>`
       : '<p class="hint">Nessun tag trovato.</p>';
   }
-  const secs = (filter === 'all' || filter === 'sec') ? state.sections.filter(s => (s.title + '\n' + stripCloze(s.md)).toLowerCase().includes(q)).slice(0, 60) : [];
-  const cards = (filter === 'all' || filter === 'card') ? state.cards.filter(c => (c.front + '\n' + c.back).toLowerCase().includes(q)).slice(0, 60) : [];
+  const wantSec = filter === 'all' || filter === 'sources' || filter === 'sec';
+  const wantCard = filter === 'all' || filter === 'card';
+  const secs = wantSec ? state.sections.filter(s => (!nbId || s.notebookId === nbId) && matchTokens(`${s.title}\n${groupPathText(s)}\n${stripMarks(stripCloze(s.md || ''))}\n${htmlsOf(s).map(h => h.name).join('\n')}`, q)).slice(0, 80) : [];
+  const cards = wantCard ? state.cards.filter(c => (!nbId || c.notebookId === nbId) && matchTokens(`${c.front || ''}\n${c.back || ''}\n${c.note || ''}`, q)).slice(0, 60) : [];
   if (!secs.length && !cards.length) return '';
   return `
-    ${secs.length ? `<h2 class="sub">Sezioni</h2><ul class="list">${secs.map(s => `
-      <li><a class="row" href="#/sec/${s.id}/read"><span class="row-main">
-        <span class="row-title">${esc(s.title)}</span>
-        <span class="row-sub">${esc(nbById(s.notebookId)?.name || '')}: ${searchSnippet(s.md, q)}</span>
-      </span></a></li>`).join('')}</ul>` : ''}
-    ${cards.length ? `<h2 class="sub">Flashcard</h2><ul class="list">${cards.map(c => `
+    ${secs.length ? `<h2 class="sub">Sezioni <span class="muted-inline">(${secs.length})</span></h2><ul class="list">${secs.map(s => {
+      const where = [nbById(s.notebookId)?.name, groupPathText(s)].filter(Boolean).join(' › ');
+      return `<li class="sr-row-item"><a class="row" href="#/sec/${s.id}/read"><span class="row-main">
+        <span class="row-title">${foldSnippet(s.title, q, 60)}</span>
+        <span class="row-sub">${where ? `<b>${esc(where)}</b> · ` : ''}${searchSnippet(s.md, q)}</span>
+      </span></a>${EMBED ? '' : `<button type="button" class="btn sm ghost sr-split" data-split-open="sec:${s.id}" title="Apri di fianco in Affianca" aria-label="Affianca ${esc(s.title)}">⇆</button>`}</li>`;
+    }).join('')}</ul>` : ''}
+    ${cards.length ? `<h2 class="sub">Flashcard <span class="muted-inline">(${cards.length})</span></h2><ul class="list">${cards.map(c => `
       <li><a class="row" href="#/card/${c.id}"><span class="row-main">
         <span class="row-title">${c.type === 'occlusion' ? 'Image occlusion' : searchSnippet(c.front, q)}</span>
         <span class="row-sub spoiler">${searchSnippet(c.back, q) || '&nbsp;'}</span>
@@ -4640,94 +4640,190 @@ async function dropPdfText(ids) {
   try { await DB.removeMany(ids.map(id => ['pdftext', id])); } catch { /* già rimosso */ }
 }
 let pdfPendingHit = null;
-function foldSnippet(text, f, len = 70) {
+function foldSnippet(text, q, len = 70) {
   const t = String(text || '').replace(/\s+/g, ' ');
-  const i = foldAccents(t).indexOf(f);
-  if (i < 0) return esc(t.slice(0, 120));
-  const a = Math.max(0, i - len);
-  const b = Math.min(t.length, i + f.length + len);
-  return `${a ? '…' : ''}${esc(t.slice(a, i))}<mark class="hit">${esc(t.slice(i, i + f.length))}</mark>${esc(t.slice(i + f.length, b))}${b < t.length ? '…' : ''}`;
+  const f = foldAccents(String(q || '').trim());
+  if (!f) return esc(t.slice(0, 140)) + (t.length > 140 ? '…' : '');
+  const ft = foldAccents(t);
+  const tokens = f.split(/\s+/).filter(Boolean);
+  let pos = ft.indexOf(f);
+  let hitLen = f.length;
+  if (pos < 0) {
+    for (const tk of tokens) {
+      const idx = ft.indexOf(tk);
+      if (idx >= 0 && (pos < 0 || idx < pos)) { pos = idx; hitLen = tk.length; }
+    }
+  }
+  if (pos < 0) return esc(t.slice(0, 140)) + (t.length > 140 ? '…' : '');
+  const a = Math.max(0, pos - len);
+  const b = Math.min(t.length, pos + hitLen + len);
+  const slice = t.slice(a, b);
+  const fSlice = foldAccents(slice);
+  // Evidenzia tutte le parole cercate nello snippet
+  const ranges = [];
+  const uniq = [...new Set([f, ...tokens])].sort((x, y) => y.length - x.length);
+  for (const tk of uniq) {
+    if (tk.length < 2) continue;
+    let from = 0;
+    while (from < fSlice.length) {
+      const at = fSlice.indexOf(tk, from);
+      if (at < 0) break;
+      const end = at + tk.length;
+      if (!ranges.some(([ra, rb]) => at < rb && end > ra)) ranges.push([at, end]);
+      from = end;
+    }
+  }
+  ranges.sort((x, y) => x[0] - y[0]);
+  let html = a ? '…' : '';
+  let cur = 0;
+  for (const [ra, rb] of ranges) {
+    if (ra > cur) html += esc(slice.slice(cur, ra));
+    html += `<mark class="hit">${esc(slice.slice(ra, rb))}</mark>`;
+    cur = rb;
+  }
+  if (cur < slice.length) html += esc(slice.slice(cur));
+  return html + (b < t.length ? '…' : '');
 }
-function moreSearchHtml(q, filter = 'all') {
-  const f = foldAccents(q);
+function pdfSearchRowsHtml(q, { nbId = '', maxPerPdf = 5, maxTotal = 60 } = {}) {
+  const f = foldAccents(String(q || '').trim());
+  if (f.length < 2) return [];
+  const pdfRows = [];
+  const firstTok = f.split(/\s+/)[0] || q;
+  for (const p of state.pdfs) {
+    const s = secById(p.sectionId);
+    const pNbId = p.notebookId || s?.notebookId || '';
+    if (nbId && pNbId !== nbId) continue;
+    const where = esc([nbById(pNbId)?.name || '', s ? s.title : ''].filter(Boolean).join(' › '));
+    const splitBtn = (pg = 1) => (EMBED ? '' : `<button type="button" class="btn sm ghost sr-split" data-split-open="pdf:${p.id}:${pg}" title="Apri di fianco in Affianca" aria-label="Affianca ${esc(p.name)}">⇆</button>`);
+    if (matchTokens(`${p.name} ${where}`, q)) {
+      pdfRows.push(`<li class="sr-row-item"><a class="row" href="#/pdf/${p.id}"><span class="pdf-ic sm" aria-hidden="true">PDF</span><span class="row-main"><span class="row-title">${foldSnippet(p.name, q)}</span><span class="row-sub">${where || 'PDF'}</span></span></a>${splitBtn(1)}</li>`);
+    }
+    let k = 0;
+    const pages = pdfText.get(p.id) || [];
+    for (let i = 0; i < pages.length; i++) {
+      if (k >= maxPerPdf) break;
+      const t = pages[i];
+      if (!t || !matchTokens(t, q)) continue;
+      k++;
+      pdfRows.push(`<li class="sr-row-item"><a class="row" href="#/pdf/${p.id}/${i + 1}" data-hitq="${esc(firstTok)}" data-hitpdf="${p.id}" data-hitp="${i + 1}"><span class="pdf-ic sm" aria-hidden="true">p.${i + 1}</span><span class="row-main"><span class="row-title">${esc(p.name)} · pagina ${i + 1}</span><span class="row-sub">${foldSnippet(t, q)}</span></span></a>${splitBtn(i + 1)}</li>`);
+    }
+    (p.bookmarks || []).filter(b => matchTokens(b.title || '', q)).slice(0, 5).forEach(b => {
+      pdfRows.push(`<li class="sr-row-item"><a class="row" href="#/pdf/${p.id}/${b.page}"><span class="pdf-ic sm bm" aria-hidden="true">${ICON_BM}</span><span class="row-main"><span class="row-title">${foldSnippet(b.title, q)}</span><span class="row-sub">Segnalibro · ${esc(p.name)}, pagina ${b.page}</span></span></a>${splitBtn(b.page)}</li>`);
+    });
+    (p.annots || []).filter(a => matchTokens(`${a.text || ''} ${a.note || ''}`, q)).slice(0, 4).forEach(a => {
+      pdfRows.push(`<li class="sr-row-item"><a class="row" href="#/pdf/${p.id}/${a.page}"><span class="pdf-ic sm note" aria-hidden="true">✎</span><span class="row-main"><span class="row-title">${esc(p.name)}, ${Number.isInteger(a.page) ? `pagina ${a.page}` : `foglio dopo p. ${Math.floor(a.page)}`}: ${a.note ? 'nota' : 'evidenziazione'}</span><span class="row-sub">${foldSnippet(`${a.note || ''} ${a.text || ''}`, q)}</span></span></a>${splitBtn(Math.max(1, Math.floor(a.page)))}</li>`);
+    });
+    if (pdfRows.length >= maxTotal) break;
+  }
+  return pdfRows;
+}
+function moreSearchHtml(q, filter = 'all', nbId = '') {
+  const f = foldAccents(String(q || '').trim());
   if (f.length < 2) return '';
   const out = [];
-  // PDF: nome, testo delle pagine, note ed evidenziazioni
-  if (filter === 'all' || filter === 'pdf') {
-    const pdfRows = [];
-    for (const p of state.pdfs) {
-      const s = secById(p.sectionId);
-      const where = esc([s ? nbById(s.notebookId)?.name : '', s ? s.title : ''].filter(Boolean).join(' › '));
-      if (foldAccents(p.name).includes(f)) pdfRows.push(`<li><a class="row" href="#/pdf/${p.id}"><span class="pdf-ic sm" aria-hidden="true">PDF</span><span class="row-main"><span class="row-title">${foldSnippet(p.name, f)}</span><span class="row-sub">${where}</span></span></a></li>`);
-      let k = 0;
-      (pdfText.get(p.id) || []).forEach((t, i) => {
-        if (k >= 3 || !foldAccents(t).includes(f)) return;
-        k++;
-        pdfRows.push(`<li><a class="row" href="#/pdf/${p.id}/${i + 1}" data-hitq="${esc(q)}" data-hitpdf="${p.id}" data-hitp="${i + 1}"><span class="pdf-ic sm" aria-hidden="true">${i + 1}</span><span class="row-main"><span class="row-title">${esc(p.name)}, pagina ${i + 1}</span><span class="row-sub">${foldSnippet(t, f)}</span></span></a></li>`);
-      });
-      (p.bookmarks || []).filter(b => foldAccents(b.title || '').includes(f)).slice(0, 5).forEach(b => {
-        pdfRows.push(`<li><a class="row" href="#/pdf/${p.id}/${b.page}"><span class="pdf-ic sm bm" aria-hidden="true">${ICON_BM}</span><span class="row-main"><span class="row-title">${foldSnippet(b.title, f)}</span><span class="row-sub">Segnalibro, ${esc(p.name)}, pagina ${b.page}</span></span></a></li>`);
-      });
-      (p.annots || []).filter(a => foldAccents(`${a.text || ''} ${a.note || ''}`).includes(f)).slice(0, 3).forEach(a => {
-        pdfRows.push(`<li><a class="row" href="#/pdf/${p.id}/${a.page}"><span class="pdf-ic sm note" aria-hidden="true">✎</span><span class="row-main"><span class="row-title">${esc(p.name)}, ${Number.isInteger(a.page) ? `pagina ${a.page}` : `foglio dopo pagina ${Math.floor(a.page)}`}: ${a.note ? 'nota' : 'evidenziazione'}</span><span class="row-sub">${foldSnippet(`${a.note || ''} ${a.text || ''}`, f)}</span></span></a></li>`);
-      });
-      if (pdfRows.length >= 40) break;
-    }
-    if (pdfRows.length) out.push(`<h2 class="sub">PDF</h2><ul class="list">${pdfRows.join('')}</ul>`);
+  // PDF: nome, testo di tutte le pagine, segnalibri, note ed evidenziazioni
+  if (filter === 'all' || filter === 'sources' || filter === 'pdf') {
+    const pdfRows = pdfSearchRowsHtml(q, { nbId });
+    if (pdfRows.length) out.push(`<h2 class="sub">PDF <span class="muted-inline">(${pdfRows.length})</span></h2><ul class="list">${pdfRows.join('')}</ul>`);
   }
   if (filter === 'all' || filter === 'clin') {
-    const gl = glossary().filter(g => foldAccents(`${g.term} ${g.def}`).includes(f)).slice(0, 20);
-    if (gl.length) out.push(`<h2 class="sub">Glossario</h2><ul class="list">${gl.map(g => `<li><button type="button" class="row" data-sgl="${g.id}"><span class="row-main"><span class="row-title">${foldSnippet(g.term, f)}</span><span class="row-sub">${foldSnippet(plainText(g.def, 1e9), f, 50)}</span></span></button></li>`).join('')}</ul>`);
-    const cn = clinicalNotes().filter(n => foldAccents(`${n.title} ${(n.symptoms || []).join(' ')} ${n.body || ''}`).includes(f)).slice(0, 20);
-    if (cn.length) out.push(`<h2 class="sub">Note cliniche</h2><ul class="list">${cn.map(n => `<li><button type="button" class="row" data-scn="${n.id}"><span class="row-main"><span class="row-title">${foldSnippet(n.title, f)}</span>${(n.symptoms || []).length ? `<span class="tags">${n.symptoms.map(s => `<span class="tag sym ${foldAccents(s).includes(f) ? 'on' : ''}">${esc(s)}</span>`).join('')}</span>` : ''}</span></button></li>`).join('')}</ul>`);
-    const lx = labExams().filter(x => foldAccents(`${x.name} ${x.abbr || ''} ${x.up || ''} ${x.down || ''} ${(x.uses || []).map(u => u.dx).join(' ')}`).includes(f)).slice(0, 20);
-    if (lx.length) out.push(`<h2 class="sub">Medicina di laboratorio</h2><ul class="list">${lx.map(x => `<li><a class="row" href="#/lab/${x.id}"><span class="row-main"><span class="row-title">${foldSnippet(x.name, f)}${x.abbr ? ` <span class="lab-abbr">${esc(x.abbr)}</span>` : ''}</span><span class="row-sub">${esc(labCatName(x.cat))}</span></span></a></li>`).join('')}</ul>`);
+    const gl = glossary().filter(g => (!nbId || g.nbId === nbId) && matchTokens(`${g.term} ${g.def}`, q)).slice(0, 20);
+    if (gl.length) out.push(`<h2 class="sub">Glossario</h2><ul class="list">${gl.map(g => `<li><button type="button" class="row" data-sgl="${g.id}"><span class="row-main"><span class="row-title">${foldSnippet(g.term, q)}</span><span class="row-sub">${foldSnippet(plainText(g.def, 1e9), q, 50)}</span></span></button></li>`).join('')}</ul>`);
+    const cn = clinicalNotes().filter(n => (!nbId || n.nbId === nbId) && matchTokens(`${n.title} ${(n.symptoms || []).join(' ')} ${n.body || ''}`, q)).slice(0, 20);
+    if (cn.length) out.push(`<h2 class="sub">Note cliniche</h2><ul class="list">${cn.map(n => `<li><button type="button" class="row" data-scn="${n.id}"><span class="row-main"><span class="row-title">${foldSnippet(n.title, q)}</span>${(n.symptoms || []).length ? `<span class="tags">${n.symptoms.map(s => `<span class="tag sym ${matchTokens(s, q) ? 'on' : ''}">${esc(s)}</span>`).join('')}</span>` : ''}</span></button></li>`).join('')}</ul>`);
+    if (!nbId) {
+      const lx = labExams().filter(x => matchTokens(`${x.name} ${x.abbr || ''} ${x.up || ''} ${x.down || ''} ${(x.uses || []).map(u => u.dx).join(' ')}`, q)).slice(0, 20);
+      if (lx.length) out.push(`<h2 class="sub">Medicina di laboratorio</h2><ul class="list">${lx.map(x => `<li><a class="row" href="#/lab/${x.id}"><span class="row-main"><span class="row-title">${foldSnippet(x.name, q)}${x.abbr ? ` <span class="lab-abbr">${esc(x.abbr)}</span>` : ''}</span><span class="row-sub">${esc(labCatName(x.cat))}</span></span></a></li>`).join('')}</ul>`);
+    }
+    if (typeof examQs === 'function') {
+      const eqs = examQs().filter(x => (!nbId || x.notebookId === nbId) && matchTokens(`${x.q || ''} ${x.a || ''} ${x.cat || ''}`, q)).slice(0, 20);
+      if (eqs.length) out.push(`<h2 class="sub">Domande d’esame</h2><ul class="list">${eqs.map(x => `<li><button type="button" class="row" data-seq="${x.id}"><span class="row-main"><span class="row-title">${foldSnippet(x.q, q)}</span>${x.cat ? `<span class="row-sub">${esc(x.cat)}</span>` : ''}</span></button></li>`).join('')}</ul>`);
+    }
   }
-  if (filter === 'all' || filter === 'pdf') {
-    const todo = PdfIndex.pending().length;
-    if (todo) out.push(`<p class="hint">Sto leggendo il testo di ${todo} PDF per poterlo cercare…</p>`);
+  if (filter === 'all' || filter === 'sources' || filter === 'pdf') {
+    const todo = PdfIndex.pending().filter(p => !nbId || p.notebookId === nbId || secById(p.sectionId)?.notebookId === nbId).length;
+    if (todo) out.push(`<p class="hint">Sto indicizzando il testo di ${todo} ${todo === 1 ? 'PDF' : 'PDF'} per poterlo cercare pagina per pagina…</p>`);
   }
   return out.join('');
 }
-// v4.08: filtri rapidi nella ricerca globale
-const SEARCH_FILTERS = [['all', 'Tutto'], ['sec', 'Sezioni'], ['card', 'Flashcard'], ['pdf', 'PDF'], ['clin', 'Clinica']];
+// v4.46: filtri rapidi nella ricerca globale (con chip dedicata Sezioni + PDF)
+const SEARCH_FILTERS = [['all', 'Tutto'], ['sources', 'Sezioni + PDF'], ['sec', 'Solo Sezioni'], ['pdf', 'Solo PDF'], ['card', 'Flashcard'], ['clin', 'Clinica']];
 // collega un campo di ricerca ai risultati (pagina iniziale e pagina Cerca)
-function bindUnifiedSearch(input, out, toHide) {
+function bindUnifiedSearch(input, out, toHide, { nbSelect = null, defaultFilter = 'all' } = {}) {
   let t;
-  let filter = 'all';
+  let filter = defaultFilter;
+  const curNb = () => (nbSelect ? nbSelect.value : '');
   const run = () => {
-    const q = input.value.trim().toLowerCase();
+    const q = input.value.trim();
     sessionStorage.setItem('nb-search', input.value);
     if (q.length < 2) { out.hidden = true; if (toHide) toHide.hidden = false; return; }
     const isTag = q.startsWith('#');
+    const nbId = curNb();
     const bar = isTag ? '' : `<div class="search-filters" role="tablist" aria-label="Filtra risultati">${SEARCH_FILTERS.map(([k, l]) => `<button type="button" class="sf-chip${filter === k ? ' on' : ''}" role="tab" aria-selected="${filter === k}" data-sf="${k}">${l}</button>`).join('')}</div>`;
-    const base = searchResultsHtml(q, filter);
-    const more = isTag ? '' : moreSearchHtml(q, filter);
-    const body = (base + more).trim() || '<p class="hint">Nessun risultato.</p>';
+    const base = searchResultsHtml(q, filter, nbId);
+    const more = isTag ? '' : moreSearchHtml(q, filter, nbId);
+    const body = (base + more).trim() || '<p class="hint">Nessun risultato trovato nelle fonti selezionate.</p>';
     out.innerHTML = bar + body;
     out.hidden = false;
     if (toHide) toHide.hidden = true;
-    if (!isTag && PdfIndex.pending().length) PdfIndex.run(() => { if (input.isConnected && input.value.trim().toLowerCase() === q) run(); });
+    if (!isTag && PdfIndex.pending().length) PdfIndex.run(() => { if (input.isConnected && input.value.trim() === q) run(); });
   };
-  input.addEventListener('input', () => { clearTimeout(t); t = setTimeout(run, 180); });
-  out.addEventListener('click', e => {
+  input.addEventListener('input', () => { clearTimeout(t); t = setTimeout(run, 160); });
+  if (nbSelect) nbSelect.addEventListener('change', run);
+  out.addEventListener('click', async e => {
     const sf = e.target.closest('[data-sf]');
     if (sf) { filter = sf.dataset.sf; run(); return; }
     const g = e.target.closest('[data-sgl]');
     if (g) { showGlossaryEntry(g.dataset.sgl); return; }
     const c = e.target.closest('[data-scn]');
     if (c) { showClinicNote(c.dataset.scn); return; }
+    const eqb = e.target.closest('[data-seq]');
+    if (eqb && typeof eqSheet === 'function') { const rec = examQs().find(x => x.id === eqb.dataset.seq); if (rec) await eqSheet(rec); return; }
     const h = e.target.closest('[data-hitq]');
     if (h) pdfPendingHit = { id: h.dataset.hitpdf, n: +h.dataset.hitp, q: h.dataset.hitq };
   });
   loadPdfText().then(() => { const last = sessionStorage.getItem('nb-search'); if (last && !input.value) input.value = last; if (input.value) run(); });
+  return { run };
 }
 function viewSearch() {
+  const nbs = state.notebooks.filter(n => !n.kind).sort((a, b) => a.name.localeCompare(b.name, 'it'));
+  const totalPdfs = state.pdfs.length;
+  const localPdfs = state.pdfs.filter(p => localPdfIds.has(p.id)).length;
   setView(`
-    <header class="page-head"><div><h1>Cerca</h1><p class="lede">In appunti, flashcard, testo dei PDF, glossario e note cliniche. Con <code>#</code> cerchi tra i tag.</p></div></header>
-    <input type="search" class="input search" id="allSearch" placeholder="Cosa cerchi?" aria-label="Cerca ovunque" autofocus>
+    <header class="page-head">
+      <div>
+        <h1>Cerca nelle fonti</h1>
+        <p class="lede">Cerca contemporaneamente in tutte le <strong>sezioni</strong>, nel <strong>testo completo dei PDF</strong> (segnalibri e note inclusi), nelle flashcard e negli strumenti clinici. Con <code>#</code> cerchi tra i tag.</p>
+      </div>
+    </header>
+    <div class="qh-filters">
+      <select class="input qh-nb" id="allSearchNb" aria-label="Filtra per materia">
+        <option value="">Tutte le materie</option>
+        ${nbs.map(n => `<option value="${n.id}">${esc(n.name)}</option>`).join('')}
+      </select>
+      <input type="search" class="input search qh-q" id="allSearch" placeholder="Scrivi una o più parole (es. bulbo olfattivo, nervo vago…)" aria-label="Cerca in tutte le fonti" autofocus>
+    </div>
+    <div class="sr-idx-bar" id="srIdxBar" hidden></div>
     <div id="allOut" hidden></div>`);
-  bindUnifiedSearch($('#allSearch'), $('#allOut'), null);
+  const api = bindUnifiedSearch($('#allSearch'), $('#allOut'), null, { nbSelect: $('#allSearchNb'), defaultFilter: 'sources' });
+  const paintIdx = async () => {
+    await loadPdfTextKeys();
+    const bar = $('#srIdxBar');
+    if (!bar) return;
+    const pend = PdfIndex.pending().length;
+    if (!localPdfs) { bar.hidden = true; return; }
+    const ready = Math.max(0, localPdfs - pend);
+    bar.hidden = false;
+    bar.innerHTML = pend
+      ? `<span>📄 Testo PDF indicizzato: <b>${ready}/${localPdfs}</b>${totalPdfs > localPdfs ? ` (${totalPdfs - localPdfs} solo su Drive)` : ''}</span><button type="button" class="btn sm" id="srIdxNow">Indicizza ora i PDF</button>`
+      : `<span>✅ Tutti i <b>${localPdfs}</b> PDF su questo dispositivo sono indicizzati e cercabili pagina per pagina.${totalPdfs > localPdfs ? ` (${totalPdfs - localPdfs} da scaricare da Drive)` : ''}</span>`;
+    $('#srIdxNow')?.addEventListener('click', e => {
+      e.currentTarget.disabled = true;
+      e.currentTarget.textContent = 'Indicizzazione…';
+      PdfIndex.run(() => { paintIdx(); api.run(); });
+    });
+  };
+  paintIdx();
   setTimeout(() => $('#allSearch')?.focus(), 50);
 }
 

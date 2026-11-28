@@ -1603,6 +1603,17 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.47", title: "blocco note: pagine A4 consecutive pulite, centrate e zoom senza salti", html: `      <ul>
+        <li><strong>Stop alle pagine A4 vuote fantasma</strong>: il conteggio dei fogli A4 consecutivi (<code>A4 · 2</code>, <code>A4 · 3</code>…) ora è indipendente dallo zoom e dall’altezza dello schermo; rimpicciolendo non compaiono più fogli vuoti in fondo, e quelli già creati in precedenza vengono ripuliti automaticamente all’apertura.</li>
+        <li><strong>Fogli A4 centrati e con bordi nitidi</strong>: a zoom inferiore al 100% il foglio resta centrato su un fondale più scuro con contorno visibile. Eventuali appunti già scritti oltre il margine destro restano sempre raggiungibili scorrendo orizzontalmente (e non vengono più tagliati né a schermo né in PNG/PDF).</li>
+        <li><strong>Zoom con due dita fluido e preciso</strong>: eliminati gli scatti e i salti durante il pizzico; l’esportazione PDF di fogli multi-A4 divide automaticamente in pagine A4 vere.</li>
+      </ul>` },
+  { v: "4.46", title: "Google Docs, file .md/.zip/.csv, salva risposte da Fonti e ricerca unica in sezioni + PDF", html: `      <ul>
+        <li><strong>🔍 Cerca in tutte le fonti (sezioni + testo dei PDF)</strong>: nuova voce <strong>Cerca fonti</strong> nel menu <em>Strumenti</em> con filtro per materia, scheda dedicata <strong>Sezioni + PDF</strong>, ricerca multi-parola senza accenti, stato di indicizzazione dei PDF con avvio rapido e pulsante <code>⇆</code> per aprire qualsiasi risultato in Affianca. Anche la barra di ricerca dentro ogni notebook/cartella e <code>Ctrl+K</code> cercano ora nel testo completo dei PDF.</li>
+        <li><strong>Importa da Google Docs (via <code>sync-notebook.gs</code> v4)</strong>: nuova scheda <em>Google Docs</em> in <strong>Importa</strong> con vista <em>Recenti</em> (trovi subito le note appena esportate da Gemini Notebook con <em>Esporta in Documenti</em>), <em>Cartelle</em> e <em>Cerca su Drive</em>. Preserva titoli, grassetti, elenchi, tabelle e schemi ASCII e aggiorna le sezioni già importate senza doppioni.</li>
+        <li><strong>Importa diretto <code>.md</code>, <code>.zip</code> e flashcard <code>.csv</code></strong>: nuova scheda <em>File .md / .zip / .csv</em> in <strong>Importa</strong> per caricare note in blocco (creando anche le sottocartelle dallo ZIP) e mazzi di flashcard CSV (es. da Gemini Notebook o Anki) saltando i doppioni.</li>
+        <li><strong>Salva risposte di “Chiedi alle tue fonti”</strong>: sotto ogni risposta di <code>#/ask</code> trovi <strong>💾 Salva come nuova sezione</strong>, <strong>＋ Aggiungi a una sezione</strong> e <strong>Copia</strong>, mantenendo tutti i rimandi cliccabili alle pagine dei PDF e alle sezioni.</li>
+      </ul>` },
   { v: "4.45", title: "lavagna delle flashcard: tratto nitido in modalità notte e spessore fisso", html: `      <ul>
         <li><strong>Tratto sempre nitido in modalità notte / scura</strong>: l’inchiostro della lavagna ora si adatta dinamicamente al tema (bianco luminoso <code>#f4f8fc</code> in tema Scuro e anche con il filtro Notte attivo, blu scuro su tema Chiaro/Carta) e si ridisegna subito anche cambiando tema a lavagna aperta. Aggiunti 5 colori rapidi ad alto contrasto (Inchiostro, Azzurro, Rosso, Verde, Giallo).</li>
         <li><strong>Spessore fisso tra una risposta e l’altra</strong>: lo spessore scelto (regolabile con i tasti <strong>− / +</strong> a scatti di <code>0,5</code> da <code>1</code> a <code>10</code>) resta salvato sia quando premi <em>Mostra la risposta</em>, sia passando alle flashcard successive e al riavvio dell’app.</li>
@@ -2758,6 +2769,7 @@ const CmdPalette = {
       else if (e.key === 'ArrowUp') { e.preventDefault(); this.move(-1); }
       else if (e.key === 'Enter' && this.items.length) { e.preventDefault(); this.pick(this.idx); }
     });
+    loadPdfText();
     this.render('');
     setTimeout(() => inp.focus(), 10);
   },
@@ -2807,9 +2819,19 @@ const CmdPalette = {
       });
       return out;
     }
+    // Ricerca diretta in tutte le fonti (sezioni + testo completo dei PDF)
+    if (raw.trim().length >= 2) {
+      const rq = raw.trim();
+      out.push({
+        kind: 'Fonti',
+        title: `Cerca “${rq}” in tutte le fonti (sezioni + PDF)`,
+        sub: 'Apre la ricerca completa su appunti e pagine PDF',
+        fn: () => { sessionStorage.setItem('nb-search', rq); go('#/search'); }
+      });
+    }
     // Strumenti e pagine
     for (const [k, l, s, href] of navTools) {
-      if (foldAccents(`${l} ${s} ${k}`).includes(q)) out.push({ kind: 'Strumento', title: l, sub: s, href });
+      if (matchTokens(`${l} ${s} ${k}`, raw)) out.push({ kind: 'Strumento', title: l, sub: s, href });
       if (out.length >= 8) break;
     }
     // Notebook
@@ -2826,12 +2848,29 @@ const CmdPalette = {
         if (++sc >= 12) break;
       }
     }
-    // PDF
+    // PDF (nome + testo delle pagine già indicizzate)
     let pc = 0;
+    const firstTok = q.split(/\s+/)[0] || raw.trim();
     for (const p of state.pdfs) {
-      if (foldAccents(p.name).includes(q)) {
+      if (matchTokens(p.name, raw)) {
         out.push({ kind: 'PDF', title: p.name, sub: p.pages ? `${p.pages} pagine` : 'PDF', href: `#/pdf/${p.id}` });
-        if (++pc >= 6) break;
+        if (++pc >= 8) break;
+      } else if (raw.trim().length >= 3 && pdfText.has(p.id)) {
+        const pages = pdfText.get(p.id) || [];
+        for (let pi = 0; pi < pages.length; pi++) {
+          if (pages[pi] && matchTokens(pages[pi], raw)) {
+            const pId = p.id, pNum = pi + 1;
+            out.push({
+              kind: 'PDF p.' + pNum,
+              title: p.name,
+              sub: String(pages[pi]).replace(/\s+/g, ' ').slice(0, 90),
+              fn: () => { pdfPendingHit = { id: pId, n: pNum, q: firstTok }; go(`#/pdf/${pId}/${pNum}`); }
+            });
+            pc++;
+            break;
+          }
+        }
+        if (pc >= 8) break;
       }
     }
     // Note cliniche
@@ -2985,11 +3024,11 @@ const NavPins = {
 /* ---------- v4.14: Voci attivabili/disattivabili e Tema rapido nella barra laterale ---------- */
 const NavVis = {
   GROUPS: [
-    ['Strumenti', [['quiz', 'Allenamento'], ['studyhub', 'StudyHub'], ['pad', 'Blocco note'], ['split', 'Affianca'], ['calendar', 'Calendario']]],
+    ['Strumenti', [['search', 'Cerca fonti'], ['quiz', 'Allenamento'], ['studyhub', 'StudyHub'], ['pad', 'Blocco note'], ['split', 'Affianca'], ['calendar', 'Calendario']]],
     ['Clinica', [['clinic', 'Note cliniche'], ['examq', 'Domande d’esame'], ['cases', 'Casi clinici'], ['lab', 'Laboratorio'], ['semei', 'Semeiotica'], ['papers', 'Articoli'], ['raccolta', 'Raccolta'], ['viva', 'Interrogazione'], ['scores', 'Score clinici'], ['micro', 'Microbiologia'], ['pharma', 'Farmacologia'], ['anat', 'Atlante di anatomia'], ['atlas', 'Atlante diagnostico'], ['diary', 'Diario di tirocinio']]],
     ['Altro', [['glossary', 'Glossario'], ['incomplete', 'Da completare'], ['links', 'Link utili'], ['guide', 'Guida']]]
   ],
-  ESSENTIAL: new Set(['quiz', 'studyhub', 'pad', 'split', 'calendar', 'examq', 'viva', 'incomplete']),
+  ESSENTIAL: new Set(['search', 'quiz', 'studyhub', 'pad', 'split', 'calendar', 'examq', 'viva', 'incomplete']),
   hiddenSet() { return new Set(Array.isArray(S().navHidden) ? S().navHidden : []); },
   setHidden(key, hide) {
     const set = this.hiddenSet();
@@ -3400,6 +3439,23 @@ const PAD_A4 = Math.SQRT2;
 // quando il foglio è largo così, e resta quello a schermo anche se il foglio è più stretto o più largo
 const PAD_REF = 620;
 const padA4Up = h => Math.max(1, Math.ceil(h / PAD_A4 - 1e-6)) * PAD_A4;
+// Calcola l’estensione reale di una pagina A4 (pagine necessarie + eventuale sforamento orizzontale)
+function padA4Metrics(pg, { trim = false } = {}) {
+  let maxX = 1, maxY = 0;
+  for (const s of (pg?.strokes || [])) {
+    const w = s.w || 0;
+    for (const q of (s.p || [])) {
+      if (q[0] + w > maxX) maxX = q[0] + w;
+      if (q[1] + w > maxY) maxY = q[1] + w;
+    }
+  }
+  const minPages = Math.max(1, Math.ceil((maxY + 0.14) / PAD_A4 - 1e-6));
+  const curPages = Math.max(1, Math.round(padA4Up(pg?.h || PAD_A4) / PAD_A4));
+  // Evita pagine A4 vuote fantasma (es. generate a zoom ridotto), tenendo al massimo 1 pagina extra se voluta
+  const pages = trim ? minPages : Math.max(minPages, Math.min(curPages, minPages + 1));
+  const widthUnits = maxX > 1.01 ? Math.min(2.6, +(maxX + 0.04).toFixed(3)) : 1;
+  return { pages, h: pages * PAD_A4, widthUnits, overflowX: maxX > 1.01, maxY };
+}
 const PAD_SIZE_MIN = 0.001, PAD_SIZE_MAX = 0.02;
 // v4.12: floor più basso per tratti molto fini (es. spessore 1-2)
 function padLineWidth(w, W, p) {
@@ -3537,8 +3593,10 @@ function padExportCanvas(pg, bg, W = 1240) {
     cv.width = Math.round((x1 - x0) * W); cv.height = H = Math.round((y1 - y0) * W);
     ox = x0 * W; oy = y0 * W;
   } else {
-    H = Math.max(Math.round(W * 1.414), Math.round((pg.h || 1.6) * W), ...pg.strokes.flatMap(s => s.p.map(q => Math.round(q[1] * W + 40))));
-    cv.width = W; cv.height = H;
+    const m = padA4Metrics(pg, { trim: true });
+    H = Math.round(m.h * W);
+    cv.width = Math.round(m.widthUnits * W);
+    cv.height = H;
   }
   c.fillStyle = '#fff';
   c.fillRect(0, 0, cv.width, cv.height);
@@ -4314,7 +4372,13 @@ const Pad = {
     const d = await PadDB.get(this.key);
     if (this.key !== ctx.key) return;
     this.data = d && Array.isArray(d.pages) && d.pages.length ? d : { pages: [{ strokes: [], h: PAD_A4 }], t: Date.now() };
-    this.data.pages.forEach(pg => { pg.strokes = pg.strokes.filter(x => x.k !== 'text' || String(x.t || '').trim()); });
+    this.data.pages.forEach(pg => {
+      pg.strokes = pg.strokes.filter(x => x.k !== 'text' || String(x.t || '').trim());
+      if (!pg.inf) {
+        const m = padA4Metrics(pg, { trim: true });
+        if (!pg.h || Math.abs(pg.h - m.h) > 0.05) pg.h = m.h;
+      }
+    });
     let targetPage = this.data.page || 0;
     if (this.pendingPage && this.pendingPage.key === ctx.key) {
       targetPage = this.pendingPage.page || 0;
@@ -4358,14 +4422,36 @@ const Pad = {
     // v3.98: tela infinita: il foglio ha i suoi bordi (anche sotto lo zero) e cresce da solo
     if (pg.inf && !Array.isArray(pg.ext)) pg.ext = [-1.5, -1.5, 2.5, 3];
     const ex = pg.inf ? pg.ext : null;
-    this.OX = ex ? -ex[0] * w : 0; this.OY = ex ? -ex[1] * w : 0;
-    this.SW = ex ? Math.round((ex[2] - ex[0]) * w) : w;
-    const h = ex ? Math.round((ex[3] - ex[1]) * w) : Math.max(minH, Math.round((pg.h || 1.6) * w));
+    const vw = w0, vh = minH;
+    let sw, h, ph, nA4 = 1, pw = w, overflowX = false;
+    if (ex) {
+      this.OX = -ex[0] * w;
+      this.OY = -ex[1] * w;
+      sw = Math.round((ex[2] - ex[0]) * w);
+      h = ph = Math.round((ex[3] - ex[1]) * w);
+    } else {
+      // v4.47: dimensioni esatte dei fogli A4 consecutivi, indipendenti dallo zoom e dall’altezza schermo
+      const m = padA4Metrics(pg);
+      pg.h = m.h;
+      nA4 = m.pages;
+      overflowX = m.overflowX;
+      pw = Math.round(m.widthUnits * w);
+      ph = Math.round(m.h * w);
+      // Se il foglio è più stretto del pannello (zoom < 100%), lo centramo orizzontalmente
+      this.OX = pw < vw ? Math.round((vw - pw) / 2) : 0;
+      this.OY = 0;
+      sw = Math.max(vw, pw);
+      h = Math.max(minH, ph + 28);
+    }
+    this.SW = sw;
+    this.PW = pw;
+    this.PH = ph;
+    this.NA4 = nA4;
+    this.overflowX = overflowX;
     $('[data-pa="fit"]', this.el).hidden = !pg.inf;
     // v3.66: la tela è grande solo quanto la parte visibile (come nelle app di disegno);
     // il foglio intero è uno spazio vuoto che dà la misura dello scorrimento. Così la tela
     // resta piccola anche con fogli lunghi e zoom, e il tablet la disegna con la scheda grafica.
-    const vw = w0, vh = minH;
     const dpr = Math.min(2, window.devicePixelRatio || 1, Math.sqrt(3e6 / Math.max(1, vw * vh)));
     this.W = w; this.H = h; this.dpr = dpr; this.VW = vw; this.VH = vh;
     const view = $('.pad-view', this.el);
@@ -4399,17 +4485,18 @@ const Pad = {
     m.set(s, { n: s.p.length, p: s.p, b });
     return b;
   },
-  // zoom attorno a un punto del riquadro (fx, fy: dal suo angolo in alto a sinistra)
-  setZoom(z, fx, fy) {
+  // zoom attorno a un punto del riquadro (fx, fy → tx, ty)
+  setZoom(z, fx, fy, tx, ty) {
     const body = $('.pad-body', this.el);
     z = Math.max(PAD_ZOOMS[0], Math.min(PAD_ZOOMS[PAD_ZOOMS.length - 1], +z.toFixed(2)));
     if (fx === undefined) { fx = body.clientWidth / 2; fy = body.clientHeight / 3; }
+    if (tx === undefined) { tx = fx; ty = fy; }
     const cx = (body.scrollLeft + fx - (this.OX || 0)) / this.W, cy = (body.scrollTop + fy - (this.OY || 0)) / this.W;
     this.zoom = z;
     this.setPrefs({ zoom: z });
     this.layout();
-    body.scrollLeft = Math.max(0, cx * this.W + this.OX - fx);
-    body.scrollTop = Math.max(0, cy * this.W + this.OY - fy);
+    body.scrollLeft = Math.max(0, cx * this.W + (this.OX || 0) - tx);
+    body.scrollTop = Math.max(0, cy * this.W + (this.OY || 0) - ty);
     this.redraw();
   },
   stepZoom(dir) {
@@ -4423,28 +4510,61 @@ const Pad = {
     const c = this.ctx, dpr = this.dpr || 1;
     const [sl, st] = this.scroll();
     this.sl = sl; this.st = st;
-    // tela opaca: lo sfondo lo dipinge lei, con il colore della pagina
+    const pg = this.pg();
+    const bgCol = this.paperBg || (this.paperBg = getComputedStyle($('.pad-body', this.el)).backgroundColor || '#fff');
+    const lineCol = this.lineCol || (this.lineCol = getComputedStyle(document.body).getPropertyValue('--line').trim() || '#ccc');
+    // tela opaca: sfondo esterno
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
-    c.fillStyle = this.paperBg || (this.paperBg = getComputedStyle($('.pad-body', this.el)).backgroundColor || '#fff');
+    c.fillStyle = bgCol;
     c.fillRect(0, 0, this.VW, this.VH);
+    if (!pg.inf) {
+      // Leggera ombra sul fondale fuori dai fogli A4 (così allo zoom indietro i bordi del foglio sono chiarissimi)
+      c.fillStyle = document.documentElement.dataset.theme === 'dark' ? 'rgba(0, 0, 0, 0.28)' : 'rgba(15, 23, 42, 0.06)';
+      c.fillRect(0, 0, this.VW, this.VH);
+    }
     // da qui in poi si disegna nelle coordinate del foglio, spostate dello scorrimento
     const OX = this.OX || 0, OY = this.OY || 0;
     c.setTransform(dpr, 0, 0, dpr, (OX - sl) * dpr, (OY - st) * dpr);
     const vis = [sl - OX, st - OY, sl - OX + this.VW, st - OY + this.VH];
-    padPaper(c, this.W, this.H, this.bg(), this.lineCol || (this.lineCol = getComputedStyle(document.body).getPropertyValue('--line').trim() || '#ccc'), 0.45, vis, [-OX, -OY, (this.SW || this.W) - OX, this.H - OY]);
-    // v4.01: dove finisce ogni A4 del foglio (solo a schermo, non nelle immagini esportate)
-    if (!this.pg().inf) {
-      const step = PAD_A4 * this.W;
+    if (!pg.inf) {
+      const sheetW = this.PW || this.W;
+      const sheetH = this.PH || Math.round(PAD_A4 * this.W);
+      // Superficie reale del foglio A4
+      c.fillStyle = bgCol;
+      c.fillRect(0, 0, sheetW, sheetH);
+      padPaper(c, this.W, sheetH, this.bg(), lineCol, 0.45, vis, [0, 0, sheetW, sheetH]);
+      // Bordo esterno nitido del foglio A4
       c.save();
-      c.strokeStyle = this.inkColor('ink'); c.globalAlpha = 0.28; c.lineWidth = 1.2; c.setLineDash([8, 6]);
-      c.fillStyle = c.strokeStyle; c.font = '600 11px system-ui, sans-serif'; c.textAlign = 'right';
-      for (let k = 1; k * step < this.H - 4; k++) {
+      c.strokeStyle = lineCol;
+      c.globalAlpha = 0.85;
+      c.lineWidth = 1;
+      c.strokeRect(0.5, 0.5, Math.max(1, sheetW - 1), Math.max(1, sheetH - 1));
+      // Se ci sono vecchi tratti oltre la larghezza A4 standard (1.0), mostra la guida leggera del margine A4
+      if (this.overflowX && sheetW > this.W + 6) {
+        c.strokeStyle = this.inkColor('ink');
+        c.globalAlpha = 0.16;
+        c.setLineDash([4, 6]);
+        c.beginPath(); c.moveTo(this.W + 0.5, 0); c.lineTo(this.W + 0.5, sheetH); c.stroke();
+      }
+      // v4.47: separatori precisi solo tra i fogli A4 realmente presenti (niente pagine fantasma allo zoom indietro)
+      const step = PAD_A4 * this.W;
+      const nPages = this.NA4 || 1;
+      c.strokeStyle = this.inkColor('ink');
+      c.globalAlpha = 0.34;
+      c.lineWidth = 1.25;
+      c.setLineDash([8, 6]);
+      c.fillStyle = this.inkColor('ink');
+      c.font = '600 11px system-ui, sans-serif';
+      c.textAlign = 'right';
+      for (let k = 1; k < nPages; k++) {
         const y = Math.round(k * step) + 0.5;
-        if (y < vis[1] - 20 || y > vis[3] + 20) continue;
-        c.beginPath(); c.moveTo(0, y); c.lineTo(this.W, y); c.stroke();
-        c.fillText(`A4 · ${k + 1}`, this.W - 8, y + 14);
+        if (y < vis[1] - 24 || y > vis[3] + 24) continue;
+        c.beginPath(); c.moveTo(0, y); c.lineTo(sheetW, y); c.stroke();
+        c.fillText(`A4 · ${k + 1}`, Math.min(sheetW, this.W) - 8, y + 14);
       }
       c.restore();
+    } else {
+      padPaper(c, this.W, this.H, this.bg(), lineCol, 0.45, vis, [-OX, -OY, (this.SW || this.W) - OX, this.H - OY]);
     }
     const W = this.W, m = 4;
     for (const s of this.pg().strokes) {
@@ -4567,22 +4687,27 @@ const Pad = {
       if (d && d.s) { const pg = this.pg(); pg.strokes = pg.strokes.filter(x => x !== d.s); this.clearLive(); this.redraw(); }
       if (d && d.hold) clearTimeout(d.hold);
       this.drawing = null;
-      pinch = { d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, fx: (a.x + b.x) / 2 - r.left, fy: (a.y + b.y) / 2 - r.top, k: 1, mx0: (a.x + b.x) / 2, my0: (a.y + b.y) / 2, sl: body().scrollLeft, st: body().scrollTop, shX: this.shX || 0, shY: this.shY || 0 };
+      const fx0 = (a.x + b.x) / 2 - r.left;
+      const fy0 = (a.y + b.y) / 2 - r.top;
+      pinch = { d0: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)), fx0, fy0, fx: fx0, fy: fy0, dx: 0, dy: 0, k: 1, mx0: (a.x + b.x) / 2, my0: (a.y + b.y) / 2, sl: body().scrollLeft, st: body().scrollTop };
       this.pinchMoved = false;
-      $('.pad-view', this.el).style.transformOrigin = `${pinch.fx}px ${pinch.fy}px`;
+      const pv = $('.pad-view', this.el);
+      pv.style.transformOrigin = `${fx0}px ${fy0}px`;
+      pv.style.transform = 'translate(0px, 0px) scale(1)';
     };
     const movePinch = () => {
       const [a, b] = [...fingers.values()];
       if (!a || !b) return;
       const r = body().getBoundingClientRect();
-      pinch.fx = (a.x + b.x) / 2 - r.left;
-      pinch.fy = (a.y + b.y) / 2 - r.top;
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      pinch.fx = mx - r.left;
+      pinch.fy = my - r.top;
+      pinch.dx = mx - pinch.mx0;
+      pinch.dy = my - pinch.my0;
       pinch.k = Math.max(PAD_ZOOMS[0] / (this.zoom || 1), Math.min(PAD_ZOOMS[PAD_ZOOMS.length - 1] / (this.zoom || 1), Math.hypot(a.x - b.x, a.y - b.y) / pinch.d0));
-      if (Math.abs(pinch.k - 1) > 0.04) this.pinchMoved = true;
-      // le due dita spostate insieme fanno scorrere il foglio
-      body().scrollLeft = pinch.sl + ((this.shX || 0) - pinch.shX) - ((a.x + b.x) / 2 - pinch.mx0);
-      body().scrollTop = pinch.st + ((this.shY || 0) - pinch.shY) - ((a.y + b.y) / 2 - pinch.my0);
-      $('.pad-view', this.el).style.transform = `scale(${pinch.k})`;
+      if (Math.abs(pinch.k - 1) > 0.03 || Math.hypot(pinch.dx, pinch.dy) > 6) this.pinchMoved = true;
+      // Trasformazione GPU pura senza ridisegnare mentre pizzichi: zero scatti e zero sdoppiamenti
+      $('.pad-view', this.el).style.transform = `translate(${pinch.dx.toFixed(1)}px, ${pinch.dy.toFixed(1)}px) scale(${pinch.k.toFixed(4)})`;
     };
     const endPinch = () => {
       const p = pinch;
@@ -4590,7 +4715,14 @@ const Pad = {
       const pv = $('.pad-view', this.el);
       pv.style.transform = '';
       pv.style.transformOrigin = '';
-      if (p && Math.abs(p.k - 1) > 0.04) this.setZoom((this.zoom || 1) * p.k, p.fx, p.fy);
+      if (!p) return;
+      if (Math.abs(p.k - 1) > 0.03) {
+        this.setZoom((this.zoom || 1) * p.k, p.fx0, p.fy0, p.fx, p.fy);
+      } else if (Math.hypot(p.dx, p.dy) > 2) {
+        body().scrollLeft = Math.max(0, p.sl - p.dx);
+        body().scrollTop = Math.max(0, p.st - p.dy);
+        this.redraw();
+      }
     };
     body().addEventListener('wheel', e => {
       if (!(e.ctrlKey || e.metaKey) || !this.isOpen()) return;
@@ -4712,7 +4844,8 @@ const Pad = {
       if (d.lasso) {
         const pt = pos(e);
         d.lasso.push(pt);
-        const c = this.ctx, W = this.W;
+        const c = this.ctx, W = this.W, dpr = this.dpr || 1;
+        c.setTransform(dpr, 0, 0, dpr, ((this.OX || 0) - (this.sl || 0)) * dpr, ((this.OY || 0) - (this.st || 0)) * dpr);
         c.save();
         c.setLineDash([5, 4]);
         c.strokeStyle = this.accentColor();
@@ -4769,13 +4902,22 @@ const Pad = {
           }
         }
       }
-      // scrivendo in fondo il foglio si allunga
+      // scrivendo vicino al fondo dell’ultimo foglio A4, ne aggiunge esattamente uno sotto (indipendente dallo zoom)
       const pg = this.pg();
-      const lastY = d.s ? d.s.p[d.s.p.length - 1][1] * this.W : 0;
-      if (d.s && !pg.inf && lastY > this.H - 60) {
-        if (this.rafDraw) { cancelAnimationFrame(this.rafDraw); this.rafDraw = 0; }
-        pg.h = padA4Up(this.H / this.W + 0.01); this.H = Math.round(pg.h * this.W); this.sizeSheet(); this.redraw();
-        if (d.s) d.drawn = d.s.p.length;
+      if (d.s && !pg.inf) {
+        const lastYNorm = d.s.p[d.s.p.length - 1][1];
+        const curPgH = padA4Up(pg.h || PAD_A4);
+        if (lastYNorm > curPgH - 0.14) {
+          if (this.rafDraw) { cancelAnimationFrame(this.rafDraw); this.rafDraw = 0; }
+          pg.h = padA4Up(lastYNorm + 0.16);
+          const m = padA4Metrics(pg);
+          this.NA4 = m.pages;
+          this.PH = Math.round(m.h * this.W);
+          this.H = Math.max(this.VH || 0, this.PH + 28);
+          this.sizeSheet();
+          this.redraw();
+          d.drawn = d.s.p.length;
+        }
       }
     });
     const inPoly = (x, y, poly) => { let inside = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, yi] = poly[i], [xj, yj] = poly[j]; if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi || 1e-9) + xi) inside = !inside; } return inside; };
@@ -4804,7 +4946,15 @@ const Pad = {
       if (d.move || d.resize) { this.relink(); this.saveSoon(); this.redraw(); }
       if (d.shape) { this.endShape(d); this.growInf(); return; }
       if (d.textTap) { this.textAt(d.textTap); return; }
-      if (d.s) this.growInf();
+      if (d.s) {
+        if (this.pg().inf) this.growInf();
+        else if (d.maxX > 1.01 && Math.round((d.maxX + 0.04) * this.W) > (this.PW || this.W)) {
+          const b = body(), sl0 = b.scrollLeft, st0 = b.scrollTop;
+          this.layout();
+          b.scrollLeft = sl0; b.scrollTop = st0;
+          this.redraw();
+        }
+      }
       if (this.dirty && !this.saveT) this.saveSoon();
       if (d.lasso) {
         // un tocco (senza giro): seleziona quello che c’è sotto; un nodo porta con sé il suo contenuto
@@ -4968,10 +5118,27 @@ const Pad = {
           for (const pg of this.data.pages) {
             if (!pg.strokes.length && this.data.pages.length > 1) continue;
             const cv = padExportCanvas(pg, this.bg());
-            const png = await doc.embedPng(await new Promise(r => cv.toBlob(b => b.arrayBuffer().then(r), 'image/png')));
-            const W = 595, H = W * cv.height / cv.width;
-            const page = doc.addPage([W, H]);
-            page.drawImage(png, { x: 0, y: 0, width: W, height: H });
+            if (!pg.inf) {
+              const m = padA4Metrics(pg, { trim: true });
+              const sliceH = Math.round(cv.height / m.pages);
+              for (let k = 0; k < m.pages; k++) {
+                const y0 = k * sliceH;
+                const sh = k === m.pages - 1 ? cv.height - y0 : sliceH;
+                if (sh <= 0) continue;
+                const part = document.createElement('canvas');
+                part.width = cv.width; part.height = sh;
+                part.getContext('2d').drawImage(cv, 0, y0, cv.width, sh, 0, 0, cv.width, sh);
+                const png = await doc.embedPng(await new Promise(r => part.toBlob(b => b.arrayBuffer().then(r), 'image/png')));
+                const W = 595, H = W * part.height / part.width;
+                const page = doc.addPage([W, H]);
+                page.drawImage(png, { x: 0, y: 0, width: W, height: H });
+              }
+            } else {
+              const png = await doc.embedPng(await new Promise(r => cv.toBlob(b => b.arrayBuffer().then(r), 'image/png')));
+              const W = 595, H = W * cv.height / cv.width;
+              const page = doc.addPage([W, H]);
+              page.drawImage(png, { x: 0, y: 0, width: W, height: H });
+            }
           }
           const bytes = await doc.save();
           downloadBlob(new Blob([bytes], { type: 'application/pdf' }), `${name}.pdf`);

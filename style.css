@@ -6483,3 +6483,38 @@ u.ul-l { text-decoration-color: #4d7c0f; }
 :root[data-theme="dark"] .pen-dot-red   { background: #ff8a8a; }
 :root[data-theme="dark"] .pen-dot-green { background: #7ee08a; }
 :root[data-theme="dark"] .pen-dot-amber { background: #fce883; }
+
+/* =====================================================================
+   v4.46: Ricerca fonti (sezioni + PDF), Importa .md/.zip/.csv/Google Docs,
+          salvataggio risposte in Chiedi alle tue fonti
+   ===================================================================== */
+.sr-row-item { display: flex; align-items: center; gap: 6px; }
+.sr-row-item > .row { flex: 1; min-width: 0; }
+.sr-split { flex: none; margin-right: 6px; min-height: 32px; padding: 0 9px; }
+.sr-idx-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px 12px; margin: -4px 0 14px; padding: 8px 12px;
+  border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--surface); font-size: 0.86rem; color: var(--muted);
+}
+.im-seg { flex-wrap: wrap; }
+.im-subblk {
+  margin: 12px 0; padding: 12px 14px;
+  border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.im-csv-prev { margin: 2px 0 0; }
+.gd-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 10px; }
+.gd-q { flex: 1 1 200px; margin: 0 !important; }
+.gd-box { max-height: 44vh; overflow-y: auto; }
+.gd-opts { margin-top: 10px; justify-content: space-between; }
+.gd-ic {
+  flex: none; display: inline-grid; place-items: center;
+  min-width: 34px; height: 24px; padding: 0 6px; border-radius: 6px;
+  background: var(--accent-soft); color: var(--accent);
+  font-size: 0.72rem; font-weight: 800; letter-spacing: 0.03em;
+}
+.ask-acts {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line);
+}

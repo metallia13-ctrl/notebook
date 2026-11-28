@@ -7511,7 +7511,21 @@ function askRank(chunks, q) {
 }
 const askHref = c => (c.type === 'pdf' ? `#/pdf/${c.id}/${c.page}` : `#/sec/${c.id}/read`);
 const askLabel = c => (c.type === 'pdf' ? `${c.title}, p. ${c.page}` : `${c.title}${c.head ? ` › ${c.head}` : ''}`);
-function askAnswerHtml(h) {
+function askItemToMd(h, { includeSources = true } = {}) {
+  const ok = n => n >= 1 && n <= (h.src || []).length;
+  let body = cleanSimpleTex(repairMarkdownTables(repairAsciiDiagrams(String(h.answer || '').trim())));
+  body = body.replace(/\[(\d{1,2})\]/g, (m, n) => {
+    if (!ok(+n)) return '';
+    const c = h.src[+n - 1];
+    return c.type === 'pdf' ? `([${c.title}, p. ${c.page}](#/pdf/${c.id}/${c.page}))` : `([[${c.title}]])`;
+  });
+  if (!includeSources) return body;
+  const used = (h.src || []).map((c, i) => ({ c, n: i + 1 })).filter(x => new RegExp(`\\[${x.n}\\]`).test(h.answer || ''));
+  if (!used.length) return body;
+  const srcMd = used.map(x => (x.c.type === 'pdf' ? `- 📄 [${x.c.title}, p. ${x.c.page}](#/pdf/${x.c.id}/${x.c.page})` : `- [[${x.c.title}]]${x.c.head ? ` › ${x.c.head}` : ''}`)).join('\n');
+  return `${body}\n\n### Fonti\n${srcMd}`;
+}
+function askAnswerHtml(h, idx = 0) {
   const ok = n => n >= 1 && n <= h.src.length;
   const body = renderMd(h.answer).replace(/\[(\d{1,2})\]/g, (m, n) => (ok(+n) ? `<a class="cite" href="${askHref(h.src[n - 1])}" title="${esc(askLabel(h.src[n - 1]))}">${n}</a>` : ''));
   const used = h.src.map((c, i) => ({ c, n: i + 1 })).filter(x => new RegExp(`\\[${x.n}\\]`).test(h.answer));
@@ -7519,20 +7533,91 @@ function askAnswerHtml(h) {
     <p class="ask-q">${esc(h.q)}</p>
     <div class="notes ask-body">${body}</div>
     ${used.length ? `<ol class="ask-src">${used.map(x => `<li value="${x.n}"><a href="${askHref(x.c)}">${x.c.type === 'pdf' ? '📄 ' : ''}${esc(askLabel(x.c))}</a></li>`).join('')}</ol>` : ''}
+    <div class="ask-acts">
+      <button type="button" class="btn sm primary" data-ask-save="new:${idx}">💾 Salva come nuova sezione</button>
+      <button type="button" class="btn sm" data-ask-save="add:${idx}">＋ Aggiungi a una sezione</button>
+      <button type="button" class="btn sm ghost" data-ask-save="copy:${idx}">Copia</button>
+    </div>
   </article>`;
+}
+function askSaveNewSheet(h) {
+  return new Promise(resolve => {
+    const nbs = state.notebooks.filter(n => !n.kind);
+    if (!nbs.length) { toast('Crea prima un notebook'); resolve(null); return; }
+    const defNb = (askState.scope && nbById(askState.scope)) ? askState.scope : nbs[0].id;
+    const defTitle = String(h.q || '').replace(/[?!.]+$/, '').trim().slice(0, 90) || 'Sintesi dalle fonti';
+    const sh = openSheet(`
+      <h2>Salva risposta come nuova sezione</h2>
+      <label class="field"><span>Titolo della sezione</span><input class="input" id="asTitle" value="${esc(defTitle)}"></label>
+      <div class="grid2">
+        <label class="field"><span>Notebook</span><select class="input" id="asNb">${nbs.map(n => `<option value="${n.id}" ${n.id === defNb ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}</select></label>
+        <label class="field"><span>Cartella</span><select class="input" id="asGrp"></select></label>
+      </div>
+      <label class="check"><input type="checkbox" id="asSrc" checked><span>Includi l’elenco cliccabile delle fonti in fondo</span></label>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" data-as="no">Annulla</button>
+        <button type="button" class="btn primary" data-as="ok">Crea sezione</button>
+      </div>`, { label: 'Salva come sezione', onClose: v => resolve(v || null) });
+    const fillG = () => {
+      const nb = nbById($('#asNb', sh.el).value);
+      $('#asGrp', sh.el).innerHTML = nb ? groupOptions(nb, '') : '<option value="">Nessuna</option>';
+    };
+    fillG();
+    $('#asNb', sh.el).addEventListener('change', fillG);
+    $('[data-as="no"]', sh.el).onclick = () => sh.close(null);
+    $('[data-as="ok"]', sh.el).onclick = async () => {
+      const nbId = $('#asNb', sh.el).value;
+      const title = $('#asTitle', sh.el).value.trim() || defTitle;
+      const gv = $('#asGrp', sh.el).value;
+      const groupId = gv && gv !== '__new' ? gv : null;
+      const md = askItemToMd(h, { includeSources: $('#asSrc', sh.el).checked });
+      const sec = newSection(nbId, { groupId, title, md, source: 'Chiedi alle tue fonti' });
+      await saveSection(sec);
+      sh.close(sec);
+    };
+  });
 }
 function viewAsk(nbId) {
   if (nbId !== undefined && nbById(nbId)) askState.scope = nbId;
-  const nbs = state.notebooks.filter(n => !n.kind && secsOf(n.id).length);
+  const nbs = state.notebooks.filter(n => !n.kind && (secsOf(n.id).length || state.pdfs.some(p => p.notebookId === n.id)));
   if (askState.scope && !nbById(askState.scope)) askState.scope = '';
   setView(`
-    <header class="page-head"><div><h1>Chiedi alle tue fonti</h1><p class="lede">La risposta viene solo dai tuoi appunti e dai tuoi PDF, con il numero della fonte dopo ogni affermazione. Se lì non c’è, te lo dice.</p></div></header>
+    <header class="page-head"><div><h1>Chiedi alle tue fonti</h1><p class="lede">La risposta viene solo dai tuoi appunti e dai tuoi PDF, con il numero della fonte dopo ogni affermazione. Puoi salvarla subito come nuova sezione o aggiungerla a una esistente.</p></div></header>
     ${AI.ready() ? `<form class="ask-form" id="askF">
       <label class="field"><span>Dove cercare</span><select class="input" id="askScope"><option value="">Tutti i notebook</option>${nbs.map(n => `<option value="${n.id}" ${n.id === askState.scope ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}</select></label>
       <label class="field"><span>Domanda</span><textarea class="input" id="askQ" rows="2" placeholder="Es. Qual è la differenza tra sindrome di Wallenberg e sindrome di Weber?"></textarea></label>
-      <div class="actions"><button class="btn primary" type="submit" id="askGo">Chiedi</button></div>
+      <div class="actions"><button class="btn primary" type="submit" id="askGo">Chiedi</button><a class="btn ghost" href="#/search">🔍 Cerca testuale in tutte le fonti</a></div>
     </form>` : '<div class="empty"><p>Serve la chiave dell’AI: aggiungila in Impostazioni → Intelligenza artificiale.</p><a class="btn primary" href="#/settings">Vai alle impostazioni</a></div>'}
-    <div id="askOut">${askState.hist.map(askAnswerHtml).join('')}</div>`);
+    <div id="askOut">${askState.hist.map((h, i) => askAnswerHtml(h, i)).join('')}</div>`);
+  // Indicizza in sottofondo eventuali PDF locali non ancora indicizzati così entrano subito nelle fonti
+  loadPdfTextKeys().then(() => { if (PdfIndex.pending().length) PdfIndex.run(); });
+  $('#askOut')?.addEventListener('click', async e => {
+    const b = e.target.closest('[data-ask-save]');
+    if (!b) return;
+    const [act, rawIdx] = b.dataset.askSave.split(':');
+    const h = askState.hist[+rawIdx];
+    if (!h) return;
+    if (act === 'copy') {
+      try { await navigator.clipboard.writeText(askItemToMd(h, { includeSources: true })); toast('Risposta copiata in Markdown'); }
+      catch { toast('Impossibile copiare negli appunti', 'err'); }
+      return;
+    }
+    if (act === 'new') {
+      const sec = await askSaveNewSheet(h);
+      if (sec) toast(`Sezione “${sec.title}” creata`, '', { label: 'Apri', fn: () => go(`#/sec/${sec.id}/read`) });
+      return;
+    }
+    if (act === 'add') {
+      const target = await pickSectionSheet('A quale sezione aggiungere la risposta?');
+      if (!target) return;
+      const head = String(h.q || '').replace(/[?!.]+$/, '').trim() || 'Sintesi dalle fonti';
+      const addMd = `## ${head}\n\n${askItemToMd(h, { includeSources: true })}`;
+      const base = String(target.md || '').replace(/\s+$/, '');
+      target.md = base ? `${base}\n\n${addMd}` : addMd;
+      await saveSection(target);
+      toast(`Risposta aggiunta a “${target.title}”`, '', { label: 'Apri', fn: () => go(`#/sec/${target.id}/read`) });
+    }
+  });
   const f = $('#askF');
   if (!f) return;
   $('#askScope').addEventListener('change', e => { askState.scope = e.target.value; });
@@ -7558,7 +7643,7 @@ function viewAsk(nbId) {
       askState.hist.unshift({ q, answer, src });
       askState.hist = askState.hist.slice(0, 10);
       $('#askQ').value = '';
-      $('#askOut').innerHTML = askState.hist.map(askAnswerHtml).join('');
+      $('#askOut').innerHTML = askState.hist.map((h, i) => askAnswerHtml(h, i)).join('');
     } catch (err) { toast(err.message || 'Non riuscito', 'err'); }
     btn.disabled = false; btn.textContent = 'Chiedi';
   });
