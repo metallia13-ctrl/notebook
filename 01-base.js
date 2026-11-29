@@ -10,7 +10,7 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '4.47';
+const APP_VERSION = '4.48';
 
 // v4.01: Safari (iPad e iPhone) non sa ancora leggere un ReadableStream con “for await”.
 // Il lettore PDF lo usa per prendere il testo delle pagine: senza questo, su iPad il testo
@@ -3147,6 +3147,92 @@ async function removeOrphanImages(candidates) {
   gone.forEach(im => forgetImageUrl(im.id));
   await removeRecords(gone.map(im => ({ store: 'images', rec: im })));
   return gone.length;
+}
+
+
+/* =====================================================================
+   v4.48: Drag & drop e incolla immagini ovunque (anche da lazo S Pen,
+   multischermo Android/Windows, browser e lettore PDF in Affianca)
+   ===================================================================== */
+const IMG_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|avif|heic|heif)$/i;
+function hasImageTransfer(dt) {
+  if (!dt) return false;
+  const items = [...(dt.items || [])];
+  if (items.some(i => i.kind === 'file' && (!i.type || i.type.startsWith('image/')))) return true;
+  const files = [...(dt.files || [])];
+  if (files.some(f => (f.type && f.type.startsWith('image/')) || IMG_EXT_RE.test(f.name || ''))) return true;
+  const types = [...(dt.types || [])];
+  if (types.includes('Files') || types.includes('application/x-moz-file')) return true;
+  return false;
+}
+async function extractImageBlobsFromTransfer(dt) {
+  if (!dt) return [];
+  const out = [];
+  const seen = new Set();
+  const pushFile = f => {
+    if (!f) return;
+    const ok = (f.type && f.type.startsWith('image/')) || IMG_EXT_RE.test(f.name || '');
+    if (!ok) return;
+    const key = `${f.name || ''}:${f.size || 0}:${f.lastModified || 0}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(f);
+  };
+  [...(dt.files || [])].forEach(pushFile);
+  if (!out.length) {
+    [...(dt.items || [])].forEach(it => {
+      if (it.kind === 'file' && (!it.type || it.type.startsWith('image/'))) pushFile(it.getAsFile());
+    });
+  }
+  if (!out.length) {
+    const html = dt.getData && dt.getData('text/html');
+    if (html && /<img\b/i.test(html)) {
+      try {
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const imgs = [...doc.querySelectorAll('img[src]')].slice(0, 6);
+        for (const img of imgs) {
+          const src = img.getAttribute('src') || '';
+          if (!src) continue;
+          if (/^data:image\//i.test(src) || /^https?:\/\//i.test(src)) {
+            try {
+              const res = await fetch(src);
+              if (res.ok) {
+                const b = await res.blob();
+                if (b && b.type && b.type.startsWith('image/')) out.push(b);
+              }
+            } catch { /* CORS o sorgente non raggiungibile */ }
+          }
+        }
+      } catch { /* ignora */ }
+    }
+  }
+  return out;
+}
+async function readClipboardImageBlobs() {
+  if (!navigator.clipboard || typeof navigator.clipboard.read !== 'function') {
+    throw new Error('Questo browser non permette la lettura diretta degli appunti: usa Incolla (o Ctrl+V) dentro Modifica.');
+  }
+  const items = await navigator.clipboard.read();
+  const out = [];
+  for (const item of items) {
+    const type = (item.types || []).find(t => t.startsWith('image/'));
+    if (!type) continue;
+    try {
+      const b = await item.getType(type);
+      if (b && b.size) out.push(b);
+    } catch { /* ignora */ }
+  }
+  return out;
+}
+async function saveImageBlobsMd(blobs, notebookId, caption = '') {
+  const mds = [];
+  for (const b of blobs) {
+    try {
+      const im = await saveImage(await compressImage(b), notebookId);
+      mds.push(imageMd(im.id, caption));
+    } catch { /* salta formati non validi */ }
+  }
+  return mds;
 }
 
 async function compressImage(blob, { max = 1600, quality = 0.82 } = {}) {

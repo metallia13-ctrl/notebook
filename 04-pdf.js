@@ -1495,18 +1495,55 @@ function viewPdf(id, pageParam, modeParam = '') {
       else toast(`Figura aggiunta a “${sec.title}”`, '', { label: 'Apri', fn: () => go(`#/sec/${sec.id}/read`) });
     };
   }
-  // v3.80: il riquadro ritagliato con lo strumento Ritaglia
+  // Trova l’eventuale sezione già aperta nell’altra metà dello schermo (pagina principale o Affianca)
+  const findPeerSection = () => {
+    let h = '';
+    let peerWin = null;
+    if (EMBED) {
+      try { h = parent.location.hash || ''; peerWin = parent; } catch { /* niente */ }
+    } else if (typeof Split !== 'undefined' && Split.isOpen()) {
+      h = Split.frameHash || '';
+      try { if (Split.frame?.contentWindow?.location?.hash) { h = Split.frame.contentWindow.location.hash; peerWin = Split.frame.contentWindow; } } catch { /* niente */ }
+    }
+    const m = String(h).match(/^#\/sec\/([^/]+)(?:\/([^/]+))?/);
+    if (!m) return null;
+    const sec = secById(m[1]);
+    return sec ? { sec, mode: m[2] || 'read', peerWin } : null;
+  };
+  const sendCropToPeer = async (peer, cv, page, fbox, src) => {
+    const im = await saveImage(await canvasToImage(cv, 0.9), peer.sec.notebookId);
+    await setImageSource(im, meta.id, page, fbox);
+    if (peer.mode === 'edit' && peer.peerWin) {
+      try {
+        peer.peerWin.postMessage({ nbEmbed: 'insert-img', secId: peer.sec.id, imgId: im.id, caption: src }, location.origin);
+        toast(`Immagine inviata nell’editor di “${peer.sec.title}”`);
+        return;
+      } catch { /* fallback su salvataggio diretto */ }
+    }
+    await appendImagesUnder(peer.sec, 'Figure dal PDF', [imageMd(im.id, src)]);
+    toast(`Ritaglio inviato a “${peer.sec.title}”`);
+  };
+  // v3.80 + v4.48: il riquadro ritagliato con lo strumento Ritaglia (invio diretto 1-tocco alla sezione affiancata)
   async function cropFlow(page, box, liveRect) {
     const sz = sizeOf(page);
     let fbox = { x: box[0] / sz.width, y: box[1] / sz.height, w: box[2] / sz.width, h: box[3] / sz.height };
     if (liveRect) liveRect.remove();
+    const peer = findPeerSection();
     // v3.81: prima si sistema il riquadro (maniglie, scritte vicine), poi si sceglie dove salvarlo
-    fbox = await cropEditor({ doc: R.doc, page, box: fbox, title: `${meta.name}, pagina ${page}` });
+    fbox = await cropEditor({ doc: R.doc, page, box: fbox, title: `${meta.name}, pagina ${page}`, peerSec: peer?.sec || null });
     if (!fbox) return;
+    const sendPeerDirect = !!fbox._sendPeer;
+    delete fbox._sendPeer;
     const f = { page, box: fbox };
     const cv = await figCanvas(f, 1800);
     if (!cv) { toast('Non riesco a ritagliare questa parte della pagina', 'err'); return; }
+    const src = `${meta.name}, p. ${page}`;
+    if (sendPeerDirect && peer) {
+      await sendCropToPeer(peer, cv, page, fbox, src);
+      return;
+    }
     const choice = await actionSheet(`Ritaglio di pagina ${page}`, [
+      ...(peer ? [{ key: 'peer', label: `➜ Invia subito a “${peer.sec.title}”` }] : []),
       { key: 'anat', label: 'Salva nell’atlante di anatomia' },
       { key: 'atlas', label: 'Salva nell’atlante diagnostico' },
       { key: 'add', label: 'Aggiungi a una sezione' },
@@ -1514,7 +1551,7 @@ function viewPdf(id, pageParam, modeParam = '') {
       { key: 'save', label: 'Scarica l’immagine' }
     ]);
     if (!choice) return;
-    const src = `${meta.name}, p. ${page}`;
+    if (choice === 'peer' && peer) { await sendCropToPeer(peer, cv, page, fbox, src); return; }
     if (choice === 'save') { cv.toBlob(b => downloadBlob(b, `${meta.name} p${page}.jpg`), 'image/jpeg', 0.9); return; }
     if (choice === 'anat' || choice === 'atlas') { await saveCropToAtlas(choice, cv, src, { pdf: meta.id, page, box: fbox }); return; }
     const sec = await pickSectionSheet('Aggiungi il ritaglio a…', meta.sectionId);
@@ -2334,10 +2371,11 @@ async function boxWithLabels(doc, pageNo, box) {
   x = Math.max(0, x - pad); y = Math.max(0, y - pad); r = Math.min(1, r + pad); b = Math.min(1, b + pad);
   return { x, y, w: r - x, h: b - y };
 }
-function cropEditor({ doc, page, box, title = '', autoLabels = false }) {
+function cropEditor({ doc, page, box, title = '', autoLabels = false, peerSec = null }) {
   return new Promise(async resolve => {
     let bx = { ...(box || { x: 0.05, y: 0.05, w: 0.9, h: 0.9 }) };
     const root = $('#modalRoot');
+    const peerLabel = peerSec ? (peerSec.title.length > 26 ? peerSec.title.slice(0, 25) + '…' : peerSec.title) : '';
     root.innerHTML = `
       <div class="overlay full ce-wrap" role="dialog" aria-modal="true" aria-label="Ritaglio">
         <div class="ce-head">
@@ -2346,7 +2384,7 @@ function cropEditor({ doc, page, box, title = '', autoLabels = false }) {
             <button class="btn sm" type="button" data-ce="labels" title="Allarga il riquadro fino a comprendere le etichette intorno">Includi le scritte vicine</button>
             <button class="btn sm ghost" type="button" data-ce="page">Tutta la pagina</button>
             <button class="btn sm ghost" type="button" data-ce="no">Annulla</button>
-            <button class="btn sm primary" type="button" data-ce="ok">Usa questo riquadro</button>
+            ${peerSec ? `<button class="btn sm primary" type="button" data-ce="peer" title="Invia subito il ritaglio alla sezione aperta di fianco">➜ Invia a “${esc(peerLabel)}”</button><button class="btn sm" type="button" data-ce="ok">Altre opzioni…</button>` : '<button class="btn sm primary" type="button" data-ce="ok">Usa questo riquadro</button>'}
           </div>
         </div>
         <p class="hint ce-hint">Trascina i quadratini per allargare o stringere, il riquadro per spostarlo; trascina fuori per disegnarne uno nuovo.</p>
@@ -2418,6 +2456,7 @@ function cropEditor({ doc, page, box, title = '', autoLabels = false }) {
       const b = e.target.closest('[data-ce]');
       if (!b) return;
       if (b.dataset.ce === 'no') done(null);
+      if (b.dataset.ce === 'peer') done({ ...bx, _sendPeer: true });
       if (b.dataset.ce === 'ok') done(bx);
       if (b.dataset.ce === 'page') { bx = { x: 0, y: 0, w: 1, h: 1 }; paint(); }
       if (b.dataset.ce === 'labels') { try { bx = await boxWithLabels(doc, page, bx); paint(); } catch { toast('Su questa pagina non trovo scritte da includere'); } }

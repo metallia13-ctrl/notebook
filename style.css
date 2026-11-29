@@ -6518,3 +6518,27 @@ u.ul-l { text-decoration-color: #4d7c0f; }
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
   margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line);
 }
+
+/* =====================================================================
+   v4.48: Drag & drop immagini in Leggi, Modifica (Anteprima/Codice) e Flashcard
+   ===================================================================== */
+.img-drop-on {
+  outline: 2px dashed var(--accent);
+  outline-offset: 4px;
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+.wy-b.wy-drop-after {
+  box-shadow: 0 3px 0 0 var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.fold.fold-drop-on {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.card-drop-on {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}

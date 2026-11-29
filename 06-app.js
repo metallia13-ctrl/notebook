@@ -1355,6 +1355,8 @@ function initEmbed() {
       else location.hash = e.data.hash;
     } else if (e.data.nbEmbed === 'back') {
       history.back();
+    } else if (e.data.nbEmbed === 'insert-img' && typeof window._openEditorInsertImg === 'function') {
+      window._openEditorInsertImg(e.data.secId, e.data.imgId, e.data.caption || '');
     }
   });
   window.addEventListener('storage', e => {
@@ -1509,6 +1511,8 @@ async function init() {
       if (typeof e.data.hash === 'string') Split.frameHash = e.data.hash;
     } else if (e.data.nbEmbed === 'state') {
       Split.onFrameState(e.data);
+    } else if (e.data.nbEmbed === 'insert-img' && typeof window._openEditorInsertImg === 'function') {
+      window._openEditorInsertImg(e.data.secId, e.data.imgId, e.data.caption || '');
     }
   });
   PNote.init();
@@ -1603,6 +1607,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.48", title: "trascina e incolla immagini ovunque (lazo S Pen, multischermo e PDF in Affianca)", html: `      <ul>
+        <li><strong>Trascina immagini direttamente nelle sezioni</strong>: in <em>Leggi</em>, <em>Modifica (Anteprima e Codice)</em> e nell’<em>Editor Flashcard</em> puoi trascinare un’immagine (dal lazo S Pen / Selezione intelligente, Samsung Notes, Galleria, browser o PC) direttamente sul paragrafo o blocco desiderato: una linea luminosa mostra il punto esatto di inserimento.</li>
+        <li><strong>📋 Incolla img in 1 tocco</strong>: se con il lazo S Pen usi <em>Copia</em>, il pulsante <strong>📋 Incolla img</strong> (in <em>Leggi</em> e in <em>Modifica</em>, oltre a <code>Ctrl+V</code> ovunque) salva e inserisce subito l’immagine dagli appunti senza aprire la tastiera.</li>
+        <li><strong>Invio 1-tocco dal PDF in Affianca</strong>: quando hai le slide PDF da un lato e una sezione dall’altro, lo strumento <em>Ritaglia</em> del PDF mostra subito <strong>➜ Invia a “[Nome sezione]”</strong> e inserisce il ritaglio direttamente nella sezione aperta (anche nel cursore di Modifica).</li>
+      </ul>` },
   { v: "4.47", title: "blocco note: pagine A4 consecutive pulite, centrate e zoom senza salti", html: `      <ul>
         <li><strong>Stop alle pagine A4 vuote fantasma</strong>: il conteggio dei fogli A4 consecutivi (<code>A4 · 2</code>, <code>A4 · 3</code>…) ora è indipendente dallo zoom e dall’altezza dello schermo; rimpicciolendo non compaiono più fogli vuoti in fondo, e quelli già creati in precedenza vengono ripuliti automaticamente all’apertura.</li>
         <li><strong>Fogli A4 centrati e con bordi nitidi</strong>: a zoom inferiore al 100% il foglio resta centrato su un fondale più scuro con contorno visibile. Eventuali appunti già scritti oltre il margine destro restano sempre raggiungibili scorrendo orizzontalmente (e non vengono più tagliati né a schermo né in PNG/PDF).</li>

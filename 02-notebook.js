@@ -968,8 +968,8 @@ function modeRead(sec, body) {
       </div>
       <div class="fp-radar" id="fpRadar" hidden></div>
       <div class="pk-bar" id="pkBar" hidden></div>
-      <div class="fold-tools"><button class="btn sm ghost ink-btn" data-act="listen" hidden>Ascolta</button><button class="btn sm ghost" data-act="listen-on" hidden title="Legge questa sezione e poi le successive del notebook">Ascolta da qui in poi</button><button class="btn sm ghost ink-btn" data-act="ink" hidden>Scrivi a mano</button><button class="btn sm ghost" data-act="imgs" hidden></button><button class="btn sm ghost" data-act="fold-all" hidden></button></div><article class="notes">${renderMd(sec.md)}</article>` : `
-      <div class="empty"><p>Sezione vuota.</p><a class="btn primary" href="#/sec/${sec.id}/edit">Scrivi in Modifica</a></div>`}
+      <div class="fold-tools"><button class="btn sm ghost ink-btn" data-act="listen" hidden>Ascolta</button><button class="btn sm ghost" data-act="listen-on" hidden title="Legge questa sezione e poi le successive del notebook">Ascolta da qui in poi</button><button class="btn sm ghost ink-btn" data-act="ink" hidden>Scrivi a mano</button><button class="btn sm ghost" type="button" data-act="paste-img" title="Incolla un’immagine copiata (es. dal lazo S Pen o da uno screenshot); puoi anche trascinarla qui sopra">📋 Incolla img</button><button class="btn sm ghost" data-act="imgs" hidden></button><button class="btn sm ghost" data-act="fold-all" hidden></button></div><article class="notes">${renderMd(sec.md)}</article>` : `
+      <div class="empty"><p>Sezione vuota. Puoi anche trascinare o incollare un’immagine qui.</p><div class="inline"><a class="btn primary" href="#/sec/${sec.id}/edit">Scrivi in Modifica</a><button class="btn" type="button" data-act="paste-img">📋 Incolla immagine</button></div></div>`}
     ${sec.md.trim() ? '<p class="hint sel-hint">Seleziona del testo per evidenziarlo, sottolinearlo, farne un cloze o una flashcard. Sul PC puoi anche usare il tasto destro.</p>' : ''}
     ${sec.studyhub ? `
       <div class="callout end">
@@ -997,6 +997,89 @@ function modeRead(sec, body) {
   bindSourcesBlock(body, sec, () => saveSection(sec), isCase(sec) ? 'caso' : 'sezione');
   $$('[data-eqopen]', body).forEach(b => b.addEventListener('click', async () => { const x = examQs().find(r => r.id === b.dataset.eqopen); if (x && await eqSheet(x)) route(); }));
   bindPdfRefsBlock(body, sec);
+  // v4.48: Drag & drop e incolla immagini direttamente nella sezione in Leggi (anche da lazo S Pen / multischermo)
+  const insertImagesInRead = async (blobs, foldEl = null) => {
+    if (!blobs || !blobs.length) return;
+    const mds = await saveImageBlobsMd(blobs, sec.notebookId);
+    if (!mds.length) { toast('Nessuna immagine valida trovata', 'err'); return; }
+    const prevMd = sec.md;
+    const block = mds.join('\n\n');
+    let placedIn = '';
+    if (foldEl) {
+      const hBtn = foldEl.querySelector(':scope > .fold-h > .fold-btn');
+      const hEl = foldEl.querySelector(':scope > .fold-h');
+      const hName = foldAccents((hBtn?.dataset.name || hEl?.textContent || '').trim());
+      if (hName) {
+        const { lines, list } = parseMdHeadings(sec.md);
+        const match = list.find(h => foldAccents(h.title) === hName) || list.find(h => foldAccents(h.title).startsWith(hName.slice(0, 30)));
+        if (match) {
+          lines.splice(match.endLine, 0, '', block, '');
+          sec.md = lines.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd() + '\n';
+          placedIn = match.title;
+        }
+      }
+    }
+    if (!placedIn) {
+      const base = String(sec.md || '').replace(/\s+$/, '');
+      sec.md = base ? `${base}\n\n${block}\n` : `${block}\n`;
+    }
+    await saveSection(sec);
+    const y = window.scrollY;
+    route();
+    window.scrollTo(0, y);
+    toast(placedIn ? `Immagine aggiunta in “${placedIn}”` : (mds.length === 1 ? 'Immagine aggiunta alla sezione' : `${mds.length} immagini aggiunte`), '', {
+      label: 'Annulla',
+      fn: async () => { sec.md = prevMd; await saveSection(sec); const yy = window.scrollY; route(); window.scrollTo(0, yy); }
+    });
+  };
+  let dropFold = null;
+  const clearReadDrop = () => {
+    body.classList.remove('img-drop-on');
+    if (dropFold) { dropFold.classList.remove('fold-drop-on'); dropFold = null; }
+  };
+  body.addEventListener('dragover', e => {
+    if (!hasImageTransfer(e.dataTransfer)) return;
+    e.preventDefault();
+    try { e.dataTransfer.dropEffect = 'copy'; } catch { /* niente */ }
+    body.classList.add('img-drop-on');
+    const f = e.target.closest && e.target.closest('.fold');
+    if (f !== dropFold) {
+      if (dropFold) dropFold.classList.remove('fold-drop-on');
+      dropFold = f && body.contains(f) ? f : null;
+      if (dropFold) dropFold.classList.add('fold-drop-on');
+    }
+  });
+  body.addEventListener('dragleave', e => {
+    if (!e.relatedTarget || !body.contains(e.relatedTarget)) clearReadDrop();
+  });
+  body.addEventListener('drop', async e => {
+    if (!hasImageTransfer(e.dataTransfer)) { clearReadDrop(); return; }
+    const targetFold = dropFold || (e.target.closest && e.target.closest('.fold'));
+    clearReadDrop();
+    const blobs = await extractImageBlobsFromTransfer(e.dataTransfer);
+    if (!blobs.length) return;
+    e.preventDefault();
+    try { await insertImagesInRead(blobs, targetFold); }
+    catch (err) { toast(err.message || 'Non riesco a inserire l’immagine', 'err'); }
+  });
+  const onReadPaste = async e => {
+    if (!body.isConnected || isTyping() || document.activeElement?.isContentEditable || $('#modalRoot').children.length) return;
+    const blobs = await extractImageBlobsFromTransfer(e.clipboardData);
+    if (!blobs.length) return;
+    e.preventDefault();
+    try { await insertImagesInRead(blobs, null); }
+    catch (err) { toast(err.message || 'Non riesco a incollare l’immagine', 'err'); }
+  };
+  document.addEventListener('paste', onReadPaste);
+  addCleanup(() => document.removeEventListener('paste', onReadPaste));
+  on('[data-act="paste-img"]', 'click', async () => {
+    try {
+      const blobs = await readClipboardImageBlobs();
+      if (!blobs.length) { toast('Negli appunti non c’è nessuna immagine: fai prima “Copia” sul ritaglio'); return; }
+      await insertImagesInRead(blobs, null);
+    } catch (err) { toast(err.message || 'Impossibile leggere gli appunti', 'err'); }
+  }, body);
+
   const notesEl = $('.notes', body);
   if (notesEl) {
     const readFolds = setupFolds(notesEl, sec.id);
@@ -2940,6 +3023,7 @@ function modeEdit(sec, body, opts = {}) {
         <button class="btn sm" type="button" data-ed="outline" aria-expanded="false" title="Vedi, sposta, rinomina o unisci i paragrafi della sezione">📑 Paragrafi <span class="ed-pcnt" id="edPcnt"></span></button>
         <button class="btn sm ghost" type="button" data-ed="find" aria-expanded="false" title="Trova e sostituisci (Ctrl+F)">🔍 Trova</button>
         <button class="btn sm ghost" type="button" data-ed="ins-pop" aria-expanded="false" title="Inserisci tabella, immagine, figura da PDF, link o HTML">＋ Inserisci ▾</button>
+        <button class="btn sm ghost" type="button" data-act="paste-img" title="Incolla un’immagine copiata (es. dal lazo S Pen o da uno screenshot); puoi anche trascinarla direttamente qui">📋 Img</button>
         ${AI.ready() ? '<button class="btn sm ed-ai-btn" type="button" data-act="ai-format" title="Fondi testi da più fonti eliminando i doppioni, oppure applica uno schema fisso">✨ Fondi / Riformatta</button>' : ''}
         <div class="seg sm ed-vseg" role="tablist" aria-label="Vista editor">
           <button type="button" role="tab" data-edview="wy" aria-selected="${savedView === 'wy'}">Anteprima</button>
@@ -2979,7 +3063,8 @@ function modeEdit(sec, body, opts = {}) {
       <button class="ed-mitem" type="button" data-ins="table">▦ Tabella</button>
       <button class="ed-mitem" type="button" data-ins="ascii">📐 Schema ASCII</button>
       <button class="ed-mitem" type="button" data-act="xref">🔗 Link a pagina</button>
-      <button class="ed-mitem" type="button" data-act="img">🖼 Immagine</button>
+      <button class="ed-mitem" type="button" data-act="img">🖼 Immagine da file</button>
+      <button class="ed-mitem" type="button" data-act="paste-img">📋 Incolla immagine dagli appunti</button>
       <button class="ed-mitem" type="button" data-act="pdf-fig">📄 Figura da PDF</button>
       <button class="ed-mitem" type="button" data-act="hw">✍️ Scrivi a mano</button>
       <button class="ed-mitem" type="button" data-act="html">&lt;/&gt; Blocco HTML</button>
@@ -3366,6 +3451,7 @@ function modeEdit(sec, body, opts = {}) {
 
   // ---------- Inizializzazione WYSIWYG ----------
   const wy = setupWysiwyg($('#edWy', body), ta, $('.edit-tools', body), {
+    notebookId: sec.notebookId,
     extraBars: [hlPop, ulPop, insPop],
     onContentChange: () => { pushHistSoon(); renderOutline(); },
     onBeforeMutate: () => pushHist(true),
@@ -3547,18 +3633,79 @@ function modeEdit(sec, body, opts = {}) {
     const list = await openPdfCropper(sec.notebookId, { sec });
     if (list.length) { pushHist(true); insertAtCursor(ta, `\n\n${list.map(r => imageMd(r.id, r.caption)).join('\n\n')}\n\n`); pushHist(true); refresh(); }
   }, body);
-  // Immagini incollate (es. uno screenshot su Windows) e tabelle da NotebookLM/Gemini
+  // v4.48: inserimento immagine in Modifica (da Incolla, Drag & Drop o ritaglio PDF in Affianca)
+  const insertMdInEditor = mdStr => {
+    if (!mdStr) return;
+    if (viewMode === 'wy' || (viewMode === 'split' && wy.lastFocus() === 'wy')) {
+      wy.insertMarkdownAfter(mdStr);
+    } else {
+      pushHist(true);
+      insertAtCursor(ta, `\n\n${mdStr}\n\n`);
+      pushHist(true);
+      refresh();
+    }
+  };
+  window._openEditorInsertImg = (targetSecId, imgId, caption = '') => {
+    if (!ta.isConnected || targetSecId !== sec.id) return false;
+    insertMdInEditor(imageMd(imgId, caption));
+    toast('Immagine inserita nell’editor (ricordati di Salvare)');
+    return true;
+  };
+  addCleanup(() => { if (window._openEditorInsertImg) window._openEditorInsertImg = null; });
+
+  on('[data-act="paste-img"]', 'click', async () => {
+    closePops();
+    try {
+      const blobs = await readClipboardImageBlobs();
+      if (!blobs.length) { toast('Negli appunti non c’è nessuna immagine: fai prima “Copia” sul ritaglio'); return; }
+      const mds = await saveImageBlobsMd(blobs, sec.notebookId);
+      if (!mds.length) { toast('Formato immagine non supportato', 'err'); return; }
+      insertMdInEditor(mds.join('\n\n'));
+      toast(mds.length === 1 ? 'Immagine incollata' : `${mds.length} immagini incollate`);
+    } catch (err) { toast(err.message || 'Impossibile leggere gli appunti', 'err'); }
+  }, body);
+
+  // Drag & Drop di immagini anche nel pannello Codice
+  const codePane = $('#edCodePane', body) || ta;
+  codePane.addEventListener('dragover', e => {
+    if (!hasImageTransfer(e.dataTransfer)) return;
+    e.preventDefault();
+    try { e.dataTransfer.dropEffect = 'copy'; } catch { /* niente */ }
+    codePane.classList.add('img-drop-on');
+  });
+  codePane.addEventListener('dragleave', e => {
+    if (!e.relatedTarget || !codePane.contains(e.relatedTarget)) codePane.classList.remove('img-drop-on');
+  });
+  codePane.addEventListener('drop', async e => {
+    codePane.classList.remove('img-drop-on');
+    if (!hasImageTransfer(e.dataTransfer)) return;
+    const blobs = await extractImageBlobsFromTransfer(e.dataTransfer);
+    if (!blobs.length) return;
+    e.preventDefault();
+    try {
+      const mds = await saveImageBlobsMd(blobs, sec.notebookId);
+      if (!mds.length) { toast('Nessuna immagine valida trovata', 'err'); return; }
+      pushHist(true);
+      insertAtCursor(ta, `\n\n${mds.join('\n\n')}\n\n`);
+      pushHist(true);
+      refresh();
+      toast(mds.length === 1 ? 'Immagine inserita' : `${mds.length} immagini inserite`);
+    } catch (err) { toast(err.message || 'Errore durante l’inserimento', 'err'); }
+  });
+
+  // Immagini incollate (es. uno screenshot o ritaglio S Pen) e tabelle da NotebookLM/Gemini
   ta.addEventListener('paste', async e => {
-    const item = [...(e.clipboardData?.items || [])].find(i => i.type.startsWith('image/'));
-    if (item) {
+    const blobs = await extractImageBlobsFromTransfer(e.clipboardData);
+    if (blobs.length) {
       e.preventDefault();
       try {
-        const im = await saveImage(await compressImage(item.getAsFile()), sec.notebookId);
+        const mds = await saveImageBlobsMd(blobs, sec.notebookId);
+        if (!mds.length) return;
         pushHist(true);
-        insertAtCursor(ta, `\n\n${imageMd(im.id)}\n\n`);
+        insertAtCursor(ta, `\n\n${mds.join('\n\n')}\n\n`);
         pushHist(true);
         refresh();
-        toast('Immagine incollata');
+        toast(mds.length === 1 ? 'Immagine incollata' : `${mds.length} immagini incollate`);
       } catch (err) { toast(err.message, 'err'); }
       return;
     }
@@ -5835,6 +5982,33 @@ function bindCardFieldTools(root, fields, notebookId) {
     f.addEventListener('focus', pick);
     f.addEventListener('pointerdown', pick);
     setupListEditing(f);
+    f.addEventListener('paste', async e => {
+      const blobs = await extractImageBlobsFromTransfer(e.clipboardData);
+      if (!blobs.length) return;
+      e.preventDefault();
+      try {
+        const mds = await saveImageBlobsMd(blobs, notebookId);
+        if (mds.length) { insertAtCursor(f, `\n${mds.join('\n')}\n`); toast('Immagine incollata nella flashcard'); }
+      } catch (err) { toast(err.message || 'Errore immagine', 'err'); }
+    });
+    f.addEventListener('dragover', e => {
+      if (!hasImageTransfer(e.dataTransfer)) return;
+      e.preventDefault();
+      try { e.dataTransfer.dropEffect = 'copy'; } catch { /* niente */ }
+      f.classList.add('card-drop-on');
+    });
+    f.addEventListener('dragleave', () => f.classList.remove('card-drop-on'));
+    f.addEventListener('drop', async e => {
+      f.classList.remove('card-drop-on');
+      if (!hasImageTransfer(e.dataTransfer)) return;
+      const blobs = await extractImageBlobsFromTransfer(e.dataTransfer);
+      if (!blobs.length) return;
+      e.preventDefault();
+      try {
+        const mds = await saveImageBlobsMd(blobs, notebookId);
+        if (mds.length) { insertAtCursor(f, `\n${mds.join('\n')}\n`); toast('Immagine inserita nella flashcard'); }
+      } catch (err) { toast(err.message || 'Errore immagine', 'err'); }
+    });
   });
   $$('[data-ct], [data-ct-mark]', root).forEach(b => b.addEventListener('pointerdown', e => {
     if (!['img', 'hw'].includes(b.dataset.ct)) e.preventDefault();
@@ -10588,7 +10762,7 @@ function taOffsetY(ta, pos) {
 }
 
 function setupWysiwyg(box, ta, tools, opts = {}) {
-  const { extraBars = [], onContentChange = () => {}, onBeforeMutate = () => {}, onAfterMutate = () => {}, onActiveChange = () => {} } = opts;
+  const { notebookId = '', extraBars = [], onContentChange = () => {}, onBeforeMutate = () => {}, onAfterMutate = () => {}, onActiveChange = () => {} } = opts;
   let raws = [], types = [];
   let enabled = true;
   const dirty = new Set();
@@ -10753,9 +10927,76 @@ function setupWysiwyg(box, ta, tools, opts = {}) {
     if (b) { notifyActive(+b.dataset.b); goToCode(+b.dataset.b); return; }
     if (e.target.closest('a')) e.preventDefault();
   });
-  // incollare: testo pulito; tabelle e schemi ASCII vengono sempre isolati come blocchi indipendenti
-  box.addEventListener('paste', e => {
-    if ([...(e.clipboardData?.items || [])].some(i => i.type.startsWith('image/'))) return;
+  // v4.48: inserisce un blocco Markdown (immagine, tabella o schema) subito dopo un blocco specifico o quello attivo
+  const insertMarkdownAfter = (mdBlock, targetBlk = null) => {
+    flush();
+    const idxs = contentIndices();
+    const idx = targetBlk && targetBlk.dataset.b !== 'new' ? +targetBlk.dataset.b
+      : (idxs.includes(curIdx) ? curIdx : (idxs.length ? idxs[idxs.length - 1] : -1));
+    onBeforeMutate();
+    if (idx >= 0 && raws[idx] !== undefined) {
+      const cur = raws[idx];
+      const core = cur.trimEnd();
+      const trail = cur.slice(core.length) || '\n\n';
+      raws[idx] = core ? `${core}\n\n${mdBlock}${trail}` : `${mdBlock}${trail}`;
+    } else {
+      raws = [`${mdBlock}\n`];
+    }
+    ta.value = raws.join('');
+    onContentChange();
+    onAfterMutate();
+    render();
+  };
+
+  // Drag & Drop di immagini direttamente sui blocchi dell’Anteprima (anche da lazo S Pen / multischermo)
+  let dropTargetBlk = null;
+  const clearWyDrop = () => {
+    box.classList.remove('img-drop-on');
+    if (dropTargetBlk) { dropTargetBlk.classList.remove('wy-drop-after'); dropTargetBlk = null; }
+  };
+  box.addEventListener('dragover', e => {
+    if (!hasImageTransfer(e.dataTransfer)) return;
+    e.preventDefault();
+    try { e.dataTransfer.dropEffect = 'copy'; } catch { /* niente */ }
+    box.classList.add('img-drop-on');
+    const blk = blockOf(e.target);
+    if (blk !== dropTargetBlk) {
+      if (dropTargetBlk) dropTargetBlk.classList.remove('wy-drop-after');
+      dropTargetBlk = blk;
+      if (dropTargetBlk) dropTargetBlk.classList.add('wy-drop-after');
+    }
+  });
+  box.addEventListener('dragleave', e => {
+    if (!e.relatedTarget || !box.contains(e.relatedTarget)) clearWyDrop();
+  });
+  box.addEventListener('drop', async e => {
+    const blk = dropTargetBlk || blockOf(e.target);
+    clearWyDrop();
+    if (!hasImageTransfer(e.dataTransfer)) return;
+    const blobs = await extractImageBlobsFromTransfer(e.dataTransfer);
+    if (!blobs.length) return;
+    e.preventDefault();
+    try {
+      const mds = await saveImageBlobsMd(blobs, notebookId);
+      if (!mds.length) { toast('Nessuna immagine valida trovata', 'err'); return; }
+      insertMarkdownAfter(mds.join('\n\n'), blk);
+      toast(mds.length === 1 ? 'Immagine inserita qui' : `${mds.length} immagini inserite`);
+    } catch (err) { toast(err.message || 'Non riesco a inserire l’immagine', 'err'); }
+  });
+
+  // incollare: immagini, testo pulito; tabelle e schemi ASCII vengono sempre isolati come blocchi indipendenti
+  box.addEventListener('paste', async e => {
+    const imgBlobs = await extractImageBlobsFromTransfer(e.clipboardData);
+    if (imgBlobs.length) {
+      e.preventDefault();
+      try {
+        const mds = await saveImageBlobsMd(imgBlobs, notebookId);
+        if (!mds.length) return;
+        insertMarkdownAfter(mds.join('\n\n'), blockOf(e.target));
+        toast(mds.length === 1 ? 'Immagine incollata' : `${mds.length} immagini incollate`);
+      } catch (err) { toast(err.message || 'Errore immagine', 'err'); }
+      return;
+    }
     // Se stai incollando dentro un editor Schema ASCII già aperto, lascia incollare il testo pulito lì dentro
     const aTa = e.target.closest('.wy-ascii-ta');
     if (aTa) {
@@ -11334,7 +11575,7 @@ function setupWysiwyg(box, ta, tools, opts = {}) {
     if (jmp.start >= 0) jumpInTextarea(ta, jmp);
   };
   render();
-  return { render, flush, jump, lastFocus: () => lastFocus, setBlockType, moveBlock, insertBlockAfter, deleteBlock, focusCharOffset };
+  return { render, flush, jump, lastFocus: () => lastFocus, setBlockType, moveBlock, insertBlockAfter, insertMarkdownAfter, deleteBlock, focusCharOffset };
 }
 
 /* ---------- Pagina “Da completare” ---------- */
