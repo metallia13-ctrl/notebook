@@ -1607,6 +1607,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.50", title: "lettore PDF: evidenzia, sottolinea e scrivi sempre anche su appunti a mano e scansioni", html: `      <ul>
+        <li><strong>Evidenzia, Sottolinea e Barra su PDF da app di appunti e scansioni</strong>: risolto il blocco su tablet/S Pen per cui trascinando l’evidenziatore la pagina scorreva senza evidenziare. Ora con la S Pen (o su pagine scansionate) il tratto resta bloccato sulla pagina, mentre con il dito scorri normalmente.</li>
+        <li><strong>Supporto automatico per PDF ibridi</strong>: anche se un PDF di appunti a mano o una scansione ha qualche parola selezionabile (es. un titolo o un numero di pagina), passando sopra le parti scritte a mano o le immagini l’app passa in automatico all’evidenziazione/sottolineatura a fascia libera, accettando anche tratti perfettamente orizzontali.</li>
+        <li><strong>Testo e linee proporzionati su scansioni ad alta risoluzione</strong>: lo strumento <em>Testo</em>, le sottolineature e la penna si adattano automaticamente alle coordinate delle pagine grandi (es. esportate da Samsung Notes, GoodNotes o scanner) e non falliscono mai su cattura del puntatore.</li>
+      </ul>` },
   { v: "4.49", title: "Prima passata e Pagina bianca: scrivi a mano o detta a voce", html: `      <ul>
         <li><strong>Prima passata (Copri e ripeti) con 3 modalità</strong>: scegli liberamente tra <strong>⌨️ Tastiera</strong>, <strong>🎙️ Detta</strong> (con trascrizione live e correzione automatica dei termini medici della sezione) e <strong>✍️ A mano</strong> (lavagna S Pen ad alto contrasto in modalità scura/notte con spessore persistente <code>− / +</code>). Puoi alternarle sullo stesso blocco senza perdere nulla.</li>
         <li><strong>Confronto visivo nella Verifica</strong>: se hai richiamato il blocco scrivendo a mano, nella fase <em>3. Verifica</em> compare l’anteprima nitida della tua grafia direttamente sopra gli appunti originali. Anche nella domanda <em>❓ Collega (Perché?)</em> puoi dettare la risposta.</li>

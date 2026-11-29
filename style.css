@@ -6612,3 +6612,22 @@ u.ul-l { text-decoration-color: #4d7c0f; }
   color: var(--accent);
   border-color: var(--accent);
 }
+
+/* =====================================================================
+   v4.50: PDF da app di appunti e scansioni — evidenzia/sottolinea/barra con S Pen
+   ===================================================================== */
+.pdf-app:is([data-tool="hl"], [data-tool="ul"], [data-tool="st"]) .pdf-page[data-text="0"],
+.pdf-app.pen-seen:is([data-tool="hl"], [data-tool="ul"], [data-tool="st"]) .pdf-page {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.pdf-app:is([data-tool="hl"], [data-tool="ul"], [data-tool="st"]) .pdf-page[data-text="0"] {
+  cursor: crosshair;
+}
+.pdf-app:is([data-tool="hl"], [data-tool="ul"], [data-tool="st"]) .pdf-page[data-text="0"] .textLayer {
+  pointer-events: none;
+}
+.pdf-ann .ann-area.live { opacity: 0.55; }
+.pdf-ann .ann-area.live.pastel { opacity: 0.78; }
+.pdf-ann .ann-area.live.area-line { opacity: 0.92; }

@@ -239,6 +239,18 @@ function viewPdf(id, pageParam, modeParam = '') {
   // la grafia, che a schermo scrivi sempre della stessa grandezza: così il tratto resta uguale
   // anche cambiando zoom, ruotando il tablet o aprendo il pannello di fianco.
   const inkWNow = (w = R.inkW) => +(w / (R.scale || fitScale() * (R.zoom || 1) || 1)).toFixed(3);
+  const ulHOf = sz => Math.max(1.6, +((sz?.width || 595) / 360).toFixed(2));
+  const textFsOf = sz => Math.max(11, Math.round((sz?.width || 595) / 54));
+  const minBandOf = sz => Math.max(12, +((sz?.height || 842) / 65).toFixed(2));
+  // Rileva la S Pen già al passaggio vicino allo schermo (hover), così touch-action:none è attivo dal primo tocco
+  const markPen = e => {
+    if (e.pointerType === 'pen' && !R.penSeen) {
+      R.penSeen = true;
+      app.classList.add('pen-seen');
+    }
+  };
+  app.addEventListener('pointerdown', markPen, true);
+  app.addEventListener('pointermove', markPen, true);
   const fitScale = () => {
     const avail = Math.max(200, scroller.clientWidth - (window.innerWidth < 600 ? 12 : 40));
     return Math.min(avail / R.base.width, 2.2);
@@ -355,9 +367,10 @@ function viewPdf(id, pageParam, modeParam = '') {
     const anns = meta.annots.filter(a => a.page === n);
     svg.innerHTML = anns.map(a => {
       if (a.type === 'hl') return `<g class="ann-hl${PDF_PASTEL_KEYS.has(a.color) ? ' pastel' : ''}" data-id="${a.id}">${a.rects.map(r => `<rect x="${r[0]}" y="${r[1]}" width="${r[2]}" height="${r[3]}" rx="1.5" fill="${pdfCol(a.color)}"/>`).join('')}</g>`;
-      if (a.type === 'ul') return `<g class="ann-ul" data-id="${a.id}">${a.rects.map(r => `<rect x="${r[0]}" y="${(r[1] + r[3] - 1.6).toFixed(2)}" width="${r[2]}" height="1.6" fill="${pdfCol(a.color, 2)}"/>`).join('')}</g>`;
+      const ulH = ulHOf(sz);
+      if (a.type === 'ul') return `<g class="ann-ul" data-id="${a.id}">${a.rects.map(r => `<rect x="${r[0]}" y="${(r[1] + r[3] - ulH).toFixed(2)}" width="${r[2]}" height="${ulH}" rx="${(ulH * 0.4).toFixed(2)}" fill="${pdfCol(a.color, 2)}"/>`).join('')}</g>`;
       if (a.type === 'ink') return `<path class="ann-ink ${inkIsMarker(a) ? `marker${PDF_PASTEL_INKS.has((a.color || '').toLowerCase()) ? ' pastel' : ''}` : ''}" data-id="${a.id}" d="${inkPath(a.pts)}" stroke="${esc(a.color)}" stroke-width="${a.w}"/>`;
-      if (a.type === 'st') return `<g class="ann-ul" data-id="${a.id}">${a.rects.map(r => `<rect x="${r[0]}" y="${(r[1] + r[3] * 0.52 - 0.8).toFixed(2)}" width="${r[2]}" height="1.6" fill="${pdfCol(a.color, 2)}"/>`).join('')}</g>`;
+      if (a.type === 'st') return `<g class="ann-ul" data-id="${a.id}">${a.rects.map(r => `<rect x="${r[0]}" y="${(r[1] + r[3] * 0.52 - ulH / 2).toFixed(2)}" width="${r[2]}" height="${ulH}" rx="${(ulH * 0.4).toFixed(2)}" fill="${pdfCol(a.color, 2)}"/>`).join('')}</g>`;
       if (a.type === 'shape') return shapeSvg(a);
       if (a.type === 'text') return `<g class="ann-text" data-id="${a.id}">${String(a.text).split('\n').map((l, k) => `<text x="${a.x}" y="${(a.y + (k + 1) * a.fs * 1.25).toFixed(2)}" font-size="${a.fs}" fill="${esc(a.color)}">${esc(l)}</text>`).join('')}</g>`;
       return '';
@@ -778,19 +791,24 @@ function viewPdf(id, pageParam, modeParam = '') {
     const sz = sizeOf(+el.dataset.p);
     return [+((e.clientX - r.left) / r.width * sz.width).toFixed(2), +((e.clientY - r.top) / r.height * sz.height).toFixed(2)];
   };
-  const hitShapeText = (n, x, y) => meta.annots.filter(a => a.page === n && (a.type === 'shape' || a.type === 'text')).reverse().find(a => {
-    if (a.type === 'text') {
-      const lines = String(a.text).split('\n');
-      const w = Math.max(...lines.map(l => l.length)) * a.fs * 0.55;
-      return x >= a.x - 3 && x <= a.x + w + 3 && y >= a.y - 2 && y <= a.y + lines.length * a.fs * 1.25 + 4;
-    }
-    const [x1, y1, x2, y2] = a.box;
-    return x >= Math.min(x1, x2) - 4 && x <= Math.max(x1, x2) + 4 && y >= Math.min(y1, y2) - 4 && y <= Math.max(y1, y2) + 4;
-  });
+  const hitTol = () => Math.max(3, 8 / (R.scale || 1));
+  const hitShapeText = (n, x, y) => {
+    const tol = hitTol();
+    return meta.annots.filter(a => a.page === n && (a.type === 'shape' || a.type === 'text')).reverse().find(a => {
+      if (a.type === 'text') {
+        const lines = String(a.text).split('\n');
+        const w = Math.max(...lines.map(l => l.length)) * a.fs * 0.58;
+        return x >= a.x - tol && x <= a.x + w + tol && y >= a.y - tol && y <= a.y + lines.length * a.fs * 1.25 + tol;
+      }
+      const [x1, y1, x2, y2] = a.box;
+      return x >= Math.min(x1, x2) - tol && x <= Math.max(x1, x2) + tol && y >= Math.min(y1, y2) - tol && y <= Math.max(y1, y2) + tol;
+    });
+  };
   const hitAnnot = (n, x, y) => {
+    const tol = hitTol();
     const anns = meta.annots.filter(a => a.page === n && a.rects);
     for (let i = anns.length - 1; i >= 0; i--) {
-      if (anns[i].rects.some(r => x >= r[0] - 1 && x <= r[0] + r[2] + 1 && y >= r[1] - 1 && y <= r[1] + r[3] + 2)) return anns[i];
+      if (anns[i].rects.some(r => x >= r[0] - tol / 2 && x <= r[0] + r[2] + tol / 2 && y >= r[1] - tol / 2 && y <= r[1] + r[3] + tol)) return anns[i];
     }
     return null;
   };
@@ -891,15 +909,35 @@ function viewPdf(id, pageParam, modeParam = '') {
     }
     return false;
   };
+  // v4.50: verifica se c’è davvero testo selezionabile proprio sotto il puntatore
+  // (nei PDF da app di appunti o scansioni con poche parole/intestazioni permette di evidenziare liberamente anche le parti scritte a mano o scansionate)
+  const hasNearbyText = (layer, x, y, padX = 18, padY = 14) => {
+    if (!layer) return false;
+    const hit = document.elementFromPoint(x, y);
+    const sp = hit && hit.closest ? hit.closest('.textLayer span') : null;
+    if (sp && layer.contains(sp) && String(sp.textContent || '').trim()) return true;
+    for (const s of layer.querySelectorAll('span')) {
+      const t = s.firstChild;
+      if (!t || t.nodeType !== 3 || !t.nodeValue.trim()) continue;
+      const r = s.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      if (x >= r.left - padX && x <= r.right + padX && y >= r.top - padY && y <= r.bottom + padY) return true;
+    }
+    return false;
+  };
   pagesEl.addEventListener('pointerdown', e => {
     if (!(e.pointerType === 'pen' || e.pointerType === 'mouse') || e.button !== 0) return;
     if (!['select', 'hl', 'ul', 'st'].includes(R.tool)) return;
-    const layer = e.target.closest ? e.target.closest('.textLayer') : null;
-    if (!layer || e.target.closest('.pdf-pin')) return;
+    const el = e.target.closest ? e.target.closest('.pdf-page') : null;
+    if (!el || el.dataset.text === '0' || e.target.closest('.pdf-pin, .pdf-sheet-tag')) return;
+    const layer = el.querySelector('.textLayer');
+    if (!layer) return;
     const sel = document.getSelection();
     // v3.84: premendo dentro il testo già selezionato lo si trascina (sulla mappa, in una sezione…):
     // lì decide il browser, come prima della 3.82
     if (!e.shiftKey && inSelection(sel, e.clientX, e.clientY)) return;
+    // Se non c’è testo selezionabile proprio qui (es. appunti a mano o scansione mista), lascia gestire allo strumento area libera
+    if (!e.shiftKey && !hasNearbyText(layer, e.clientX, e.clientY, R.tool === 'select' ? 24 : 18, R.tool === 'select' ? 18 : 14)) return;
     const a = e.shiftKey && sel.rangeCount ? { node: sel.anchorNode, offset: sel.anchorOffset } : textPos(layer, e.clientX, e.clientY);
     if (!a) return;
     e.preventDefault();
@@ -932,8 +970,11 @@ function viewPdf(id, pageParam, modeParam = '') {
   let penDown = false;
   pagesEl.addEventListener('touchstart', e => {
     stylusTaken = false;
-    if (!penDown || !ps || ps.type !== 'pen' || e.touches.length > 1) return;
-    if (e.cancelable) { e.preventDefault(); stylusTaken = true; }
+    if (e.touches.length > 1) return;
+    // Blocca lo scorrimento del browser sia quando la penna seleziona testo sia quando evidenzia/scrive in area libera
+    if (ink || (penDown && ps && ps.type === 'pen')) {
+      if (e.cancelable) { e.preventDefault(); stylusTaken = true; }
+    }
   }, { passive: false });
   // se il sistema ha comunque preso il gesto (pointercancel), applico lo strumento quando alzi
   // la penna: lo dice il touchend, oppure la penna che torna “sospesa” sopra lo schermo
@@ -993,30 +1034,62 @@ function viewPdf(id, pageParam, modeParam = '') {
     const g = hit && hit.closest && hit.closest('svg.pdf-ann [data-id], svg.pdf-occ [data-id]');
     if (g) removeAnnots([g.dataset.id]);
   };
+  const tryCapture = (el, pid) => { try { el.setPointerCapture(pid); } catch { /* ignora */ } };
+  // Calcola una fascia pulita per evidenziare/sottolineare/barrare anche trascinando in orizzontale su appunti a mano o scansioni
+  const areaBoxOf = (el, p0, p1, mode) => {
+    const sz = sizeOf(+el.dataset.p);
+    const x = Math.min(p0[0], p1[0]);
+    const w = Math.abs(p1[0] - p0[0]);
+    let y = Math.min(p0[1], p1[1]);
+    let h = Math.abs(p1[1] - p0[1]);
+    if (mode === 'hl') {
+      const minH = minBandOf(sz);
+      if (h < minH) {
+        const mid = (p0[1] + p1[1]) / 2;
+        y = Math.max(0, mid - minH / 2);
+        h = minH;
+      }
+    } else if (mode === 'ul' || mode === 'st') {
+      const ulH = ulHOf(sz);
+      if (h < ulH * 2) {
+        const mid = (p0[1] + p1[1]) / 2;
+        y = mode === 'ul' ? Math.max(0, mid - ulH) : Math.max(0, mid - ulH);
+        h = ulH * 2;
+      }
+    }
+    return [+x.toFixed(2), +y.toFixed(2), +w.toFixed(2), +h.toFixed(2)];
+  };
   pagesEl.addEventListener('pointerdown', e => {
     const el = e.target.closest('.pdf-page');
     if (!el || e.target.closest('.pdf-pin, .pdf-sheet-tag')) return;
-    if (e.pointerType === 'pen') R.penSeen = true;
+    if (e.pointerType === 'pen') { R.penSeen = true; app.classList.add('pen-seen'); }
     if (el.dataset.sheet && ['crop', 'occ'].includes(R.tool)) { if (e.button === 0) toast('Sui fogli per appunti si scrive e si disegna: Ritaglia e Occludi lavorano sulle pagine del PDF'); return; }
-    // v3.56: pagine scansionate (senza testo): Evidenzia, Sottolinea e Barra segnano un riquadro
-    if (['hl', 'ul', 'st'].includes(R.tool) && el.dataset.text === '0') {
+    // v4.50: su scansioni, PDF da app di appunti o zone senza testo selezionabile:
+    // Evidenzia, Sottolinea e Barra disegnano subito una fascia/riga libera; col dito si scorre quando usi la penna
+    if (['hl', 'ul', 'st'].includes(R.tool)) {
+      if (ps && ps.id === e.pointerId) return;
       if (e.pointerType === 'touch' && R.penSeen) { pan = { id: e.pointerId, x: e.clientX, y: e.clientY }; return; }
-      if (e.button > 0) return;
-      e.preventDefault();
-      el.setPointerCapture(e.pointerId);
-      const svg = el.querySelector('svg.pdf-ann') || (drawAnnots(+el.dataset.p), el.querySelector('svg.pdf-ann'));
-      const r = document.createElementNS(SVG_NS, 'rect');
-      r.setAttribute('class', 'ann-area live');
-      r.setAttribute('fill', pdfCol(R.color));
-      svg.append(r);
-      ink = { id: e.pointerId, el, occ: r, p0: pointInPage(el, e), area: R.tool };
-      return;
+      const noTextHere = el.dataset.text !== '1' || !hasNearbyText(el.querySelector('.textLayer'), e.clientX, e.clientY);
+      if (noTextHere) {
+        if (e.button > 0) return;
+        e.preventDefault();
+        tryCapture(el, e.pointerId);
+        const svg = el.querySelector('svg.pdf-ann') || (drawAnnots(+el.dataset.p), el.querySelector('svg.pdf-ann'));
+        const r = document.createElementNS(SVG_NS, 'rect');
+        const isLine = R.tool !== 'hl';
+        r.setAttribute('class', `ann-area live${isLine ? ' area-line' : (PDF_PASTEL_KEYS.has(R.color) ? ' pastel' : '')}`);
+        r.setAttribute('fill', isLine ? pdfCol(R.color, 2) : pdfCol(R.color));
+        r.setAttribute('rx', '1.5');
+        svg.append(r);
+        ink = { id: e.pointerId, el, occ: r, p0: pointInPage(el, e), area: R.tool };
+        return;
+      }
     }
     if (R.tool === 'shape') {
       if (e.pointerType === 'touch' && R.penSeen) { pan = { id: e.pointerId, x: e.clientX, y: e.clientY }; return; }
       if (e.button > 0) return;
       e.preventDefault();
-      el.setPointerCapture(e.pointerId);
+      tryCapture(el, e.pointerId);
       const svg = el.querySelector('svg.pdf-ann') || (drawAnnots(+el.dataset.p), el.querySelector('svg.pdf-ann'));
       const g = document.createElementNS(SVG_NS, 'g');
       svg.append(g);
@@ -1029,7 +1102,7 @@ function viewPdf(id, pageParam, modeParam = '') {
       if (e.pointerType === 'touch' && R.penSeen) { pan = { id: e.pointerId, x: e.clientX, y: e.clientY }; return; }
       if (e.button > 0) return;
       e.preventDefault();
-      el.setPointerCapture(e.pointerId);
+      tryCapture(el, e.pointerId);
       const svg = el.querySelector('svg.pdf-ann') || (drawAnnots(+el.dataset.p), el.querySelector('svg.pdf-ann'));
       const r = document.createElementNS(SVG_NS, 'rect');
       r.setAttribute('class', 'ann-crop live');
@@ -1041,7 +1114,7 @@ function viewPdf(id, pageParam, modeParam = '') {
       if (e.pointerType === 'touch' && R.penSeen) { pan = { id: e.pointerId, x: e.clientX, y: e.clientY }; return; }
       if (e.button > 0) return;
       e.preventDefault();
-      el.setPointerCapture(e.pointerId);
+      tryCapture(el, e.pointerId);
       const svg = el.querySelector('svg.pdf-occ') || (drawAnnots(+el.dataset.p), el.querySelector('svg.pdf-occ'));
       const r = document.createElementNS(SVG_NS, 'rect');
       r.setAttribute('class', 'ann-occ live');
@@ -1053,7 +1126,7 @@ function viewPdf(id, pageParam, modeParam = '') {
       if (e.pointerType === 'touch' && R.penSeen) { pan = { id: e.pointerId, x: e.clientX, y: e.clientY }; return; }
       if (e.button > 0 && !penErases(e)) return;
       e.preventDefault();
-      el.setPointerCapture(e.pointerId);
+      tryCapture(el, e.pointerId);
       if (R.tool === 'eraser' || penErases(e)) {
         // con la gomma della penna i tratti diventano “toccabili” solo per la durata del gesto
         ink = { eraser: true, id: e.pointerId, restore: R.tool !== 'eraser' ? R.tool : null };
@@ -1063,7 +1136,8 @@ function viewPdf(id, pageParam, modeParam = '') {
       }
       const svg = el.querySelector('svg.pdf-ann') || (drawAnnots(+el.dataset.p), el.querySelector('svg.pdf-ann'));
       const path = document.createElementNS(SVG_NS, 'path');
-      path.setAttribute('class', `ann-ink live ${R.inkW >= 6 ? 'marker' : ''}`);
+      const isPastelM = R.inkW >= 6 && PDF_PASTEL_INKS.has(String(R.ink || '').toLowerCase());
+      path.setAttribute('class', `ann-ink live ${R.inkW >= 6 ? (isPastelM ? 'marker pastel' : 'marker') : ''}`);
       path.setAttribute('stroke', R.ink);
       path.setAttribute('stroke-width', inkWNow());
       svg.append(path);
@@ -1081,7 +1155,22 @@ function viewPdf(id, pageParam, modeParam = '') {
       return;
     }
     if (ink.occ) {
-      const [x, y] = pointInPage(ink.el, e);
+      const p1 = pointInPage(ink.el, e);
+      if (ink.area) {
+        ink.box = areaBoxOf(ink.el, ink.p0, p1, ink.area);
+        if (ink.area === 'hl') {
+          ['x', 'y', 'width', 'height'].forEach((k, i) => ink.occ.setAttribute(k, ink.box[i]));
+        } else {
+          const ulH = ulHOf(sizeOf(+ink.el.dataset.p));
+          const ly = ink.area === 'ul' ? ink.box[1] + ink.box[3] - ulH : ink.box[1] + ink.box[3] * 0.52 - ulH / 2;
+          ink.occ.setAttribute('x', ink.box[0]);
+          ink.occ.setAttribute('y', ly.toFixed(2));
+          ink.occ.setAttribute('width', ink.box[2]);
+          ink.occ.setAttribute('height', ulH);
+        }
+        return;
+      }
+      const [x, y] = p1;
       const [x0, y0] = ink.p0;
       ink.box = [Math.min(x, x0), Math.min(y, y0), Math.abs(x - x0), Math.abs(y - y0)].map(v => +v.toFixed(2));
       ['x', 'y', 'width', 'height'].forEach((k, i) => ink.occ.setAttribute(k, ink.box[i]));
@@ -1101,22 +1190,26 @@ function viewPdf(id, pageParam, modeParam = '') {
     const cur = ink;
     ink = null;
     if (cur.eraser) { if (cur.restore) app.dataset.tool = cur.restore; return; }
+    const sc = R.scale || 1;
     if (cur.shape) {
       cur.shape.remove();
       const [x1, y1, x2, y2] = cur.box;
-      if (Math.hypot(x2 - x1, y2 - y1) > 6) addAnnots([{ id: uid(), type: 'shape', kind: R.shape, page: +cur.el.dataset.p, box: cur.box.map(v => +v.toFixed(2)), color: R.ink, w: inkWNow(Math.min(R.inkW, 4)), created: Date.now() }]);
+      if (Math.hypot(x2 - x1, y2 - y1) * sc > 5) addAnnots([{ id: uid(), type: 'shape', kind: R.shape, page: +cur.el.dataset.p, box: cur.box.map(v => +v.toFixed(2)), color: R.ink, w: inkWNow(Math.min(R.inkW, 4)), created: Date.now() }]);
       return;
     }
     if (cur.crop) {
       const box = cur.box;
-      if (box && box[2] > 12 && box[3] > 12) cropFlow(+cur.el.dataset.p, box, cur.occ);
+      if (box && box[2] * sc > 10 && box[3] * sc > 10) cropFlow(+cur.el.dataset.p, box, cur.occ);
       else { cur.occ.remove(); toast('Trascina un riquadro intorno all’immagine da ritagliare'); }
       return;
     }
     if (cur.occ) {
       cur.occ.remove();
-      if (cur.area) { if (cur.box && cur.box[2] > 4 && cur.box[3] > 2) addAnnots([{ id: uid(), type: cur.area, color: R.color, page: +cur.el.dataset.p, rects: [cur.box], text: '', created: Date.now() }]); return; }
-      if (cur.box && cur.box[2] > 6 && cur.box[3] > 4) addAnnots([{ id: uid(), type: 'occ', page: +cur.el.dataset.p, rects: [cur.box], created: Date.now() }]);
+      if (cur.area) {
+        if (cur.box && cur.box[2] * sc > 5) addAnnots([{ id: uid(), type: cur.area, color: R.color, page: +cur.el.dataset.p, rects: [cur.box], text: '', created: Date.now() }]);
+        return;
+      }
+      if (cur.box && cur.box[2] * sc > 6 && cur.box[3] * sc > 4) addAnnots([{ id: uid(), type: 'occ', page: +cur.el.dataset.p, rects: [cur.box], created: Date.now() }]);
       return;
     }
     cur.path.remove();
@@ -1142,8 +1235,9 @@ function viewPdf(id, pageParam, modeParam = '') {
       return;
     }
     if (R.tool === 'text') {
+      const fs = textFsOf(sizeOf(n));
       const t = await modal({ title: 'Testo sulla pagina', input: true, multiline: true, placeholder: 'Scrivi il testo', confirm: 'Aggiungi' });
-      if (t) addAnnots([{ id: uid(), type: 'text', page: n, x, y: y - 8, text: t.slice(0, 1000), color: R.ink, fs: 11, created: Date.now() }]);
+      if (t) addAnnots([{ id: uid(), type: 'text', page: n, x, y: Math.max(0, y - fs * 0.7), text: t.slice(0, 1000), color: R.ink, fs, created: Date.now() }]);
       return;
     }
     if (R.tool === 'select') {
@@ -1762,7 +1856,7 @@ function viewPdf(id, pageParam, modeParam = '') {
     const li = h.closest('.drag-item');
     const list = li.parentElement;
     li.classList.add('dragging');
-    h.setPointerCapture(e.pointerId);
+    try { h.setPointerCapture(e.pointerId); } catch { /* ignora */ }
     const move = ev => {
       const over = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.drag-item');
       if (over && over !== li && over.parentElement === list) {
@@ -1991,7 +2085,9 @@ function viewPdf(id, pageParam, modeParam = '') {
     const mx = (a.clientX + b.clientX) / 2 - r.left;
     const my = (a.clientY + b.clientY) / 2 - r.top;
     pinch = { d0: Math.max(10, tdist(a, b)), mx0: mx, my0: my, mx, my, z0: R.zoom, sl: scroller.scrollLeft, st: scroller.scrollTop, k: 1 };
-    if (ink) { ink.path?.remove(); ink.occ?.remove(); ink = null; }
+    if (ink) { ink.path?.remove(); ink.occ?.remove(); ink.shape?.remove(); ink = null; }
+    pan = null;
+    if (ps) { ps = null; penDown = false; }
   }, { passive: true });
   scroller.addEventListener('touchmove', e => {
     if (!pinch || e.touches.length !== 2) return;
@@ -2429,7 +2525,7 @@ function cropEditor({ doc, page, box, title = '', autoLabels = false, peerSec = 
       if (h) drag = { k: h.dataset.h, p0: p, b0: { ...bx } };
       else if (e.target.closest('.ce-box')) drag = { k: 'move', p0: p, b0: { ...bx } };
       else drag = { k: 'new', p0: p, b0: { x: p[0], y: p[1], w: 0, h: 0 } };
-      stage.setPointerCapture(e.pointerId);
+      try { stage.setPointerCapture(e.pointerId); } catch { /* ignora */ }
     });
     stage.addEventListener('pointermove', e => {
       if (!drag) return;
@@ -2896,8 +2992,8 @@ async function exportAnnotatedPdf(meta, blob, jsDoc, onStep = () => {}) {
     const stroke = (d, color, w, opacity = 1) => pg.drawSvgPath(d, { x: 0, y: 0, borderColor: col(color), borderWidth: w, borderOpacity: opacity, borderLineCap: LineCapStyle.Round });
     for (const a of [...list].sort((x, y) => (x.type === 'hl' ? 0 : 1) - (y.type === 'hl' ? 0 : 1))) {
       if (a.type === 'hl') a.rects.forEach(r => pg.drawRectangle({ ...box(...r), color: col(pdfCol(a.color)), opacity: PDF_PASTEL_KEYS.has(a.color) ? 0.68 : 0.45, blendMode: BlendMode.Multiply }));
-      else if (a.type === 'ul') a.rects.forEach(r => pg.drawRectangle({ ...box(r[0], r[1] + r[3] - 1.6, r[2], 1.6), color: col(pdfCol(a.color, 2)) }));
-      else if (a.type === 'st') a.rects.forEach(r => pg.drawRectangle({ ...box(r[0], r[1] + r[3] * 0.52 - 0.8, r[2], 1.6), color: col(pdfCol(a.color, 2)) }));
+      else if (a.type === 'ul') { const ulH = Math.max(1.6, pg.getWidth() / 360); a.rects.forEach(r => pg.drawRectangle({ ...box(r[0], r[1] + r[3] - ulH, r[2], ulH), color: col(pdfCol(a.color, 2)) })); }
+      else if (a.type === 'st') { const ulH = Math.max(1.6, pg.getWidth() / 360); a.rects.forEach(r => pg.drawRectangle({ ...box(r[0], r[1] + r[3] * 0.52 - ulH / 2, r[2], ulH), color: col(pdfCol(a.color, 2)) })); }
       else if (a.type === 'ink' && a.pts?.length) {
         const pts = a.pts.length === 1 ? [a.pts[0], [a.pts[0][0] + 0.01, a.pts[0][1]]] : a.pts;
         stroke(path(pts), a.color, a.w, inkIsMarker(a) ? (PDF_PASTEL_INKS.has((a.color || '').toLowerCase()) ? 0.65 : 0.4) : 1);
