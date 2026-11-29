@@ -1607,6 +1607,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.49", title: "Prima passata e Pagina bianca: scrivi a mano o detta a voce", html: `      <ul>
+        <li><strong>Prima passata (Copri e ripeti) con 3 modalità</strong>: scegli liberamente tra <strong>⌨️ Tastiera</strong>, <strong>🎙️ Detta</strong> (con trascrizione live e correzione automatica dei termini medici della sezione) e <strong>✍️ A mano</strong> (lavagna S Pen ad alto contrasto in modalità scura/notte con spessore persistente <code>− / +</code>). Puoi alternarle sullo stesso blocco senza perdere nulla.</li>
+        <li><strong>Confronto visivo nella Verifica</strong>: se hai richiamato il blocco scrivendo a mano, nella fase <em>3. Verifica</em> compare l’anteprima nitida della tua grafia direttamente sopra gli appunti originali. Anche nella domanda <em>❓ Collega (Perché?)</em> puoi dettare la risposta.</li>
+        <li><strong>Anche in Pagina bianca e Ripasso nuove aggiunte</strong>: aggiunti i pulsanti rapidi <strong>✍️ Scrivi a mano</strong> e <strong>🎙️ Detta</strong> anche nella scheda <em>Pagina bianca</em> e nel ripasso a parte delle nuove aggiunte.</li>
+      </ul>` },
   { v: "4.48", title: "trascina e incolla immagini ovunque (lazo S Pen, multischermo e PDF in Affianca)", html: `      <ul>
         <li><strong>Trascina immagini direttamente nelle sezioni</strong>: in <em>Leggi</em>, <em>Modifica (Anteprima e Codice)</em> e nell’<em>Editor Flashcard</em> puoi trascinare un’immagine (dal lazo S Pen / Selezione intelligente, Samsung Notes, Galleria, browser o PC) direttamente sul paragrafo o blocco desiderato: una linea luminosa mostra il punto esatto di inserimento.</li>
         <li><strong>📋 Incolla img in 1 tocco</strong>: se con il lazo S Pen usi <em>Copia</em>, il pulsante <strong>📋 Incolla img</strong> (in <em>Leggi</em> e in <em>Modifica</em>, oltre a <code>Ctrl+V</code> ovunque) salva e inserisce subito l’immagine dagli appunti senza aprire la tastiera.</li>

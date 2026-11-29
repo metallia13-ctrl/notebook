@@ -1452,8 +1452,14 @@ function modeBlank(sec, body, { oral = false } = {}) {
         <summary>Mostra i titoli come traccia</summary>
         <ul>${headings.map(h => `<li>${esc(h)}</li>`).join('')}</ul>
       </details>` : ''}
+    ${!oral ? `
+      <div class="blank-tools inline">
+        <button type="button" class="btn sm ghost" data-act="blank-board" aria-pressed="false">✍️ Scrivi a mano</button>
+        ${SpeechRec ? `<button type="button" class="btn sm ghost" data-act="mic" aria-pressed="false">🎙️ <span class="mic-label">Detta</span></button><span class="oral-live" aria-live="polite"></span>` : ''}
+      </div>
+      <div class="board-wrap" id="blankBoardWrap" hidden>${penToolsHtml({ colors: false, adaptiveColors: true, size: clampPenSize(S().boardSize || 2.5), color: S().boardColor || 'ink' })}<canvas class="board-canvas" id="blankBoardCanvas" aria-label="Lavagna per scrivere a mano"></canvas></div>` : ''}
     <label class="sr-only" for="recall">${oral ? 'Trascrizione di quello che dici' : 'Il tuo richiamo'}</label>
-    <textarea id="recall" class="input recall ${oral ? 'oral' : ''}" placeholder="${oral ? 'La trascrizione comparirà qui' : 'Inizia a scrivere quello che ricordi'}">${esc(drafts[dk] || '')}</textarea>
+    <textarea id="recall" class="input recall ${oral ? 'oral' : ''}" placeholder="${oral ? 'La trascrizione comparirà qui' : 'Inizia a scrivere quello che ricordi (o usa Scrivi a mano / Detta qui sopra)'}">${esc(drafts[dk] || '')}</textarea>
     <div class="row-actions"><button class="btn primary" data-act="compare">Confronta con gli appunti</button></div>
     <div id="cmp"></div>
     <div id="rlSum"></div>
@@ -1481,25 +1487,57 @@ function modeBlank(sec, body, { oral = false } = {}) {
     dict = createDictation({
       vocab: vocabFrom(sec.md),
       onText: t => appendSpoken(ta, t),
-      onInterim: t => { live.textContent = t; },
+      onInterim: t => { if (live) live.textContent = t; },
       onState: onNow => {
-        micBtn.setAttribute('aria-pressed', onNow);
-        $('.mic-label', micBtn).textContent = onNow ? 'Stop' : (ta.value.trim() ? 'Continua a parlare' : 'Inizia a parlare');
-        if (!onNow) live.textContent = '';
+        micBtn.setAttribute('aria-pressed', String(onNow));
+        const lbl = $('.mic-label', micBtn);
+        if (lbl) lbl.textContent = onNow ? 'Stop' : (oral ? (ta.value.trim() ? 'Continua a parlare' : 'Inizia a parlare') : 'Detta');
+        if (!onNow && live) live.textContent = '';
       }
     });
     micBtn.addEventListener('click', () => (dict.on ? dict.stop() : dict.start()));
     addCleanup(() => dict && dict.stop());
   }
+  let blankStrokes = [];
+  let blankPad = null;
+  let blankPrevApi = null;
+  const blankBoardBtn = $('[data-act="blank-board"]', body);
+  const blankBoardWrap = $('#blankBoardWrap', body);
+  if (blankBoardBtn && blankBoardWrap) {
+    blankBoardBtn.addEventListener('click', () => {
+      const open = blankBoardWrap.hidden;
+      blankBoardWrap.hidden = !open;
+      blankBoardBtn.setAttribute('aria-pressed', String(open));
+      blankBoardBtn.classList.toggle('on', open);
+      if (open && !blankPad) {
+        blankPad = createPad($('#blankBoardCanvas', body), {
+          strokes: blankStrokes,
+          color: S().boardColor || 'ink',
+          size: clampPenSize(S().boardSize || 2.5),
+          themeAware: true,
+          onChange: st => { blankStrokes = st; }
+        });
+        bindPenTools(blankBoardWrap, blankPad, {
+          onSize: v => { S().boardSize = v; Settings.save(); },
+          onColor: c => { S().boardColor = c; Settings.save(); }
+        });
+        addCleanup(() => { if (blankPad) { blankPad.destroy(); blankPad = null; } });
+      }
+    });
+  }
+  addCleanup(() => { if (blankPrevApi) { blankPrevApi.destroy(); blankPrevApi = null; } });
   on('[data-act="compare"]', 'click', () => {
     if (dict) dict.stop();
     const val = ta.value.trim();
-    if (!val) { toast(oral ? 'Parla o scrivi qualcosa prima di confrontare' : 'Scrivi qualcosa prima di confrontare'); ta.focus(); return; }
+    const hasDraw = blankStrokes.some(s => !s.erase);
+    if (!val && !hasDraw) { toast(oral ? 'Parla o scrivi qualcosa prima di confrontare' : 'Scrivi (o disegna a mano) qualcosa prima di confrontare'); ta.focus(); return; }
+    if (blankPrevApi) { blankPrevApi.destroy(); blankPrevApi = null; }
     $('#cmp', body).innerHTML = `
       <div class="compare">
         <div class="pane">
           <h2>${oral ? 'Quello che hai detto' : 'Il tuo richiamo'}</h2>
-          <div class="mine">${esc(val).replace(/\n/g, '<br>')}</div>
+          ${hasDraw ? '<div class="fp-your-board"><canvas class="fp-your-canvas" id="blankCmpCv" aria-label="Il tuo richiamo a mano"></canvas></div>' : ''}
+          ${val ? `<div class="mine">${esc(val).replace(/\n/g, '<br>')}</div>` : ''}
         </div>
         <div class="pane">
           <h2>Appunti</h2>
@@ -1507,6 +1545,8 @@ function modeBlank(sec, body, { oral = false } = {}) {
         </div>
       </div>
       ${AI.ready() ? `<div class="row-actions"><button class="btn" data-act="ai-eval">Fatti valutare da ${AI.name()}</button></div><div id="evalOut"></div>` : ''}`;
+    const blankCmpCv = $('#blankCmpCv', body);
+    if (blankCmpCv) blankPrevApi = renderPadPreview(blankCmpCv, blankStrokes, { themeAware: true });
     const cmpNotes = $('#cmp .pane .notes', body);
     setupFolds(cmpNotes, sec.id);
     gradeBar(sec, $('#gradeSlot', body), { mode: oral ? 'oral' : 'blank' });
@@ -2317,21 +2357,60 @@ function viewAddonReview(secId, addonId) {
     } else if (tab === 'read') {
       body.innerHTML = `<article class="notes">${renderMd(addon.md)}</article>`;
       hydrateImages($('.notes', body));
-    } else if (tab === 'blank') {
+    } else if (tab === 'blank' || tab === 'oral') {
+      const isOral = tab === 'oral';
+      let arDict = null, arPad = null, arStrokes = [];
       body.innerHTML = `
-        <p class="hint">Scrivi quello che ricordi delle sole nuove aggiunte, poi confronta con il testo.</p>
-        <textarea class="input" rows="8" id="arBlankTa" placeholder="Scrivi qui tutto ciò che ricordi…"></textarea>
+        <p class="hint">${isOral ? 'Ripeti ad alta voce le nuove aggiunte (puoi dettare o scrivere a mano), poi confronta con il testo.' : 'Scrivi a tastiera, a mano o dettando ciò che ricordi delle nuove aggiunte, poi confronta.'}</p>
+        <div class="blank-tools inline">
+          ${SpeechRec ? `<button type="button" class="btn sm ${isOral ? 'primary' : 'ghost'}" data-ar-mic aria-pressed="false">🎙️ <span class="mic-label">${isOral ? 'Inizia a parlare' : 'Detta'}</span></button><span class="oral-live" id="arLive" aria-live="polite"></span>` : ''}
+          <button type="button" class="btn sm ghost" data-ar-board aria-pressed="false">✍️ Scrivi a mano</button>
+        </div>
+        <div class="board-wrap" id="arBoardWrap" hidden>${penToolsHtml({ colors: false, adaptiveColors: true, size: clampPenSize(S().boardSize || 2.5), color: S().boardColor || 'ink' })}<canvas class="board-canvas" id="arBoardCv" aria-label="Lavagna nuove aggiunte"></canvas></div>
+        <textarea class="input" rows="6" id="arBlankTa" placeholder="${isOral ? 'La trascrizione della voce compare qui (puoi anche scrivere)…' : 'Scrivi qui tutto ciò che ricordi…'}"></textarea>
         <div class="inline" style="margin:10px 0"><button type="button" class="btn primary" data-ar-cmp>Confronta con gli appunti</button></div>
         <article class="notes" id="arRef" hidden>${renderMd(addon.md)}</article>`;
       hydrateImages($('#arRef', body));
-      $('[data-ar-cmp]', body).onclick = () => { $('#arRef', body).hidden = false; };
-    } else {
-      body.innerHTML = `
-        <p class="hint">Ripeti a voce alta le nuove aggiunte, poi scopri il testo per verificare.</p>
-        <div class="inline" style="margin:10px 0"><button type="button" class="btn primary" data-ar-show>Mostra gli appunti</button></div>
-        <article class="notes" id="arRef" hidden>${renderMd(addon.md)}</article>`;
-      hydrateImages($('#arRef', body));
-      $('[data-ar-show]', body).onclick = e => { $('#arRef', body).hidden = false; e.currentTarget.hidden = true; };
+      const arTa = $('#arBlankTa', body);
+      const arMic = $('[data-ar-mic]', body);
+      if (arMic) {
+        const live = $('#arLive', body);
+        arDict = createDictation({
+          vocab: vocabFrom(addon.md),
+          onText: t => appendSpoken(arTa, t),
+          onInterim: t => { if (live) live.textContent = t; },
+          onState: onNow => {
+            arMic.setAttribute('aria-pressed', String(onNow));
+            const lbl = $('.mic-label', arMic);
+            if (lbl) lbl.textContent = onNow ? 'Stop' : (isOral ? 'Continua a parlare' : 'Detta');
+            if (!onNow && live) live.textContent = '';
+          }
+        });
+        arMic.onclick = () => (arDict.on ? arDict.stop() : arDict.start());
+        addCleanup(() => arDict && arDict.stop());
+      }
+      $('[data-ar-board]', body)?.addEventListener('click', e => {
+        const wrap = $('#arBoardWrap', body);
+        const open = wrap.hidden;
+        wrap.hidden = !open;
+        e.currentTarget.setAttribute('aria-pressed', String(open));
+        e.currentTarget.classList.toggle('on', open);
+        if (open && !arPad) {
+          arPad = createPad($('#arBoardCv', body), {
+            strokes: arStrokes,
+            color: S().boardColor || 'ink',
+            size: clampPenSize(S().boardSize || 2.5),
+            themeAware: true,
+            onChange: st => { arStrokes = st; }
+          });
+          bindPenTools(wrap, arPad, {
+            onSize: v => { S().boardSize = v; Settings.save(); },
+            onColor: c => { S().boardColor = c; Settings.save(); }
+          });
+          addCleanup(() => arPad && arPad.destroy());
+        }
+      });
+      $('[data-ar-cmp]', body).onclick = () => { if (arDict) arDict.stop(); $('#arRef', body).hidden = false; };
     }
     paintGrade();
   };
@@ -5815,6 +5894,71 @@ function createPad(canvas, { strokes = [], color = '#111111', size = 2.5, tool =
       return out;
     }
   };
+}
+
+
+// Anteprima in sola lettura dei tratti disegnati con createPad (adattiva al tema e ritagliata sul contenuto)
+function renderPadPreview(canvas, strokes, { themeAware = true } = {}) {
+  const active = (strokes || []).filter(s => !s.erase && s.points && s.points.length);
+  if (!canvas || !active.length) return { destroy() {} };
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  active.forEach(s => s.points.forEach(p => {
+    if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x;
+    if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y;
+  }));
+  const pad = 14;
+  x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad);
+  x1 += pad; y1 += pad;
+  const bw = Math.max(120, x1 - x0), bh = Math.max(60, y1 - y0);
+  const widthAt = (s, p) => {
+    const base = s.erase ? s.size * 5 : s.size;
+    if (p.t !== 'pen') return base;
+    const pr = typeof p.p === 'number' && p.p > 0 ? Math.min(1, p.p) : 0.08;
+    return base * (0.55 + Math.pow(pr, 0.75) * 0.75);
+  };
+  const draw = () => {
+    const cssW = Math.max(180, canvas.parentElement?.clientWidth || canvas.clientWidth || 320);
+    const scale = Math.min(1, cssW / bw);
+    const cssH = Math.max(64, Math.min(340, Math.round(bh * scale)));
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.style.width = `${cssW}px`;
+    canvas.style.height = `${cssH}px`;
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const k = Math.min(cssW / bw, cssH / bh);
+    const offX = (cssW - bw * k) / 2;
+    const offY = (cssH - bh * k) / 2;
+    ctx.setTransform(dpr * k, 0, 0, dpr * k, (offX - x0 * k) * dpr, (offY - y0 * k) * dpr);
+    strokes.forEach(s => {
+      const pts = s.points || [];
+      if (!pts.length) return;
+      ctx.globalCompositeOperation = s.erase ? 'destination-out' : 'source-over';
+      ctx.strokeStyle = resolveBoardColor(s.color, themeAware);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      if (pts.length === 1) {
+        const a = pts[0];
+        ctx.lineWidth = widthAt(s, a);
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(a.x + 0.01, a.y); ctx.stroke();
+        return;
+      }
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1], b = pts[i];
+        ctx.lineWidth = (widthAt(s, a) + widthAt(s, b)) / 2;
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      }
+    });
+    ctx.globalCompositeOperation = 'source-over';
+  };
+  const ro = new ResizeObserver(draw);
+  ro.observe(canvas.parentElement || canvas);
+  const mo = themeAware ? new MutationObserver(draw) : null;
+  if (mo) mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-look', 'class'] });
+  draw();
+  return { destroy() { ro.disconnect(); if (mo) mo.disconnect(); } };
 }
 
 const PEN_COLORS = [['#111111', 'Nero'], ['#1d4ed8', 'Blu'], ['#dc2626', 'Rosso'], ['#15803d', 'Verde']];
@@ -14255,6 +14399,15 @@ function openFirstPass(sec, { onDone = () => {} } = {}) {
   } catch { /* riparto da capo */ }
 
   let recallText = '';
+  let recallStrokes = [];
+  let recallMode = ['text', 'voice', 'draw'].includes(S().fpRecallMode) ? S().fpRecallMode : 'text';
+  if (recallMode === 'voice' && !SpeechRec) recallMode = 'text';
+  let fpBoardTool = 'pen';
+  let fpPad = null;
+  let fpVerifyPrev = null;
+  let fpDict = null;
+  let elabDict = null;
+  const fpVocab = vocabFrom(sec.md);
   let elabQuestion = '';
   let elabAnswer = '';
   let elabFeedback = '';
@@ -14266,8 +14419,18 @@ function openFirstPass(sec, { onDone = () => {} } = {}) {
   let mdChanged = false;
   let lastSel = null; // { text, occurrence, at } per Android/tablet
 
+  const stopFpAudio = () => {
+    if (fpDict) { fpDict.stop(); fpDict = null; }
+    if (elabDict) { elabDict.stop(); elabDict = null; }
+  };
+  const destroyFpPads = () => {
+    if (fpPad) { fpPad.destroy(); fpPad = null; }
+    if (fpVerifyPrev) { fpVerifyPrev.destroy(); fpVerifyPrev = null; }
+  };
   const resetBlockDraft = () => {
+    stopFpAudio();
     recallText = '';
+    recallStrokes = [];
     elabQuestion = '';
     elabAnswer = '';
     elabFeedback = '';
@@ -14320,6 +14483,8 @@ function openFirstPass(sec, { onDone = () => {} } = {}) {
   document.addEventListener('selectionchange', onSelChange);
 
   const close = (refresh = false) => {
+    stopFpAudio();
+    destroyFpPads();
     if (peekApi) { peekApi.destroy(); peekApi = null; }
     document.removeEventListener('selectionchange', onSelChange);
     document.removeEventListener('keydown', onKey, true);
@@ -14475,6 +14640,8 @@ function openFirstPass(sec, { onDone = () => {} } = {}) {
   };
 
   const render = () => {
+    stopFpAudio();
+    destroyFpPads();
     if (peekApi) { peekApi.destroy(); peekApi = null; }
     saveSt();
 
@@ -14602,7 +14769,25 @@ function openFirstPass(sec, { onDone = () => {} } = {}) {
               </div>` : st.step === 'recall' ? `
               <div class="fp-curtain">
                 <p class="fp-curtain-t">Chiudi gli occhi o guarda solo il titolo e richiama questo blocco <strong>(${esc(ch.hint)})</strong>.</p>
-                <textarea class="input fp-recall-ta" id="fpRecallTa" rows="3" placeholder="Facoltativo: scrivi 2–3 parole chiave o punti richiamati per confrontarli subito…">${esc(recallText)}</textarea>
+                <div class="fp-mode-row" role="tablist" aria-label="Come vuoi richiamare">
+                  <button type="button" role="tab" class="btn sm ${recallMode === 'text' ? 'primary' : 'ghost'}" data-fp-rmode="text" aria-selected="${recallMode === 'text'}">⌨️ Tastiera${recallText.trim() && recallMode !== 'text' ? ' •' : ''}</button>
+                  <button type="button" role="tab" class="btn sm ${recallMode === 'voice' ? 'primary' : 'ghost'}" data-fp-rmode="voice" aria-selected="${recallMode === 'voice'}" ${SpeechRec ? '' : 'title="Usa il microfono della tastiera del dispositivo"'}>🎙️ Detta</button>
+                  <button type="button" role="tab" class="btn sm ${recallMode === 'draw' ? 'primary' : 'ghost'}" data-fp-rmode="draw" aria-selected="${recallMode === 'draw'}">✍️ A mano${recallStrokes.some(s => !s.erase) && recallMode !== 'draw' ? ' •' : ''}</button>
+                </div>
+                ${recallMode === 'voice' ? (SpeechRec ? `
+                  <div class="fp-mic-row">
+                    <button type="button" class="mic-btn fp-mic-btn" id="fpMicBtn" aria-pressed="false">${MIC_SVG}<span class="mic-label">${recallText.trim() ? 'Continua a parlare' : 'Inizia a parlare'}</span></button>
+                    <span class="oral-live" id="fpLive" aria-live="polite"></span>
+                  </div>` : '<p class="hint">Questo browser non ha la dettatura integrata: usa Chrome oppure il tasto microfono sulla tastiera del tablet/telefono nel riquadro qui sotto.</p>') : ''}
+                ${recallMode !== 'draw' ? `
+                  <div class="fp-ta-wrap">
+                    <textarea class="input fp-recall-ta" id="fpRecallTa" rows="3" placeholder="${recallMode === 'voice' ? 'La trascrizione della voce compare qui (puoi correggerla a mano)…' : 'Facoltativo: scrivi 2–3 parole chiave o punti richiamati per confrontarli subito…'}">${esc(recallText)}</textarea>
+                    ${recallMode === 'text' && SpeechRec ? '<div class="fp-quick-mic"><button type="button" class="btn sm ghost" id="fpMicBtn" aria-pressed="false">🎙️ <span class="mic-label">Detta</span></button><span class="oral-live" id="fpLive" aria-live="polite"></span></div>' : ''}
+                  </div>` : `
+                  <div class="fp-board-wrap">
+                    ${penToolsHtml({ colors: false, adaptiveColors: true, size: clampPenSize(S().boardSize || 2.5), color: S().boardColor || 'ink', tool: fpBoardTool })}
+                    <canvas class="board-canvas fp-board-canvas" id="fpBoardCanvas" aria-label="Lavagna a mano per il richiamo"></canvas>
+                  </div>`}
                 <div class="fp-elab-row">
                   <div class="fp-elab-btns">
                     <button type="button" class="btn sm ghost" data-fp="elab">❓ Collega (Perché?)</button>
@@ -14611,12 +14796,16 @@ function openFirstPass(sec, { onDone = () => {} } = {}) {
                   ${elabQuestion ? `
                     <div class="fp-elab-box">
                       <div class="fp-elab-q">${esc(elabQuestion)}</div>
-                      <textarea class="input fp-elab-ta" id="fpElabTa" rows="2" placeholder="Rispondi in 1 frase (collegamento causa-effetto o clinico)…">${esc(elabAnswer)}</textarea>
+                      <div class="fp-elab-in">
+                        <textarea class="input fp-elab-ta" id="fpElabTa" rows="2" placeholder="Rispondi in 1 frase (collegamento causa-effetto o clinico)…">${esc(elabAnswer)}</textarea>
+                        ${SpeechRec ? '<button type="button" class="btn sm ghost fp-elab-mic" id="fpElabMic" aria-pressed="false" title="Detta la risposta">🎙️</button>' : ''}
+                      </div>
                     </div>` : ''}
                 </div>
               </div>` : `
-              ${st.step === 'verify' && (recallText.trim() || elabAnswer.trim()) ? `
+              ${st.step === 'verify' && (recallText.trim() || recallStrokes.some(s => !s.erase) || elabAnswer.trim()) ? `
                 <div class="fp-your">
+                  ${recallStrokes.some(s => !s.erase) ? `<span class="fp-your-lbl">Quello che hai scritto a mano</span><div class="fp-your-board"><canvas class="fp-your-canvas" id="fpVerifyCanvas" aria-label="Richiamo scritto a mano"></canvas></div>` : ''}
                   ${recallText.trim() ? `<span class="fp-your-lbl">Quello che hai richiamato</span><div class="fp-your-txt">${esc(recallText)}</div>` : ''}
                   ${elabAnswer.trim() ? `
                     <div class="fp-your-elab">
@@ -14670,8 +14859,63 @@ function openFirstPass(sec, { onDone = () => {} } = {}) {
 
     const ta = $('#fpRecallTa', ov);
     if (ta) ta.addEventListener('input', () => { recallText = ta.value; });
+    const micBtn = $('#fpMicBtn', ov);
+    if (micBtn && ta) {
+      const live = $('#fpLive', ov);
+      fpDict = createDictation({
+        vocab: fpVocab,
+        onText: t => { appendSpoken(ta, t); recallText = ta.value; },
+        onInterim: t => { if (live) live.textContent = t; },
+        onState: onNow => {
+          micBtn.setAttribute('aria-pressed', String(onNow));
+          const lbl = $('.mic-label', micBtn);
+          if (lbl) lbl.textContent = onNow ? 'Stop' : (recallMode === 'voice' ? (ta.value.trim() ? 'Continua a parlare' : 'Inizia a parlare') : 'Detta');
+          if (!onNow && live) live.textContent = '';
+        }
+      });
+      micBtn.addEventListener('click', () => {
+        if (elabDict && elabDict.on) elabDict.stop();
+        if (fpDict.on) fpDict.stop(); else fpDict.start();
+      });
+    }
+    const boardCv = $('#fpBoardCanvas', ov);
+    if (boardCv) {
+      fpPad = createPad(boardCv, {
+        strokes: recallStrokes,
+        color: S().boardColor || 'ink',
+        size: clampPenSize(S().boardSize || 2.5),
+        tool: fpBoardTool,
+        themeAware: true,
+        onChange: arr => { recallStrokes = arr; }
+      });
+      bindPenTools($('.fp-board-wrap', ov), fpPad, {
+        onSize: v => { S().boardSize = v; Settings.save(); },
+        onColor: c => { S().boardColor = c; Settings.save(); },
+        onTool: t => { fpBoardTool = t; }
+      });
+    }
+    const verifyCv = $('#fpVerifyCanvas', ov);
+    if (verifyCv && recallStrokes.some(s => !s.erase)) {
+      fpVerifyPrev = renderPadPreview(verifyCv, recallStrokes, { themeAware: true });
+    }
     const eta = $('#fpElabTa', ov);
     if (eta) eta.addEventListener('input', () => { elabAnswer = eta.value; });
+    const elabMic = $('#fpElabMic', ov);
+    if (elabMic && eta) {
+      elabDict = createDictation({
+        vocab: fpVocab,
+        onText: t => { appendSpoken(eta, t); elabAnswer = eta.value; },
+        onState: onNow => {
+          elabMic.setAttribute('aria-pressed', String(onNow));
+          elabMic.classList.toggle('on', onNow);
+          elabMic.textContent = onNow ? '⏹' : '🎙️';
+        }
+      });
+      elabMic.addEventListener('click', () => {
+        if (fpDict && fpDict.on) fpDict.stop();
+        if (elabDict.on) elabDict.stop(); else elabDict.start();
+      });
+    }
 
     const main = $('.fp-main', ov);
     if (main) main.scrollTop = 0;
@@ -14714,6 +14958,14 @@ function openFirstPass(sec, { onDone = () => {} } = {}) {
   };
 
   ov.addEventListener('click', async e => {
+    const rm = e.target.closest('[data-fp-rmode]');
+    if (rm) {
+      recallMode = rm.dataset.fpRmode;
+      S().fpRecallMode = recallMode;
+      Settings.save();
+      render();
+      return;
+    }
     const pre = e.target.closest('[data-fp-preset]');
     if (pre) { await applyPreset(pre.dataset.fpPreset); return; }
     const cut = e.target.closest('[data-fp-cut]');

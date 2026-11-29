@@ -6542,3 +6542,73 @@ u.ul-l { text-decoration-color: #4d7c0f; }
   border-color: var(--accent) !important;
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
+
+/* =====================================================================
+   v4.49: Prima passata & Pagina bianca — scrittura a mano e dettatura
+   ===================================================================== */
+.fp-mode-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+}
+.fp-mic-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 10px;
+}
+.fp-mic-btn {
+  min-height: 40px;
+  padding: 6px 14px;
+}
+.fp-ta-wrap { margin-bottom: 10px; }
+.fp-ta-wrap .fp-recall-ta { margin-bottom: 6px; }
+.fp-quick-mic {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.fp-board-wrap { margin: 0 0 12px; }
+.fp-board-canvas {
+  height: 30vh;
+  min-height: 190px;
+  max-height: 340px;
+}
+.fp-your-board {
+  margin: 4px 0 10px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  overflow: hidden;
+}
+:root[data-theme="dark"] .fp-your-board {
+  background: color-mix(in srgb, var(--bg) 72%, var(--surface));
+}
+.fp-your-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.fp-elab-in {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 6px;
+}
+.fp-elab-in .fp-elab-ta { flex: 1; margin: 0; }
+.fp-elab-mic { flex: none; min-height: 36px; }
+.fp-elab-mic.on { background: var(--danger-soft); color: var(--danger); border-color: var(--danger); }
+.blank-tools {
+  margin: 0 0 8px;
+  gap: 8px;
+}
+.blank-tools .btn.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
