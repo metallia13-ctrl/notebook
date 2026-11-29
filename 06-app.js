@@ -1607,6 +1607,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.51", title: "Scrivi a mano completo come il Blocco note + righe, quadretti e puntini ben visibili ovunque", html: `      <ul>
+        <li><strong>Scrivi a mano sugli appunti (in Leggi) con tutte le funzioni del Blocco note</strong>: Penna, Evidenziatore separato (6 Stabilo Boss Pastello + 9 Classici), Gomma per tratto o per area (doppio tocco), Lazo (seleziona, sposta, ridimensiona, cambia colore/spessore, duplica, elimina), 7 Forme e frecce (piene o vuote), Testo, Mano/Scorri, Colore personalizzato, slider spessore con <code>− / +</code>, tieni ferma la penna per linee dritte, Annulla/Ripeti, Svuota e Solo penna (<code>✍︎</code>).</li>
+        <li><strong>Inserisci “Scrivi a mano” (in Modifica e Flashcard) potenziato al Blocco note completo</strong>: ora dispone anche di Evidenziatore pastello, Lazo, Forme/frecce con <code>＋ Ramo</code> e <code>Aa</code>, Testo, Zoom, Tela infinita (<code>∞</code>), sfondo righe/quadretti/puntini/bianco e ritaglio automatico dell’immagine inserita.</li>
+        <li><strong>Righe, quadretti e puntini molto più nitidi ovunque</strong>: aumentato sensibilmente il contrasto della carta nel Blocco note (in tutti i temi), nei fogli aggiunti ai PDF (aggiunto anche il foglio a puntini), nelle miniature dell’archivio e nelle esportazioni PNG/PDF.</li>
+      </ul>` },
   { v: "4.50", title: "lettore PDF: evidenzia, sottolinea e scrivi sempre anche su appunti a mano e scansioni", html: `      <ul>
         <li><strong>Evidenzia, Sottolinea e Barra su PDF da app di appunti e scansioni</strong>: risolto il blocco su tablet/S Pen per cui trascinando l’evidenziatore la pagina scorreva senza evidenziare. Ora con la S Pen (o su pagine scansionate) il tratto resta bloccato sulla pagina, mentre con il dito scorri normalmente.</li>
         <li><strong>Supporto automatico per PDF ibridi</strong>: anche se un PDF di appunti a mano o una scansione ha qualche parola selezionabile (es. un titolo o un numero di pagina), passando sopra le parti scritte a mano o le immagini l’app passa in automatico all’evidenziazione/sottolineatura a fascia libera, accettando anche tratti perfettamente orizzontali.</li>
@@ -3558,8 +3563,8 @@ function padPaper(c, W, H, kind, color, alpha, vis = null, bounds = null) {
   const [vx0, vy0, vx1, vy1] = vis || [bx0, by0, bx1, by1];
   c.save();
   c.strokeStyle = color;
-  c.globalAlpha = alpha;
-  c.lineWidth = 1;
+  c.globalAlpha = kind === 'dots' ? Math.min(0.95, alpha * 1.35) : alpha;
+  c.lineWidth = 1.15;
   const step = Math.max(26, W * 0.06);
   const sq = kind === 'grid' || kind === 'dots' ? step * 0.6 : step;
   const from = (a, lo) => (lo === 0 ? Math.max(1, Math.floor(a / sq)) : Math.floor(Math.max(a, lo) / sq)) * sq;
@@ -3567,7 +3572,7 @@ function padPaper(c, W, H, kind, color, alpha, vis = null, bounds = null) {
   const yA = Math.max(by0, vy0), yB = Math.min(by1, vy1);
   if (kind === 'dots') {
     c.fillStyle = color;
-    const r = Math.max(1, W / 500);
+    const r = Math.max(1.5, W / 340);
     c.beginPath();
     for (let y = from(vy0, by0); y < Math.min(by1, vy1 + sq); y += sq) for (let x = from(vx0, bx0); x < Math.min(bx1, vx1 + sq); x += sq) { c.moveTo(x + r, y); c.arc(x, y, r, 0, Math.PI * 2); }
     c.fill();
@@ -3620,7 +3625,42 @@ function padExportCanvas(pg, bg, W = 1240) {
   c.fillStyle = '#fff';
   c.fillRect(0, 0, cv.width, cv.height);
   c.translate(-ox, -oy);
-  padPaper(c, W, H, bg, '#9aa6b8', 0.5, null, [ox, oy, ox + cv.width, oy + cv.height]);
+  padPaper(c, W, H, bg, '#64748b', 0.62, null, [ox, oy, ox + cv.width, oy + cv.height]);
+  c.lineCap = 'round';
+  c.lineJoin = 'round';
+  pg.strokes.forEach(s => {
+    const col = s.c === 'ink' ? '#111' : s.c;
+    if (s.k === 'shape' || s.k === 'text') { padDrawItem(c, s, W, col); return; }
+    if (s.k === 'hl') { padHlPath(c, s, W); return; }
+    padDrawPenStroke(c, s, W, col, 1, true);
+  });
+  return cv;
+}
+// Esporta ritagliando attorno ai tratti (con eventuale sfondo a righe/quadretti/puntini) per inserire in sezioni/flashcard
+function padExportCroppedCanvas(pg, bg, maxPx = 1600) {
+  if (!pg || !pg.strokes || !pg.strokes.length) return null;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, maxW = 0.01;
+  pg.strokes.forEach(s => {
+    if (s.w) maxW = Math.max(maxW, s.w);
+    padPts(s).forEach(q => {
+      if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0];
+      if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1];
+    });
+  });
+  if (!isFinite(x0)) return null;
+  const pad = Math.max(0.035, maxW * 2.5);
+  x0 -= pad; y0 -= pad; x1 += pad; y1 += pad;
+  const bw = Math.max(0.18, x1 - x0), bh = Math.max(0.12, y1 - y0);
+  const W = Math.max(600, Math.min(1400, Math.round(maxPx / Math.max(bw, bh))));
+  const cv = document.createElement('canvas');
+  cv.width = Math.max(120, Math.min(maxPx, Math.round(bw * W)));
+  cv.height = Math.max(80, Math.min(maxPx, Math.round(bh * W)));
+  const c = cv.getContext('2d');
+  c.fillStyle = '#fff';
+  c.fillRect(0, 0, cv.width, cv.height);
+  const ox = x0 * W, oy = y0 * W;
+  c.translate(-ox, -oy);
+  padPaper(c, W, oy + cv.height, bg, '#64748b', 0.58, null, [ox, oy, ox + cv.width, oy + cv.height]);
   c.lineCap = 'round';
   c.lineJoin = 'round';
   pg.strokes.forEach(s => {
@@ -4215,7 +4255,7 @@ const Pad = {
       if (this.rafS || !this.data) return;
       this.rafS = requestAnimationFrame(() => { this.rafS = 0; this.clearLive(); this.growInf(); this.redraw(); });
     }, { passive: true });
-    new MutationObserver(() => { this.paperBg = ''; this.lineCol = ''; this.inkCol = ''; this.accentCol = ''; if (this.isOpen() && this.data) this.redraw(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class'] });
+    new MutationObserver(() => { this.paperBg = ''; this.lineCol = ''; this.paperLineCol = ''; this.inkCol = ''; this.accentCol = ''; if (this.isOpen() && this.data) this.redraw(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-look', 'class'] });
     new ResizeObserver(() => { if (this.isOpen()) this.layout(); }).observe($('.pad-body', el));
     el.addEventListener('keydown', e => {
       if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || (e.shiftKey && (e.key === 'z' || e.key === 'Z')))) { e.preventDefault(); this.act('redo'); return; }
@@ -4532,6 +4572,8 @@ const Pad = {
     const pg = this.pg();
     const bgCol = this.paperBg || (this.paperBg = getComputedStyle($('.pad-body', this.el)).backgroundColor || '#fff');
     const lineCol = this.lineCol || (this.lineCol = getComputedStyle(document.body).getPropertyValue('--line').trim() || '#ccc');
+    const paperCol = this.paperLineCol || (this.paperLineCol = getComputedStyle(document.body).getPropertyValue('--muted').trim() || lineCol);
+    const paperAlpha = document.documentElement.dataset.theme === 'dark' ? 0.56 : 0.46;
     // tela opaca: sfondo esterno
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.fillStyle = bgCol;
@@ -4551,7 +4593,7 @@ const Pad = {
       // Superficie reale del foglio A4
       c.fillStyle = bgCol;
       c.fillRect(0, 0, sheetW, sheetH);
-      padPaper(c, this.W, sheetH, this.bg(), lineCol, 0.45, vis, [0, 0, sheetW, sheetH]);
+      padPaper(c, this.W, sheetH, this.bg(), paperCol, paperAlpha, vis, [0, 0, sheetW, sheetH]);
       // Bordo esterno nitido del foglio A4
       c.save();
       c.strokeStyle = lineCol;
@@ -4583,7 +4625,7 @@ const Pad = {
       }
       c.restore();
     } else {
-      padPaper(c, this.W, this.H, this.bg(), lineCol, 0.45, vis, [-OX, -OY, (this.SW || this.W) - OX, this.H - OY]);
+      padPaper(c, this.W, this.H, this.bg(), paperCol, paperAlpha, vis, [-OX, -OY, (this.SW || this.W) - OX, this.H - OY]);
     }
     const W = this.W, m = 4;
     for (const s of this.pg().strokes) {
@@ -5212,6 +5254,230 @@ const Pad = {
   }
 };
 Object.assign(Pad, PadX);
+/* ---------- v4.51: Modal “Scrivi a mano” con TUTTE le funzioni del Blocco note ---------- */
+Pad.openModal = function openFullHandwritingModal({ notebookId, title = 'Scrivi a mano' } = {}) {
+  return new Promise(resolve => {
+    const root = $('#modalRoot');
+    const p = Pad.prefs();
+    root.innerHTML = `
+      <div class="overlay full">
+        <div class="io-editor hw hw-full" role="dialog" aria-modal="true" aria-labelledby="hwFullTitle">
+          <header class="pad-head hw-pad-head">
+            <div class="pad-title"><strong id="hwFullTitle">${esc(title)}</strong><span class="pad-ctx">Tutte le funzioni del blocco note</span></div>
+            <div class="pad-tools" role="toolbar" aria-label="Strumenti">
+              <button type="button" class="pad-b" data-pt="pen" aria-label="Penna" title="Penna"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/></svg></button>
+              <button type="button" class="pad-b" data-pt="hl" aria-label="Evidenziatore" title="Evidenziatore trasparente"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 15l-3 3h6l1-1"/><path d="M9 15l7-11 4 3-7 11z"/><path d="M4 21h16" stroke-width="3" opacity=".45"/></svg></button>
+              <button type="button" class="pad-b" data-pt="eraser" aria-label="Gomma" title="Gomma: tocca di nuovo per scegliere tra “per tratto” e “per area”"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 20h12"/><path d="M5.5 15.5 14 7l5 5-7.5 7.5H9z"/></svg></button>
+              <button type="button" class="pad-b" data-pt="lasso" aria-label="Lazo" title="Lazo: circonda i tratti per selezionarli, spostarli o ridimensionarli"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="9" rx="8" ry="5.5" stroke-dasharray="3 2.5"/><path d="M7 13.5c-1 2 0 4 2 4.5 1.5.4 1.2 2.4-.5 2.5"/></svg></button>
+              <button type="button" class="pad-b" data-pt="shape" aria-label="Forme e frecce" title="Forme e frecce, per mappe e schemi: tocca per mettere un nodo, trascina per disegnarlo"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="9" height="7" rx="2"/><circle cx="17" cy="16.5" r="4"/><path d="M12 9l3 4"/></svg></button>
+              <button type="button" class="pad-b" data-pt="text" aria-label="Testo" title="Testo con la tastiera: tocca il foglio, o dentro un nodo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M12 6v13M9 19h6"/></svg></button>
+              <button type="button" class="pad-b" data-pt="hand" aria-label="Scorri" title="Scorri il foglio con il dito"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11M11 10V4.5a1.5 1.5 0 0 1 3 0V11M14 10.5V6a1.5 1.5 0 0 1 3 0v7.5a6.5 6.5 0 0 1-6.5 6.5h-.6a6 6 0 0 1-4.9-2.6l-2.7-3.9a1.5 1.5 0 0 1 2.4-1.8L8 15"/></svg></button>
+              <span class="pad-zoom" role="group" aria-label="Zoom">
+                <button type="button" class="pad-b" data-pa="zout" aria-label="Rimpicciolisci" title="Rimpicciolisci">−</button>
+                <button type="button" class="pad-b pad-zv" data-pa="z100" title="Torna al 100%">100%</button>
+                <button type="button" class="pad-b" data-pa="zin" aria-label="Ingrandisci" title="Ingrandisci">+</button>
+                <button type="button" class="pad-b" data-pa="fit" hidden title="Vedi tutta la tela" aria-label="Vedi tutta la tela">⤢</button>
+              </span>
+              <span class="pad-sep"></span>
+              <span class="pad-pens">${PAD_COLORS.map(([c, l]) => `<button type="button" class="pad-c" data-pc="${c}" aria-label="${l}" title="${l}" style="--c:${c === 'ink' ? 'var(--text)' : c}"></button>`).join('')}</span>
+              <span class="pad-hls" hidden>${PAD_HL.map(([c, l, pastel]) => `<button type="button" class="pad-c${pastel ? ' is-pastel' : ''}" data-pc="${c}" aria-label="Evidenziatore ${esc(l.toLowerCase())}" title="${pastel ? 'Stabilo Pastello · ' : ''}${esc(l)}" style="--c:${c}"></button>`).join('')}</span>
+              <label class="pad-c pad-custom" title="Un colore a scelta"><input type="color" data-pcustom aria-label="Un colore a scelta"><span aria-hidden="true">+</span></label>
+              <span class="pad-sep"></span>
+              <span class="pad-size-ctl" role="group" aria-label="Spessore del tratto" title="Spessore del tratto (da 1 a 20)"><button type="button" class="pad-b pad-sbtn" data-ps-step="-0.5" aria-label="Riduci spessore (−0,5)">−</button><input type="range" class="pad-srange" data-ps-range min="1" max="20" step="0.5" value="2.5" aria-label="Spessore del tratto"><button type="button" class="pad-b pad-sbtn" data-ps-step="0.5" aria-label="Aumenta spessore (+0,5)">+</button><span class="pad-sval" data-ps-val>2,5</span></span>
+              <span class="pad-sep"></span>
+              <button type="button" class="pad-b" data-pa="undo" aria-label="Annulla" title="Annulla (Ctrl+Z)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+              <button type="button" class="pad-b" data-pa="redo" aria-label="Ripeti" title="Ripeti (Ctrl+Y)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
+              <button type="button" class="pad-b" data-pa="dup" hidden aria-label="Duplica la selezione" title="Duplica la selezione"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg></button>
+              <button type="button" class="pad-b" data-pa="clear" aria-label="Svuota la pagina" title="Svuota la pagina"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
+              <button type="button" class="pad-b pad-pen" data-pa="penonly" aria-pressed="false" title="Solo penna: il dito e il palmo non scrivono">✍︎</button>
+              <span class="pad-sep"></span>
+              <button type="button" class="pad-b pad-bg" data-pa="bg" title="Sfondo: righe, quadretti, puntini o bianco" aria-label="Cambia lo sfondo"></button>
+              <button type="button" class="pad-b" data-hw-inf aria-pressed="false" title="Passa tra Foglio A4 e Tela infinita">∞</button>
+            </div>
+            <div class="pad-shapes" role="toolbar" aria-label="Forme" hidden>
+              ${PAD_SHAPES.map(([k, l, d]) => `<button type="button" class="pad-b" data-psh="${k}" aria-label="${l}" title="${l}"><svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg></button>`).join('')}
+              <span class="pad-sep"></span>
+              <button type="button" class="pad-b" data-pa="fill" aria-pressed="false" title="Forme piene o solo bordo" aria-label="Forme piene">◐</button>
+              <span class="pad-shint">Tocca: un nodo. Tocca un nodo: ＋ Ramo e Aa. Le frecce si agganciano ai nodi.</span>
+            </div>
+            <span class="pad-pn" hidden></span>
+            <button type="button" data-pa="prev" hidden></button>
+            <button type="button" data-pa="next" hidden></button>
+          </header>
+          <div class="pad-body hw-pad-body"><div class="pad-view"><canvas class="pad-canvas" aria-label="Foglio per scrivere a mano"></canvas><canvas class="pad-live" aria-hidden="true"></canvas></div><div class="pad-sheet" aria-hidden="true"></div></div>
+          <footer class="io-foot hw-pad-foot">
+            <label class="check hw-bg-keep"><input type="checkbox" id="hwKeepBg" checked><span>Includi righe/quadretti nell’immagine</span></label>
+            <button class="btn ghost" data-hw="no" type="button">Annulla</button>
+            <button class="btn primary" data-hw="ok" type="button">Inserisci</button>
+          </footer>
+        </div>
+      </div>`;
+
+    const el = $('.hw-full', root);
+    let alive = true;
+    const inst = Object.create(Pad);
+    Object.assign(inst, {
+      el,
+      bodyEl: $('.pad-body', el),
+      viewEl: $('.pad-view', el),
+      sheetEl: $('.pad-sheet', el),
+      dupBtn: $('[data-pa="dup"]', el),
+      canvas: $('.pad-canvas', el),
+      live: $('.pad-live', el),
+      key: '',
+      title,
+      data: { pages: [{ strokes: [], h: PAD_A4 }], bg: p.bg || 'lines', t: Date.now() },
+      page: 0,
+      tool: p.tool || 'pen',
+      color: p.color || 'ink',
+      hlColor: p.hlColor || '#fce883',
+      size: Math.max(PAD_SIZE_MIN, Math.min(PAD_SIZE_MAX, +p.size || 0.0025)),
+      penOnly: !!p.penOnly,
+      eraseMode: p.eraseMode || 'stroke',
+      zoom: 1,
+      shape: p.shape || 'round',
+      fill: !!p.fill,
+      undo: [],
+      redoStack: [],
+      drawing: null,
+      sel: null,
+      selBox: null,
+      selBar: null,
+      ted: null,
+      bbs: null,
+      paperBg: '',
+      lineCol: '',
+      paperLineCol: '',
+      inkCol: '',
+      accentCol: '',
+      saveT: 0,
+      dirty: false,
+      rafS: 0,
+      rafDraw: 0,
+      isOpen() { return alive && !!this.el && this.el.isConnected; },
+      flush() {},
+      saveSoon() {},
+      close() { finish(null); }
+    });
+    inst.ctx = inst.canvas.getContext('2d', { alpha: false }) || inst.canvas.getContext('2d');
+    inst.live.hidden = true;
+    inst.lctx = inst.live.getContext('2d');
+
+    $('[data-pcustom]', el).addEventListener('input', e => inst.pickColor(e.target.value));
+    $('[data-ps-range]', el).addEventListener('input', e => inst.setSizeVal(+e.target.value || 2.5));
+    $$('[data-ps-step]', el).forEach(btn => {
+      const delta = +btn.dataset.psStep;
+      let holdT = 0, repI = 0, held = false, x0 = 0, y0 = 0, skipClickAt = 0;
+      const stop = () => { clearTimeout(holdT); clearInterval(repI); holdT = 0; repI = 0; };
+      btn.addEventListener('pointerdown', e => {
+        if (e.button > 0 || btn.disabled) return;
+        held = false; x0 = e.clientX; y0 = e.clientY;
+        stop();
+        holdT = setTimeout(() => {
+          held = true;
+          inst.stepSize(delta);
+          if (btn.disabled) { stop(); skipClickAt = Date.now(); return; }
+          repI = setInterval(() => { inst.stepSize(delta); if (btn.disabled) { stop(); skipClickAt = Date.now(); } }, 110);
+        }, 380);
+      });
+      btn.addEventListener('pointermove', e => { if (holdT && !held && Math.hypot(e.clientX - x0, e.clientY - y0) > 8) stop(); });
+      ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => btn.addEventListener(ev, () => { stop(); if (held) skipClickAt = Date.now(); held = false; }));
+      btn.addEventListener('click', () => { if (Date.now() - skipClickAt < 400) return; inst.stepSize(delta); });
+    });
+
+    el.addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.pt) {
+        if (b.dataset.pt === 'eraser' && inst.tool === 'eraser') {
+          inst.eraseMode = inst.eraseMode === 'area' ? 'stroke' : 'area';
+          toast(inst.eraseMode === 'area' ? 'Gomma per area: cancella solo il pezzo che tocchi' : 'Gomma per tratto: cancella il tratto intero');
+        }
+        inst.tool = b.dataset.pt;
+        inst.paintTools();
+      } else if (b.dataset.psh) {
+        inst.shape = b.dataset.psh; inst.tool = 'shape'; inst.sel = null; inst.selBox = null; inst.redraw(); inst.paintTools();
+      } else if (b.dataset.pc) inst.pickColor(b.dataset.pc);
+      else if (b.dataset.pa) inst.act(b.dataset.pa);
+      else if (b.hasAttribute('data-hw-inf')) {
+        const pg = inst.pg();
+        if (pg.inf) {
+          pg.inf = false;
+          delete pg.ext;
+          pg.h = padA4Metrics(pg, { trim: true }).h;
+          b.setAttribute('aria-pressed', 'false');
+          toast('Modalità Foglio A4');
+        } else {
+          pg.inf = true;
+          pg.ext = [-1.5, -1.5, 2.5, Math.max(3, (pg.h || 1.6) + 1.5)];
+          b.setAttribute('aria-pressed', 'true');
+          toast('Modalità Tela infinita: scorri in ogni direzione, ⤢ per vederla tutta');
+        }
+        inst.layout();
+        inst.home();
+      }
+    });
+
+    inst.bindDraw();
+    inst.bodyEl.addEventListener('scroll', () => {
+      if (inst.rafS || !inst.data) return;
+      inst.rafS = requestAnimationFrame(() => { inst.rafS = 0; inst.clearLive(); inst.growInf(); inst.redraw(); });
+    }, { passive: true });
+    const mo = new MutationObserver(() => {
+      inst.paperBg = ''; inst.lineCol = ''; inst.paperLineCol = ''; inst.inkCol = ''; inst.accentCol = '';
+      if (inst.isOpen() && inst.data) inst.redraw();
+    });
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-look', 'class'] });
+    const ro = new ResizeObserver(() => { if (inst.isOpen()) inst.layout(); });
+    ro.observe(inst.bodyEl);
+
+    const onKey = e => {
+      if (!alive) return;
+      if (e.key === 'Escape') {
+        if (inst.ted) { inst.ted.commit(); return; }
+        e.preventDefault(); e.stopPropagation(); finish(null); return;
+      }
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || (e.shiftKey && (e.key === 'z' || e.key === 'Z')))) { e.preventDefault(); e.stopPropagation(); inst.act('redo'); return; }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.stopPropagation(); inst.act('undo'); return; }
+      if ((e.ctrlKey || e.metaKey) && (e.key === '+' || e.key === '=')) { e.preventDefault(); e.stopPropagation(); inst.stepZoom(1); return; }
+      if ((e.ctrlKey || e.metaKey) && e.key === '-') { e.preventDefault(); e.stopPropagation(); inst.stepZoom(-1); return; }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && inst.sel && inst.sel.length && !/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) { e.preventDefault(); inst.act('clear'); }
+    };
+    document.addEventListener('keydown', onKey, true);
+
+    const finish = val => {
+      if (!alive) return;
+      alive = false;
+      if (inst.ted) { try { inst.ted.commit(); } catch { /* niente */ } }
+      if (inst.rafS) cancelAnimationFrame(inst.rafS);
+      if (inst.rafDraw) cancelAnimationFrame(inst.rafDraw);
+      mo.disconnect();
+      ro.disconnect();
+      document.removeEventListener('keydown', onKey, true);
+      root.innerHTML = '';
+      resolve(val);
+    };
+
+    $('[data-hw="no"]', el).onclick = () => finish(null);
+    $('[data-hw="ok"]', el).onclick = async () => {
+      if (inst.ted) inst.ted.commit();
+      const pg = inst.pg();
+      if (!pg.strokes.length) { toast('Scrivi o disegna qualcosa prima di inserire'); return; }
+      try {
+        const keepBg = $('#hwKeepBg', el)?.checked !== false;
+        const cv = padExportCroppedCanvas(pg, keepBg ? inst.bg() : 'plain', 1600);
+        if (!cv) { toast('Scrivi qualcosa prima di inserire'); return; }
+        const im = await saveImage(await canvasToImage(cv, 0.92), notebookId);
+        finish(im);
+      } catch (err) { toast(err.message || 'Non riesco a salvare il disegno', 'err'); }
+    };
+
+    inst.paintBg();
+    inst.paintTools();
+    requestAnimationFrame(() => { if (alive) { inst.layout(); inst.home(); } });
+  });
+};
+
 
 /* ---------- v4.35: Archivio completo del Blocco note (per materie, cartelle e fogli PDF) ---------- */
 function padArchivePdfSheetSvg(pdf, s) {
@@ -5222,6 +5488,9 @@ function padArchivePdfSheetSvg(pdf, s) {
   if (s.bg === 'grid') {
     for (let y = 18; y < h; y += 18) bg += `<path d="M0 ${y}H${w}"/>`;
     for (let x = 18; x < w; x += 18) bg += `<path d="M${x} 0V${h}"/>`;
+  }
+  if (s.bg === 'dots') {
+    for (let y = 24; y < h - 12; y += 18) for (let x = 24; x < w - 12; x += 18) bg += `<circle cx="${x}" cy="${y}" r="1.4" fill="#8aa0bc" stroke="none"/>`;
   }
   const anns = (pdf.annots || []).filter(a => a.page === key);
   const items = anns.map(a => {
@@ -5238,7 +5507,7 @@ function padArchivePdfSheetSvg(pdf, s) {
     if (a.type === 'occ' && a.rects?.[0]) { const r = a.rects[0]; return `<rect x="${r[0]}" y="${r[1]}" width="${r[2]}" height="${r[3]}" rx="2" fill="#334155" opacity="0.85"/>`; }
     return '';
   }).join('');
-  return `<svg class="pad-arch-svg" viewBox="0 0 ${w} ${h}" aria-hidden="true"><rect width="${w}" height="${h}" fill="#fff"/>${bg ? `<g fill="none" stroke="#c8d2e0" stroke-width="1">${bg}</g>` : ''}${items}</svg>`;
+  return `<svg class="pad-arch-svg" viewBox="0 0 ${w} ${h}" aria-hidden="true"><rect width="${w}" height="${h}" fill="#fff"/>${bg ? `<g fill="none" stroke="#8aa0bc" stroke-width="1.3">${bg}</g>` : ''}${items}</svg>`;
 }
 
 async function viewPadArchive() {

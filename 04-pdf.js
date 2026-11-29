@@ -1950,6 +1950,9 @@ function viewPdf(id, pageParam, modeParam = '') {
       for (let y = 18; y < s.h; y += 18) bg += `<path d="M0 ${y}H${s.w}"/>`;
       for (let x = 18; x < s.w; x += 18) bg += `<path d="M${x} 0V${s.h}"/>`;
     }
+    if (s.bg === 'dots') {
+      for (let y = 24; y < s.h - 12; y += 18) for (let x = 24; x < s.w - 12; x += 18) bg += `<circle cx="${x}" cy="${y}" r="1.25"/>`;
+    }
     return `<div class="pdf-page pdf-sheet" data-p="${key}" data-sheet="${s.id}" data-text="0">
       <svg class="pdf-sheet-bg" viewBox="0 0 ${s.w} ${s.h}" preserveAspectRatio="none" aria-hidden="true">${bg}</svg>
       <span class="pdf-sheet-tag">Foglio per appunti · dopo p. ${s.after}<button type="button" class="pdf-sheet-x" data-sheetx aria-label="Elimina il foglio" title="Elimina il foglio">✕</button></span></div>`;
@@ -2012,6 +2015,7 @@ function viewPdf(id, pageParam, modeParam = '') {
       { key: 'listen', label: listening ? 'Ferma l’ascolto' : `Ascolta ad alta voce da pagina ${R.cur}` },
       { key: 'sheet-lines', label: `Foglio a righe dopo pagina ${R.cur}` },
       { key: 'sheet-grid', label: `Foglio a quadretti dopo pagina ${R.cur}` },
+      { key: 'sheet-dots', label: `Foglio a puntini dopo pagina ${R.cur}` },
       { key: 'sheet-blank', label: `Foglio bianco dopo pagina ${R.cur}` },
       { key: 'export', label: 'Scarica il PDF con le annotazioni', disabled: !R.doc }
     ]);
@@ -3042,11 +3046,14 @@ async function exportAnnotatedPdf(meta, blob, jsDoc, onStep = () => {}) {
   const sheets = [...(meta.sheets || [])].sort((a, b) => sheetKey(b) - sheetKey(a));
   for (const s of sheets) {
     const pg = out.insertPage(Math.min(s.after, out.getPageCount()), [s.w, s.h]);
-    const line = rgb(0.78, 0.84, 0.92);
-    if (s.bg === 'lines') for (let y = 60; y < s.h - 24; y += 24) pg.drawLine({ start: { x: 28, y: s.h - y }, end: { x: s.w - 28, y: s.h - y }, thickness: 0.6, color: line });
+    const line = rgb(0.54, 0.64, 0.76);
+    if (s.bg === 'lines') for (let y = 60; y < s.h - 24; y += 24) pg.drawLine({ start: { x: 28, y: s.h - y }, end: { x: s.w - 28, y: s.h - y }, thickness: 0.9, color: line });
     if (s.bg === 'grid') {
-      for (let y = 18; y < s.h; y += 18) pg.drawLine({ start: { x: 0, y: s.h - y }, end: { x: s.w, y: s.h - y }, thickness: 0.4, color: line });
-      for (let x = 18; x < s.w; x += 18) pg.drawLine({ start: { x, y: 0 }, end: { x, y: s.h }, thickness: 0.4, color: line });
+      for (let y = 18; y < s.h; y += 18) pg.drawLine({ start: { x: 0, y: s.h - y }, end: { x: s.w, y: s.h - y }, thickness: 0.75, color: line });
+      for (let x = 18; x < s.w; x += 18) pg.drawLine({ start: { x, y: 0 }, end: { x, y: s.h }, thickness: 0.75, color: line });
+    }
+    if (s.bg === 'dots') {
+      for (let y = 24; y < s.h - 12; y += 18) for (let x = 24; x < s.w - 12; x += 18) pg.drawCircle({ x, y: s.h - y, size: 1.15, color: line });
     }
     drawList(pg, byPage.get(sheetKey(s)) || [], (x, y) => [x, s.h - y], 0);
   }
