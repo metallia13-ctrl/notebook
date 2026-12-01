@@ -1032,10 +1032,12 @@ function modeRead(sec, body) {
     body.classList.remove('img-drop-on');
     if (dropFold) { dropFold.classList.remove('fold-drop-on'); dropFold = null; }
   };
+  const isInternalImgDrag = dt => !!(dt && [...(dt.types || [])].includes('application/x-nb-img-move'));
   body.addEventListener('dragover', e => {
-    if (!hasImageTransfer(e.dataTransfer)) return;
+    const internal = isInternalImgDrag(e.dataTransfer);
+    if (!internal && !hasImageTransfer(e.dataTransfer)) return;
     e.preventDefault();
-    try { e.dataTransfer.dropEffect = 'copy'; } catch { /* niente */ }
+    try { e.dataTransfer.dropEffect = internal ? 'move' : 'copy'; } catch { /* niente */ }
     body.classList.add('img-drop-on');
     const f = e.target.closest && e.target.closest('.fold');
     if (f !== dropFold) {
@@ -1048,9 +1050,30 @@ function modeRead(sec, body) {
     if (!e.relatedTarget || !body.contains(e.relatedTarget)) clearReadDrop();
   });
   body.addEventListener('drop', async e => {
-    if (!hasImageTransfer(e.dataTransfer)) { clearReadDrop(); return; }
+    const internal = isInternalImgDrag(e.dataTransfer);
+    if (!internal && !hasImageTransfer(e.dataTransfer)) { clearReadDrop(); return; }
     const targetFold = dropFold || (e.target.closest && e.target.closest('.fold'));
     clearReadDrop();
+    if (internal) {
+      e.preventDefault();
+      try {
+        const payload = JSON.parse(e.dataTransfer.getData('application/x-nb-img-move') || '{}');
+        if (!payload.imgId || payload.secId !== sec.id) return;
+        let target = null;
+        if (targetFold) {
+          const hBtn = targetFold.querySelector(':scope > .fold-h > .fold-btn');
+          const hEl = targetFold.querySelector(':scope > .fold-h');
+          const hName = foldAccents((hBtn?.dataset.name || hEl?.textContent || '').trim());
+          const { list } = parseMdHeadings(sec.md);
+          const idx = list.findIndex(h => foldAccents(h.title) === hName);
+          const idx2 = idx >= 0 ? idx : list.findIndex(h => foldAccents(h.title).startsWith(hName.slice(0, 30)));
+          if (idx2 >= 0) target = { mode: 'heading', idx: idx2, title: list[idx2].title, label: list[idx2].title };
+        }
+        if (target) await moveImageToTarget(sec, payload.imgId, payload.occ || 0, target);
+        else await moveImageFlow(sec, payload.imgId, payload.occ || 0);
+      } catch (err) { toast(err.message || 'Non riesco a spostare l’immagine', 'err'); }
+      return;
+    }
     const blobs = await extractImageBlobsFromTransfer(e.dataTransfer);
     if (!blobs.length) return;
     e.preventDefault();
@@ -3515,7 +3538,7 @@ function modeEdit(sec, body, opts = {}) {
   // ---------- Aggiornamento Barra Blocco Attivo ----------
   const paintBlkBar = info => {
     if (!blkTag) return;
-    const labels = { p: 'Paragrafo', h1: 'Titolo H1', h2: 'Titolo H2', h3: 'Titolo H3', h4: 'Titolo H4', list: 'Elenco', table: 'Tabella', blockquote: 'Citazione', ascii: 'Schema ASCII', code: 'Codice / HTML', lock: 'Immagine / HTML' };
+    const labels = { p: 'Paragrafo', h1: 'Titolo H1', h2: 'Titolo H2', h3: 'Titolo H3', h4: 'Titolo H4', list: 'Elenco', table: 'Tabella', blockquote: 'Citazione', ascii: 'Schema ASCII', img: 'Immagine', code: 'Codice / HTML', lock: 'Immagine / HTML' };
     blkTag.textContent = labels[info?.kind] || 'Blocco';
     $$('[data-btype]', body).forEach(b => b.classList.toggle('on', b.dataset.btype === info?.kind));
     const u = $('[data-bact="up"]', body), d = $('[data-bact="down"]', body);
@@ -3526,6 +3549,7 @@ function modeEdit(sec, body, opts = {}) {
   // ---------- Inizializzazione WYSIWYG ----------
   const wy = setupWysiwyg($('#edWy', body), ta, $('.edit-tools', body), {
     notebookId: sec.notebookId,
+    sectionTitle: () => $('#edTitle', body)?.value?.trim() || sec.title,
     extraBars: [hlPop, ulPop, insPop],
     onContentChange: () => { pushHistSoon(); renderOutline(); },
     onBeforeMutate: () => pushHist(true),
@@ -6341,6 +6365,7 @@ function prepareImages(article, sec, { cloze = false } = {}) {
   article.classList.toggle('imgs-off', !show);
   const maskMap = cloze && show ? sectionMasks(sec) : new Map();
   const masks = [];
+  const seen = new Map();
   imgs.forEach(img => {
     const box = document.createElement('span');
     box.className = 'img-box';
@@ -6351,7 +6376,32 @@ function prepareImages(article, sec, { cloze = false } = {}) {
     ph.setAttribute('aria-label', 'Immagine nascosta: tocca per vederla');
     ph.addEventListener('click', () => box.classList.add('img-on'));
     box.append(ph, img);
-    const ms = maskMap.get(img.dataset.img);
+    const imgId = img.dataset.img;
+    if (!cloze && sec && imgId) {
+      const occ = seen.get(imgId) || 0;
+      seen.set(imgId, occ + 1);
+      const mv = document.createElement('button');
+      mv.type = 'button';
+      mv.className = 'img-mv-btn';
+      mv.textContent = '↕ Sposta';
+      mv.title = 'Sposta questa immagine in un altro paragrafo o sezione (oppure trascinala su un paragrafo)';
+      mv.setAttribute('aria-label', 'Sposta immagine');
+      mv.addEventListener('click', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        moveImageFlow(sec, imgId, occ);
+      });
+      box.append(mv);
+      img.draggable = true;
+      img.addEventListener('dragstart', e => {
+        if (article.classList.contains('inking')) { e.preventDefault(); return; }
+        try {
+          e.dataTransfer.setData('application/x-nb-img-move', JSON.stringify({ secId: sec.id, imgId, occ }));
+          e.dataTransfer.effectAllowed = 'move';
+        } catch { /* niente */ }
+      });
+    }
+    const ms = maskMap.get(imgId);
     if (ms && ms.length) {
       box.classList.add('io', 'io-notes');
       ms.forEach(m => {
@@ -11182,12 +11232,12 @@ const Playlist = {
 };
 
 /* ---------- Aiuti per le figure ---------- */
-// v4.52: chiede in quale paragrafo di una sezione inserire una o più immagini (con ricerca rapida e creazione nuovo paragrafo)
-function pickParagraphForImage(sec, { defaultHeading = 'Figure dal PDF', title = 'In quale paragrafo mettere l’immagine?' } = {}) {
+// v4.52 + v4.53: chiede in quale paragrafo inserire o spostare un’immagine (con ricerca rapida, nuovo paragrafo e altra sezione)
+function pickParagraphForImage(sec, { defaultHeading = 'Figure dal PDF', title = 'In quale paragrafo mettere l’immagine?', allowOtherSec = false } = {}) {
   return new Promise(resolve => {
     if (!sec) { resolve(null); return; }
     const md = String(sec.md || '');
-    if (!md.trim()) { resolve({ mode: 'bottom', label: '' }); return; }
+    if (!md.trim() && !allowOtherSec) { resolve({ mode: 'bottom', label: '' }); return; }
     const { list } = parseMdHeadings(md);
     const sh = openSheet(`
       <h2>${esc(title)}</h2>
@@ -11207,7 +11257,8 @@ function pickParagraphForImage(sec, { defaultHeading = 'Figure dal PDF', title =
         <li><button type="button" class="row" data-ppi="top"><span class="row-main"><span class="row-title">⬆️ In cima alla sezione</span><span class="row-sub">Prima del primo paragrafo</span></span></button></li>`;
       const fixedBot = q ? '' : `
         <li><button type="button" class="row" data-ppi="bottom"><span class="row-main"><span class="row-title">⬇️ In fondo alla sezione</span><span class="row-sub">Dopo l’ultimo paragrafo</span></span></button></li>
-        <li><button type="button" class="row" data-ppi="section"><span class="row-main"><span class="row-title">📂 Sotto “${esc(defaultHeading)}”</span><span class="row-sub">Raggruppata in fondo sotto questo titolo</span></span></button></li>`;
+        <li><button type="button" class="row" data-ppi="section"><span class="row-main"><span class="row-title">📂 Sotto “${esc(defaultHeading)}”</span><span class="row-sub">Raggruppata in fondo sotto questo titolo</span></span></button></li>
+        ${allowOtherSec ? '<li><button type="button" class="row" data-ppi="other-sec"><span class="row-main"><span class="row-title">↗ Sposta in un’altra sezione…</span><span class="row-sub">Togli da qui e sposta in un’altra sezione del Notebook</span></span></button></li>' : ''}`;
       const headRows = hits.map(({ h, i }) => `
         <li class="ppi-item lv-${h.level}"><button type="button" class="row" data-ppi="h:${i}">
           <span class="ed-ol-lv">H${h.level}</span>
@@ -11232,6 +11283,7 @@ function pickParagraphForImage(sec, { defaultHeading = 'Figure dal PDF', title =
       if (v === 'top') { sh.close({ mode: 'top', label: 'in cima' }); return; }
       if (v === 'bottom') { sh.close({ mode: 'bottom', label: 'in fondo' }); return; }
       if (v === 'section') { sh.close({ mode: 'section', heading: defaultHeading, label: defaultHeading }); return; }
+      if (v === 'other-sec') { sh.close({ mode: 'other-sec' }); return; }
       if (v.startsWith('h:')) {
         const idx = +v.slice(2);
         const h = list[idx];
@@ -11242,26 +11294,32 @@ function pickParagraphForImage(sec, { defaultHeading = 'Figure dal PDF', title =
   });
 }
 
-// Inserisce una o più immagini nel punto scelto da pickParagraphForImage (senza mai finirle dentro un sottotitolo sbagliato)
-async function insertImagesAtParagraph(sec, target, mdLines) {
+// Funzione pura: inserisce uno o più blocchi Markdown nel punto scelto da pickParagraphForImage
+function insertMdAtParagraph(mdInput, target, mdLines) {
   const block = mdLines.join('\n\n');
   const t = target || { mode: 'bottom', label: '' };
+  const md = String(mdInput || '');
   if (t.mode === 'section') {
-    await appendImagesUnder(sec, t.heading || 'Figure dal PDF', mdLines);
-    return t.heading || 'Figure dal PDF';
+    const heading = t.heading || 'Figure dal PDF';
+    let out = md.replace(/\s+$/, '');
+    const re = new RegExp(`^##\\s+${heading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'm');
+    if (re.test(out)) {
+      const lines = out.split('\n');
+      const at = lines.findIndex(l => re.test(l));
+      let end = lines.length;
+      for (let i = at + 1; i < lines.length; i++) if (/^#{1,2}\s/.test(lines[i])) { end = i; break; }
+      lines.splice(end, 0, '', block, '');
+      out = lines.join('\n').replace(/\n{3,}/g, '\n\n');
+    } else out = `${out}${out ? '\n\n' : ''}## ${heading}\n\n${block}`;
+    return { md: `${out}\n`, label: heading };
   }
-  const md = String(sec.md || '');
   if (t.mode === 'top') {
     const clean = md.replace(/^\s+/, '');
-    sec.md = clean ? `${block}\n\n${clean}` : `${block}\n`;
-    await saveSection(sec);
-    return 'in cima';
+    return { md: clean ? `${block}\n\n${clean}` : `${block}\n`, label: 'in cima' };
   }
   if (t.mode === 'new' && t.title) {
     const base = md.replace(/\s+$/, '');
-    sec.md = `${base ? `${base}\n\n` : ''}## ${t.title}\n\n${block}\n`;
-    await saveSection(sec);
-    return t.title;
+    return { md: `${base ? `${base}\n\n` : ''}## ${t.title}\n\n${block}\n`, label: t.title };
   }
   if (t.mode === 'heading') {
     const { lines, list } = parseMdHeadings(md);
@@ -11270,15 +11328,98 @@ async function insertImagesAtParagraph(sec, target, mdLines) {
       const k = list.indexOf(h);
       const insertAt = k >= 0 && k + 1 < list.length ? list[k + 1].line : lines.length;
       lines.splice(insertAt, 0, '', block, '');
-      sec.md = lines.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd() + '\n';
-      await saveSection(sec);
-      return h.title;
+      return { md: lines.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd() + '\n', label: h.title };
     }
   }
   const base = md.replace(/\s+$/, '');
-  sec.md = base ? `${base}\n\n${block}\n` : `${block}\n`;
+  return { md: base ? `${base}\n\n${block}\n` : `${block}\n`, label: 'in fondo' };
+}
+
+// Inserisce una o più immagini nel punto scelto da pickParagraphForImage e salva la sezione
+async function insertImagesAtParagraph(sec, target, mdLines) {
+  const res = insertMdAtParagraph(sec.md, target, mdLines);
+  sec.md = res.md;
   await saveSection(sec);
-  return 'in fondo';
+  return res.label;
+}
+
+// Estrae l'occ-esima occorrenza di ![...](img:<imgId>) dal Markdown e pulisce gli spazi lasciati vuoti
+function extractImageOccurrenceMd(md, imgId, occ = 0) {
+  const src = String(md || '');
+  const re = new RegExp(`!\\[[^\\]\\n]*\\]\\(img:${imgId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)`, 'g');
+  const matches = [];
+  let m;
+  while ((m = re.exec(src))) matches.push({ start: m.index, end: m.index + m[0].length, token: m[0] });
+  if (!matches.length) return null;
+  const pick = matches[Math.min(occ, matches.length - 1)];
+  let s = pick.start, e = pick.end;
+  const ls = src.lastIndexOf('\n', s - 1) + 1;
+  const leIdx = src.indexOf('\n', e);
+  const le = leIdx < 0 ? src.length : leIdx;
+  const beforeOnLine = src.slice(ls, s);
+  const afterOnLine = src.slice(e, le);
+  let restMd;
+  if (/^\s*(?:[-*+]\s+)?$/.test(beforeOnLine) && /^\s*$/.test(afterOnLine)) {
+    // L’immagine era da sola su questa riga (o voce elenco vuota): rimuovi l’intera riga
+    restMd = (src.slice(0, ls) + src.slice(leIdx < 0 ? src.length : leIdx + 1)).replace(/\n{3,}/g, '\n\n').replace(/^\n+/, '');
+  } else {
+    restMd = (src.slice(0, s) + src.slice(e)).replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n');
+  }
+  return { token: pick.token, restMd };
+}
+
+async function moveImageToTarget(sec, imgId, occ, target) {
+  const prevMd = sec.md;
+  const ext = extractImageOccurrenceMd(sec.md, imgId, occ);
+  if (!ext) { toast('Immagine non trovata negli appunti', 'err'); return false; }
+  const res = insertMdAtParagraph(ext.restMd, target, [ext.token]);
+  sec.md = res.md;
+  await saveSection(sec);
+  const y = window.scrollY;
+  route();
+  window.scrollTo(0, y);
+  toast(`Immagine spostata in “${res.label}”`, '', {
+    label: 'Annulla',
+    fn: async () => { sec.md = prevMd; await saveSection(sec); const yy = window.scrollY; route(); window.scrollTo(0, yy); }
+  });
+  return true;
+}
+
+async function moveImageFlow(sec, imgId, occ = 0) {
+  if (!sec || !imgId) return false;
+  const target = await pickParagraphForImage(sec, { defaultHeading: 'Figure dal PDF', title: 'Dove spostare questa immagine?', allowOtherSec: true });
+  if (!target) return false;
+  if (target.mode === 'other-sec') {
+    const dest = await pickSectionSheet('Sposta l’immagine in quale sezione?', sec.id);
+    if (!dest) return false;
+    if (dest.id === sec.id) { toast('È già in questa sezione'); return false; }
+    const destTarget = await pickParagraphForImage(dest, { defaultHeading: 'Figure dal PDF', title: 'In quale paragrafo metterla?' });
+    if (!destTarget) return false;
+    const prevSrc = sec.md;
+    const prevDest = dest.md;
+    const ext = extractImageOccurrenceMd(sec.md, imgId, occ);
+    if (!ext) { toast('Immagine non trovata negli appunti', 'err'); return false; }
+    sec.md = ext.restMd;
+    await saveSection(sec);
+    const place = await insertImagesAtParagraph(dest, destTarget, [ext.token]);
+    const y = window.scrollY;
+    route();
+    window.scrollTo(0, y);
+    toast(`Immagine spostata in “${dest.title}”${place ? ` › ${place}` : ''}`, '', {
+      label: 'Annulla',
+      fn: async () => {
+        sec.md = prevSrc;
+        dest.md = prevDest;
+        await saveSection(sec);
+        await saveSection(dest);
+        const yy = window.scrollY;
+        route();
+        window.scrollTo(0, yy);
+      }
+    });
+    return true;
+  }
+  return moveImageToTarget(sec, imgId, occ, target);
 }
 
 // aggiunge immagini in fondo alla sezione, sotto un titolo (creato se manca)
@@ -11560,7 +11701,11 @@ function taOffsetY(ta, pos) {
 }
 
 function setupWysiwyg(box, ta, tools, opts = {}) {
-  const { notebookId = '', extraBars = [], onContentChange = () => {}, onBeforeMutate = () => {}, onAfterMutate = () => {}, onActiveChange = () => {} } = opts;
+  const { notebookId = '', sectionTitle = () => 'Sezione', extraBars = [], onContentChange = () => {}, onBeforeMutate = () => {}, onAfterMutate = () => {}, onActiveChange = () => {} } = opts;
+  const isImageBlockRaw = raw => {
+    const t = String(raw || '').trim();
+    return !!t && /^!\[[^\]\n]*\]\(img:[a-z0-9]+\)(?:\s+!\[[^\]\n]*\]\(img:[a-z0-9]+\))*$/.test(t);
+  };
   let raws = [], types = [];
   let enabled = true;
   const dirty = new Set();
@@ -11581,6 +11726,7 @@ function setupWysiwyg(box, ta, tools, opts = {}) {
     if (tp === 'blockquote') return 'blockquote';
     if (isEditableCodeBlockRaw(raw)) return 'ascii';
     if (tp === 'code' || raw.includes('```')) return 'code';
+    if (isImageBlockRaw(raw)) return 'img';
     if (/!\[[^\]]*\]\(img:/.test(raw)) return 'lock';
     return 'p';
   };
@@ -11628,6 +11774,24 @@ function setupWysiwyg(box, ta, tools, opts = {}) {
           </div>`;
         }
       }
+      if (isImageBlockRaw(raw)) {
+        const innerImg = renderMd(raw);
+        const capM = raw.trim().match(/^!\[([^\]\n]*)\]\(img:/);
+        const cap = capM && capM[1] ? capM[1].trim() : '';
+        return `<div class="wy-b wy-img" data-b="${i}" draggable="true" contenteditable="false">
+          <div class="wy-img-head">
+            <span class="wy-img-lbl" title="Trascina per spostare l’immagine sopra o sotto un altro blocco">⋮⋮ Immagine${cap ? ` · <small>${esc(cap.slice(0, 42))}${cap.length > 42 ? '…' : ''}</small>` : ''}</span>
+            <span class="wy-img-acts">
+              <button type="button" class="btn sm ghost" data-wi="up" title="Sposta su di un blocco">↑</button>
+              <button type="button" class="btn sm ghost" data-wi="down" title="Sposta giù di un blocco">↓</button>
+              <button type="button" class="btn sm ghost" data-wi="para" title="Sposta in un paragrafo specifico (H2/H3/H4)">📑 Paragrafo…</button>
+              <button type="button" class="btn sm ghost" data-wi="code" title="Modifica didascalia nel codice">✎</button>
+              <button type="button" class="btn sm ghost danger" data-wi="del" title="Elimina questa immagine">🗑</button>
+            </span>
+          </div>
+          <div class="wy-img-body">${innerImg}</div>
+        </div>`;
+      }
       const inner = renderMd(raw);
       const lock = !WY_EDITABLE.has(types[i]) || /<img|<iframe|html-embed|html-block/.test(inner) || raw.includes('```');
       return `<div class="wy-b${lock ? ' wy-lock' : ''}" data-b="${i}" contenteditable="${lock ? 'false' : 'true'}"${lock ? ' title="Questo blocco si modifica nel codice: toccalo per andarci"' : ' spellcheck="true"'}>${inner}</div>`;
@@ -11642,7 +11806,7 @@ function setupWysiwyg(box, ta, tools, opts = {}) {
   };
 
   const convert = el => {
-    if (!el.isConnected || el.classList.contains('wy-ascii')) return;
+    if (!el.isConnected || el.classList.contains('wy-ascii') || el.classList.contains('wy-img')) return;
     const md = wyBlockToMd(el).replace(/\n{3,}/g, '\n\n').trim();
     if (el.dataset.b === 'new') {
       raws = md ? [md + '\n'] : [];
@@ -11707,7 +11871,64 @@ function setupWysiwyg(box, ta, tools, opts = {}) {
     flush();
     setTimeout(() => { if (!box.contains(document.activeElement)) render(); }, 0);
   });
-  box.addEventListener('click', e => {
+  const moveBlockToIndex = (fromRawIdx, toRawIdx, placeBefore = false) => {
+    flush();
+    const idxs = contentIndices();
+    const fromPos = idxs.indexOf(fromRawIdx);
+    const toPos = idxs.indexOf(toRawIdx);
+    if (fromPos < 0 || toPos < 0 || fromPos === toPos) return;
+    onBeforeMutate();
+    const blocks = idxs.map(k => raws[k].trim());
+    const [moved] = blocks.splice(fromPos, 1);
+    let ins = toPos - (fromPos < toPos ? 1 : 0) + (placeBefore ? 0 : 1);
+    ins = Math.max(0, Math.min(blocks.length, ins));
+    blocks.splice(ins, 0, moved);
+    ta.value = blocks.join('\n\n') + '\n';
+    onContentChange();
+    onAfterMutate();
+    render();
+    const newIdxs = contentIndices();
+    const newI = newIdxs[ins] ?? newIdxs[0];
+    const el = box.querySelector(`.wy-b[data-b="${newI}"]`);
+    if (el) { notifyActive(newI); focusBlockEl(el, { atEnd: true }); }
+  };
+
+  const moveBlockToParagraph = async fromRawIdx => {
+    flush();
+    const idxs = contentIndices();
+    const fromPos = idxs.indexOf(fromRawIdx);
+    if (fromPos < 0) return;
+    const target = await pickParagraphForImage({ title: sectionTitle(), md: ta.value }, { defaultHeading: 'Figure dal PDF', title: 'In quale paragrafo spostare l’immagine?' });
+    if (!target) return;
+    onBeforeMutate();
+    const blocks = idxs.map(k => raws[k].trim());
+    const [moved] = blocks.splice(fromPos, 1);
+    const restMd = blocks.join('\n\n');
+    const res = insertMdAtParagraph(restMd, target, [moved]);
+    ta.value = res.md;
+    onContentChange();
+    onAfterMutate();
+    render();
+    toast(`Immagine spostata in “${res.label}”`);
+  };
+
+  box.addEventListener('click', async e => {
+    const wi = e.target.closest('[data-wi]');
+    if (wi) {
+      const blk = blockOf(wi);
+      if (!blk) return;
+      const idx = +blk.dataset.b;
+      notifyActive(idx);
+      const a = wi.dataset.wi;
+      if (a === 'up') moveBlock(-1);
+      else if (a === 'down') moveBlock(1);
+      else if (a === 'para') await moveBlockToParagraph(idx);
+      else if (a === 'code') goToCode(idx);
+      else if (a === 'del') { if (deleteBlock()) toast('Immagine rimossa (usa ↶ per annullare)'); }
+      return;
+    }
+    const imgBlk = e.target.closest('.wy-img');
+    if (imgBlk) { notifyActive(+imgBlk.dataset.b); return; }
     const wa = e.target.closest('[data-wa]');
     if (wa) {
       const blk = blockOf(wa);
@@ -11746,22 +11967,44 @@ function setupWysiwyg(box, ta, tools, opts = {}) {
     render();
   };
 
-  // Drag & Drop di immagini direttamente sui blocchi dell’Anteprima (anche da lazo S Pen / multischermo)
+  // Drag & Drop di immagini (nuove da fuori OPPURE immagini già presenti da riordinare) sui blocchi dell’Anteprima
   let dropTargetBlk = null;
+  let dropBefore = false;
+  let dragBlkIdx = -1;
   const clearWyDrop = () => {
     box.classList.remove('img-drop-on');
-    if (dropTargetBlk) { dropTargetBlk.classList.remove('wy-drop-after'); dropTargetBlk = null; }
+    if (dropTargetBlk) { dropTargetBlk.classList.remove('wy-drop-after', 'wy-drop-before'); dropTargetBlk = null; }
   };
+  box.addEventListener('dragstart', e => {
+    const blk = e.target.closest && e.target.closest('.wy-img');
+    if (!blk || !box.contains(blk)) return;
+    dragBlkIdx = +blk.dataset.b;
+    blk.classList.add('wy-dragging');
+    try {
+      e.dataTransfer.setData('application/x-nb-wy-blk', String(dragBlkIdx));
+      e.dataTransfer.effectAllowed = 'move';
+    } catch { /* niente */ }
+  });
+  box.addEventListener('dragend', () => {
+    dragBlkIdx = -1;
+    $$('.wy-dragging', box).forEach(x => x.classList.remove('wy-dragging'));
+    clearWyDrop();
+  });
   box.addEventListener('dragover', e => {
-    if (!hasImageTransfer(e.dataTransfer)) return;
+    const isInternal = dragBlkIdx >= 0 || [...(e.dataTransfer?.types || [])].includes('application/x-nb-wy-blk');
+    if (!isInternal && !hasImageTransfer(e.dataTransfer)) return;
     e.preventDefault();
-    try { e.dataTransfer.dropEffect = 'copy'; } catch { /* niente */ }
-    box.classList.add('img-drop-on');
+    try { e.dataTransfer.dropEffect = isInternal ? 'move' : 'copy'; } catch { /* niente */ }
+    if (!isInternal) box.classList.add('img-drop-on');
     const blk = blockOf(e.target);
-    if (blk !== dropTargetBlk) {
-      if (dropTargetBlk) dropTargetBlk.classList.remove('wy-drop-after');
+    const before = isInternal && blk ? (e.clientY < blk.getBoundingClientRect().top + blk.getBoundingClientRect().height * 0.45) : false;
+    if (blk !== dropTargetBlk || before !== dropBefore) {
+      if (dropTargetBlk) dropTargetBlk.classList.remove('wy-drop-after', 'wy-drop-before');
       dropTargetBlk = blk;
-      if (dropTargetBlk) dropTargetBlk.classList.add('wy-drop-after');
+      dropBefore = before;
+      if (dropTargetBlk && (!isInternal || +dropTargetBlk.dataset.b !== dragBlkIdx)) {
+        dropTargetBlk.classList.add(before ? 'wy-drop-before' : 'wy-drop-after');
+      }
     }
   });
   box.addEventListener('dragleave', e => {
@@ -11769,7 +12012,17 @@ function setupWysiwyg(box, ta, tools, opts = {}) {
   });
   box.addEventListener('drop', async e => {
     const blk = dropTargetBlk || blockOf(e.target);
+    const placeBefore = dropBefore;
+    const fromIdx = dragBlkIdx >= 0 ? dragBlkIdx : +(e.dataTransfer?.getData('application/x-nb-wy-blk') || -1);
+    dragBlkIdx = -1;
+    $$('.wy-dragging', box).forEach(x => x.classList.remove('wy-dragging'));
     clearWyDrop();
+    if (fromIdx >= 0 && blk && blk.dataset.b !== 'new') {
+      e.preventDefault();
+      moveBlockToIndex(fromIdx, +blk.dataset.b, placeBefore);
+      toast('Immagine spostata');
+      return;
+    }
     if (!hasImageTransfer(e.dataTransfer)) return;
     const blobs = await extractImageBlobsFromTransfer(e.dataTransfer);
     if (!blobs.length) return;
@@ -12004,7 +12257,7 @@ function setupWysiwyg(box, ta, tools, opts = {}) {
       }
       return;
     }
-    if (el.classList.contains('wy-lock')) {
+    if (el.classList.contains('wy-img') || el.classList.contains('wy-lock')) {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }

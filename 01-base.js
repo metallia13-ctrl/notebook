@@ -10,7 +10,7 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '4.52';
+const APP_VERSION = '4.53';
 
 // v4.01: Safari (iPad e iPhone) non sa ancora leggere un ReadableStream con “for await”.
 // Il lettore PDF lo usa per prendere il testo delle pagine: senza questo, su iPad il testo
@@ -3329,6 +3329,7 @@ function openLightbox(imageId) {
       <div class="lb-img"><img class="nb-img" data-img="${imageId}" alt=""></div>
       <div class="lb-actions">
         ${ctx ? '<button class="btn" data-lb="io">Crea image occlusion</button>' : ''}
+        ${ctx && ctx.sectionId && typeof moveImageFlow === 'function' ? '<button class="btn" data-lb="move" title="Sposta questa immagine in un altro paragrafo o sezione">↕ Sposta</button>' : ''}
         ${ctx && ctx.sectionId ? `<button class="btn" data-lb="labels">${(labelSets(secById(ctx.sectionId) || {})[imageId]?.masks || []).length ? 'Rimetti le etichette' : 'Ritaglia le etichette'}</button>` : ''}
         ${typeof imageSourceOf === 'function' && imageSourceOf(imageId) ? '<button class="btn" data-lb="recrop">✂ Ritaglia di nuovo dal PDF</button>' : ''}
         <button class="btn primary" data-lb="close">Chiudi</button>
@@ -3344,6 +3345,8 @@ function openLightbox(imageId) {
   if (rc) rc.onclick = async () => { close(); if (await recropImage(imageId)) { rehydrateMissing(); hydrateImages(document.body); if (location.hash.startsWith('#/sec/')) route(); } };
   const lb = $('[data-lb="labels"]', root);
   if (lb) lb.onclick = () => { const sec = secById(ctx.sectionId); close(); if (sec) startLabels(sec, imageId); };
+  const mv = $('[data-lb="move"]', root);
+  if (mv) mv.onclick = () => { const sec = secById(ctx.sectionId); close(); if (sec && typeof moveImageFlow === 'function') moveImageFlow(sec, imageId, 0); };
 }
 
 /* Scelta di un’immagine della sezione o caricamento di una nuova */
