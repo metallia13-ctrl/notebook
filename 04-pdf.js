@@ -1582,11 +1582,13 @@ function viewPdf(id, pageParam, modeParam = '') {
       if (choice === 'anat' || choice === 'atlas') { await saveCropToAtlas(choice, cv, `${meta.name}, p. ${f.page}`, { pdf: meta.id, page: f.page, box: f.box }); return; }
       const sec = await pickSectionSheet('Aggiungi la figura a…', meta.sectionId);
       if (!sec) return;
+      const target = await pickParagraphForImage(sec, { defaultHeading: 'Figure dal PDF' });
+      if (!target) return;
       const im = await saveImage(await canvasToImage(cv, 0.9), sec.notebookId);
       await setImageSource(im, meta.id, f.page, f.box);
-      await appendImagesUnder(sec, 'Figure dal PDF', [imageMd(im.id, `${meta.name}, pagina ${f.page}`)]);
+      const place = await insertImagesAtParagraph(sec, target, [imageMd(im.id, `${meta.name}, pagina ${f.page}`)]);
       if (choice === 'labels') openLabelEditor(sec, im.id);
-      else toast(`Figura aggiunta a “${sec.title}”`, '', { label: 'Apri', fn: () => go(`#/sec/${sec.id}/read`) });
+      else toast(`Figura aggiunta a “${sec.title}”${place ? ` › ${place}` : ''}`, '', { label: 'Apri', fn: () => go(`#/sec/${sec.id}/read`) });
     };
   }
   // Trova l’eventuale sezione già aperta nell’altra metà dello schermo (pagina principale o Affianca)
@@ -1605,17 +1607,21 @@ function viewPdf(id, pageParam, modeParam = '') {
     return sec ? { sec, mode: m[2] || 'read', peerWin } : null;
   };
   const sendCropToPeer = async (peer, cv, page, fbox, src) => {
-    const im = await saveImage(await canvasToImage(cv, 0.9), peer.sec.notebookId);
-    await setImageSource(im, meta.id, page, fbox);
     if (peer.mode === 'edit' && peer.peerWin) {
+      const im = await saveImage(await canvasToImage(cv, 0.9), peer.sec.notebookId);
+      await setImageSource(im, meta.id, page, fbox);
       try {
         peer.peerWin.postMessage({ nbEmbed: 'insert-img', secId: peer.sec.id, imgId: im.id, caption: src }, location.origin);
         toast(`Immagine inviata nell’editor di “${peer.sec.title}”`);
         return;
-      } catch { /* fallback su salvataggio diretto */ }
+      } catch { /* fallback */ }
     }
-    await appendImagesUnder(peer.sec, 'Figure dal PDF', [imageMd(im.id, src)]);
-    toast(`Ritaglio inviato a “${peer.sec.title}”`);
+    const target = await pickParagraphForImage(peer.sec, { defaultHeading: 'Figure dal PDF' });
+    if (!target) return;
+    const im = await saveImage(await canvasToImage(cv, 0.9), peer.sec.notebookId);
+    await setImageSource(im, meta.id, page, fbox);
+    const place = await insertImagesAtParagraph(peer.sec, target, [imageMd(im.id, src)]);
+    toast(`Ritaglio inserito in “${peer.sec.title}”${place ? ` › ${place}` : ''}`);
   };
   // v3.80 + v4.48: il riquadro ritagliato con lo strumento Ritaglia (invio diretto 1-tocco alla sezione affiancata)
   async function cropFlow(page, box, liveRect) {
@@ -1650,11 +1656,13 @@ function viewPdf(id, pageParam, modeParam = '') {
     if (choice === 'anat' || choice === 'atlas') { await saveCropToAtlas(choice, cv, src, { pdf: meta.id, page, box: fbox }); return; }
     const sec = await pickSectionSheet('Aggiungi il ritaglio a…', meta.sectionId);
     if (!sec) return;
+    const target = await pickParagraphForImage(sec, { defaultHeading: 'Figure dal PDF' });
+    if (!target) return;
     const im = await saveImage(await canvasToImage(cv, 0.9), sec.notebookId);
     await setImageSource(im, meta.id, page, fbox);
-    await appendImagesUnder(sec, 'Figure dal PDF', [imageMd(im.id, src)]);
+    const place = await insertImagesAtParagraph(sec, target, [imageMd(im.id, src)]);
     if (choice === 'labels') openLabelEditor(sec, im.id);
-    else toast(`Ritaglio aggiunto a “${sec.title}”`, '', { label: 'Apri', fn: () => go(`#/sec/${sec.id}/read`) });
+    else toast(`Ritaglio aggiunto a “${sec.title}”${place ? ` › ${place}` : ''}`, '', { label: 'Apri', fn: () => go(`#/sec/${sec.id}/read`) });
   }
   // ritaglio di una figura dalla sua pagina, alla larghezza voluta
   async function figCanvas(f, width) {

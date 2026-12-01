@@ -1000,34 +1000,29 @@ function modeRead(sec, body) {
   // v4.48: Drag & drop e incolla immagini direttamente nella sezione in Leggi (anche da lazo S Pen / multischermo)
   const insertImagesInRead = async (blobs, foldEl = null) => {
     if (!blobs || !blobs.length) return;
-    const mds = await saveImageBlobsMd(blobs, sec.notebookId);
-    if (!mds.length) { toast('Nessuna immagine valida trovata', 'err'); return; }
-    const prevMd = sec.md;
-    const block = mds.join('\n\n');
-    let placedIn = '';
+    let target = null;
     if (foldEl) {
       const hBtn = foldEl.querySelector(':scope > .fold-h > .fold-btn');
       const hEl = foldEl.querySelector(':scope > .fold-h');
       const hName = foldAccents((hBtn?.dataset.name || hEl?.textContent || '').trim());
       if (hName) {
-        const { lines, list } = parseMdHeadings(sec.md);
-        const match = list.find(h => foldAccents(h.title) === hName) || list.find(h => foldAccents(h.title).startsWith(hName.slice(0, 30)));
-        if (match) {
-          lines.splice(match.endLine, 0, '', block, '');
-          sec.md = lines.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd() + '\n';
-          placedIn = match.title;
-        }
+        const { list } = parseMdHeadings(sec.md);
+        const idx = list.findIndex(h => foldAccents(h.title) === hName);
+        const idx2 = idx >= 0 ? idx : list.findIndex(h => foldAccents(h.title).startsWith(hName.slice(0, 30)));
+        if (idx2 >= 0) target = { mode: 'heading', idx: idx2, title: list[idx2].title, label: list[idx2].title };
       }
+    } else if (String(sec.md || '').trim()) {
+      target = await pickParagraphForImage(sec, { defaultHeading: 'Figure dal PDF' });
+      if (!target) return;
     }
-    if (!placedIn) {
-      const base = String(sec.md || '').replace(/\s+$/, '');
-      sec.md = base ? `${base}\n\n${block}\n` : `${block}\n`;
-    }
-    await saveSection(sec);
+    const mds = await saveImageBlobsMd(blobs, sec.notebookId);
+    if (!mds.length) { toast('Nessuna immagine valida trovata', 'err'); return; }
+    const prevMd = sec.md;
+    const placedIn = await insertImagesAtParagraph(sec, target || { mode: 'bottom' }, mds);
     const y = window.scrollY;
     route();
     window.scrollTo(0, y);
-    toast(placedIn ? `Immagine aggiunta in “${placedIn}”` : (mds.length === 1 ? 'Immagine aggiunta alla sezione' : `${mds.length} immagini aggiunte`), '', {
+    toast(placedIn && placedIn !== 'in fondo' ? `Immagine aggiunta in “${placedIn}”` : (mds.length === 1 ? 'Immagine aggiunta alla sezione' : `${mds.length} immagini aggiunte`), '', {
       label: 'Annulla',
       fn: async () => { sec.md = prevMd; await saveSection(sec); const yy = window.scrollY; route(); window.scrollTo(0, yy); }
     });
@@ -11187,6 +11182,105 @@ const Playlist = {
 };
 
 /* ---------- Aiuti per le figure ---------- */
+// v4.52: chiede in quale paragrafo di una sezione inserire una o più immagini (con ricerca rapida e creazione nuovo paragrafo)
+function pickParagraphForImage(sec, { defaultHeading = 'Figure dal PDF', title = 'In quale paragrafo mettere l’immagine?' } = {}) {
+  return new Promise(resolve => {
+    if (!sec) { resolve(null); return; }
+    const md = String(sec.md || '');
+    if (!md.trim()) { resolve({ mode: 'bottom', label: '' }); return; }
+    const { list } = parseMdHeadings(md);
+    const sh = openSheet(`
+      <h2>${esc(title)}</h2>
+      <p class="sheet-sub">Sezione: <strong>${esc(sec.title)}</strong></p>
+      ${list.length > 5 ? '<input type="search" class="input search" id="ppiQ" placeholder="Filtra i paragrafi…" aria-label="Filtra i paragrafi">' : ''}
+      <ul class="list pick-list ppi-list" id="ppiList"></ul>
+      <div class="ppi-new inline">
+        <input class="input" id="ppiNewTitle" placeholder="Oppure crea un nuovo paragrafo (es. Schema vie)…" aria-label="Titolo nuovo paragrafo">
+        <button type="button" class="btn sm" data-ppi-new>＋ Crea e inserisci</button>
+      </div>
+      <div class="modal-actions"><button type="button" class="btn ghost" data-ppix>Annulla</button></div>`, { label: title, onClose: v => resolve(v || null) });
+    const listEl = $('#ppiList', sh.el);
+    const draw = () => {
+      const q = ($('#ppiQ', sh.el)?.value || '').trim();
+      const hits = list.map((h, i) => ({ h, i })).filter(({ h }) => !q || matchTokens(h.title, q));
+      const fixedTop = q ? '' : `
+        <li><button type="button" class="row" data-ppi="top"><span class="row-main"><span class="row-title">⬆️ In cima alla sezione</span><span class="row-sub">Prima del primo paragrafo</span></span></button></li>`;
+      const fixedBot = q ? '' : `
+        <li><button type="button" class="row" data-ppi="bottom"><span class="row-main"><span class="row-title">⬇️ In fondo alla sezione</span><span class="row-sub">Dopo l’ultimo paragrafo</span></span></button></li>
+        <li><button type="button" class="row" data-ppi="section"><span class="row-main"><span class="row-title">📂 Sotto “${esc(defaultHeading)}”</span><span class="row-sub">Raggruppata in fondo sotto questo titolo</span></span></button></li>`;
+      const headRows = hits.map(({ h, i }) => `
+        <li class="ppi-item lv-${h.level}"><button type="button" class="row" data-ppi="h:${i}">
+          <span class="ed-ol-lv">H${h.level}</span>
+          <span class="row-main"><span class="row-title">${esc(h.title)}</span></span>
+        </button></li>`).join('');
+      listEl.innerHTML = fixedTop + (headRows || (q ? '<li class="hint">Nessun paragrafo trovato.</li>' : '')) + fixedBot;
+    };
+    draw();
+    $('#ppiQ', sh.el)?.addEventListener('input', draw);
+    $('[data-ppix]', sh.el).onclick = () => sh.close(null);
+    const submitNew = () => {
+      const t = ($('#ppiNewTitle', sh.el)?.value || '').trim();
+      if (!t) { toast('Scrivi il titolo del nuovo paragrafo'); $('#ppiNewTitle', sh.el)?.focus(); return; }
+      sh.close({ mode: 'new', title: t, label: t });
+    };
+    $('[data-ppi-new]', sh.el).onclick = submitNew;
+    $('#ppiNewTitle', sh.el).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submitNew(); } });
+    listEl.addEventListener('click', e => {
+      const b = e.target.closest('[data-ppi]');
+      if (!b) return;
+      const v = b.dataset.ppi;
+      if (v === 'top') { sh.close({ mode: 'top', label: 'in cima' }); return; }
+      if (v === 'bottom') { sh.close({ mode: 'bottom', label: 'in fondo' }); return; }
+      if (v === 'section') { sh.close({ mode: 'section', heading: defaultHeading, label: defaultHeading }); return; }
+      if (v.startsWith('h:')) {
+        const idx = +v.slice(2);
+        const h = list[idx];
+        sh.close({ mode: 'heading', idx, title: h ? h.title : '', label: h ? h.title : '' });
+      }
+    });
+    if ($('#ppiQ', sh.el)) setTimeout(() => $('#ppiQ', sh.el)?.focus(), 40);
+  });
+}
+
+// Inserisce una o più immagini nel punto scelto da pickParagraphForImage (senza mai finirle dentro un sottotitolo sbagliato)
+async function insertImagesAtParagraph(sec, target, mdLines) {
+  const block = mdLines.join('\n\n');
+  const t = target || { mode: 'bottom', label: '' };
+  if (t.mode === 'section') {
+    await appendImagesUnder(sec, t.heading || 'Figure dal PDF', mdLines);
+    return t.heading || 'Figure dal PDF';
+  }
+  const md = String(sec.md || '');
+  if (t.mode === 'top') {
+    const clean = md.replace(/^\s+/, '');
+    sec.md = clean ? `${block}\n\n${clean}` : `${block}\n`;
+    await saveSection(sec);
+    return 'in cima';
+  }
+  if (t.mode === 'new' && t.title) {
+    const base = md.replace(/\s+$/, '');
+    sec.md = `${base ? `${base}\n\n` : ''}## ${t.title}\n\n${block}\n`;
+    await saveSection(sec);
+    return t.title;
+  }
+  if (t.mode === 'heading') {
+    const { lines, list } = parseMdHeadings(md);
+    const h = list[t.idx] || (t.title ? list.find(x => foldAccents(x.title) === foldAccents(t.title)) : null);
+    if (h) {
+      const k = list.indexOf(h);
+      const insertAt = k >= 0 && k + 1 < list.length ? list[k + 1].line : lines.length;
+      lines.splice(insertAt, 0, '', block, '');
+      sec.md = lines.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd() + '\n';
+      await saveSection(sec);
+      return h.title;
+    }
+  }
+  const base = md.replace(/\s+$/, '');
+  sec.md = base ? `${base}\n\n${block}\n` : `${block}\n`;
+  await saveSection(sec);
+  return 'in fondo';
+}
+
 // aggiunge immagini in fondo alla sezione, sotto un titolo (creato se manca)
 async function appendImagesUnder(sec, heading, mdLines) {
   const block = mdLines.join('\n\n');

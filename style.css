@@ -6666,3 +6666,52 @@ u.ul-l { text-decoration-color: #4d7c0f; }
 .hw-pad-body { flex: 1; min-height: 0; }
 .hw-pad-foot { flex: none; flex-wrap: wrap; gap: 8px 12px; }
 .hw-bg-keep { margin-right: auto; font-size: 0.86rem; }
+
+/* =====================================================================
+   v4.52: Selettore paragrafo per immagini + Filtri Flashcard stile Anki
+   ===================================================================== */
+.ppi-list { max-height: 44vh; overflow-y: auto; margin: 8px 0 10px; }
+.ppi-item.lv-3 .row { padding-left: 24px; }
+.ppi-item.lv-4 .row { padding-left: 38px; }
+.ppi-new { margin: 8px 0 4px; gap: 6px; }
+.ppi-new .input { flex: 1; min-width: 0; }
+
+.cf-controls { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 12px; }
+.cf-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cf-chips .sf-chip[hidden] { display: none; }
+.cf-chips .sf-chip.cf-warn.has-n:not(.on) {
+  border-color: var(--warn);
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+.cf-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.cf-bar .cf-q { flex: 1 1 220px; margin: 0 !important; }
+.cf-bar .cf-sort { width: auto; min-width: 170px; margin: 0; }
+.cf-suspbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 9px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--warn);
+  background: var(--warn-soft);
+  font-size: 0.88rem;
+}
+.cf-li { display: flex; align-items: center; gap: 6px; }
+.cf-li > .row { flex: 1; min-width: 0; }
+.cf-li.is-susp > .row .row-title { opacity: 0.8; }
+.cf-pills { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; flex: none; }
+.cf-unsusp { flex: none; margin-right: 8px; }
+.cf-where { font-weight: 600; color: var(--accent); opacity: 0.9; }
+.pill.warn { background: var(--warn-soft); color: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); }

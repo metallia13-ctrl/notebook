@@ -250,9 +250,9 @@ function cardStatusText(c) {
   return s.due <= Date.now() ? 'da ripassare oggi' : `prossimo ripasso ${fmtDue(localDateStr(new Date(s.due)))}`;
 }
 function cardPill(c) {
-  if (c.suspended) return '<span class="pill">Sospesa</span>';
+  if (c.suspended) return '<span class="pill warn">⏸ Sospesa</span>';
   const s = c.srs;
-  if (s.state === 'new') return '<span class="pill">Nuova</span>';
+  if (s.state === 'new') return cardHeld(c) ? `<span class="pill soft">Rimandata ${esc(fmtDay(s.holdUntil))}</span>` : '<span class="pill">Nuova</span>';
   if (s.state !== 'review') return '<span class="pill lrn">Apprendimento</span>';
   if (s.due <= Date.now()) return '<span class="pill due">Oggi</span>';
   return `<span class="pill soft">${esc(fmtDue(localDateStr(new Date(s.due))))}</span>`;
@@ -261,31 +261,259 @@ const plainText = (md, max = 140) => {
   const t = xrefPlain(stripMarks(stripCloze(md || ''))).replace(IMG_MD_RE, '[immagine]').replace(/^\*([^*\n]+)\*\n\n/, '$1: ').replace(/[#*_`>|]/g, ' ').replace(/\s+/g, ' ').trim();
   return t.length > max ? t.slice(0, max - 1) + '…' : t;
 };
-function cardRow(c) {
+function cardRow(c, { showNb = false } = {}) {
+  const nbMeta = showNb ? [nbById(c.notebookId)?.name, secById(c.sectionId)?.title].filter(Boolean).join(' › ') : '';
+  const lapsesBadge = (c.srs?.lapses || 0) >= 2 ? `<span class="pill soft" title="Volte sbagliata">${c.srs.lapses} errori</span>` : '';
+  const reactivateBtn = c.suspended ? `<button type="button" class="btn sm primary cf-unsusp" data-unsusp="${c.id}" title="Riattiva subito questa flashcard">▶ Riattiva</button>` : '';
   if (c.type === 'occlusion') {
     const n = c.io.masks.findIndex(m => m.id === c.io.maskId) + 1;
     return `
-    <li data-id="${c.id}">
+    <li class="cf-li${c.suspended ? ' is-susp' : ''}" data-id="${c.id}">
       <a class="row" href="#/card/${c.id}">
         <span class="row-main">
           <span class="row-title">Occlusione, riquadro ${n} di ${c.io.masks.length}</span>
           <span class="row-sub spoiler">${esc(plainText(c.back, 100)) || 'Senza etichetta'}</span>
+          ${nbMeta ? `<span class="row-sub cf-where">${esc(nbMeta)}</span>` : ''}
         </span>
-        ${cardPill(c)}
-      </a>
+        <span class="cf-pills">${lapsesBadge}${cardPill(c)}</span>
+      </a>${reactivateBtn}
     </li>`;
   }
   return `
-    <li data-id="${c.id}">
+    <li class="cf-li${c.suspended ? ' is-susp' : ''}" data-id="${c.id}">
       <a class="row" href="#/card/${c.id}">
         <span class="row-main">
           <span class="row-title">${esc(plainText(c.front)) || '<em>Fronte vuoto</em>'}</span>
           <span class="row-sub spoiler" title="Risposta nascosta: aprila per vederla">${esc(plainText(c.back, 100))}</span>
+          ${nbMeta ? `<span class="row-sub cf-where">${esc(nbMeta)}</span>` : ''}
           ${tagChips(tagsOf(c), { link: false })}
         </span>
-        ${cardPill(c)}
-      </a>
+        <span class="cf-pills">${lapsesBadge}${cardPill(c)}</span>
+      </a>${reactivateBtn}
     </li>`;
+}
+
+/* ---------- v4.52: Filtri e ordinamento stile Anki (Sospese, Oggi, Nuove, Apprendimento, Giovani, Mature, Sbagliate, Sanguisughe, Rimandate, Occlusioni, Con nota) ---------- */
+const ANKI_FILTERS = [
+  { key: 'all',       label: 'Tutte',          always: true,  test: () => true },
+  { key: 'suspended', label: '⏸ Sospese',      always: true,  warn: true, test: c => !!c.suspended },
+  { key: 'due',       label: 'Oggi',           always: true,  test: (c, now) => !c.suspended && c.srs && c.srs.state !== 'new' && c.srs.due <= now },
+  { key: 'new',       label: 'Nuove',          always: true,  test: c => !c.suspended && c.srs && c.srs.state === 'new' && !cardHeld(c) },
+  { key: 'learn',     label: 'Apprendimento',  always: true,  test: c => !c.suspended && c.srs && (c.srs.state === 'learning' || c.srs.state === 'relearning') },
+  { key: 'young',     label: 'Giovani (<21g)', always: false, test: c => !c.suspended && c.srs && c.srs.state === 'review' && (c.srs.interval || 0) < 21 },
+  { key: 'mature',    label: 'Mature (≥21g)',  always: false, test: c => !c.suspended && c.srs && c.srs.state === 'review' && (c.srs.interval || 0) >= 21 },
+  { key: 'lapsed',    label: 'Sbagliate',      always: false, test: c => !!(c.srs && c.srs.lapses > 0) },
+  { key: 'leech',     label: 'Sanguisughe',    always: false, test: c => isLeech(c) },
+  { key: 'held',      label: 'Rimandate',      always: false, test: c => !c.suspended && cardHeld(c) },
+  { key: 'io',        label: 'Occlusioni',     always: false, test: c => c.type === 'occlusion' },
+  { key: 'noted',     label: 'Con nota',       always: false, test: c => !!String(c.note || '').trim() }
+];
+const ANKI_SORTS = [
+  ['order', 'Ordine mazzo'],
+  ['due', 'Scadenza (urgenti prima)'],
+  ['lapses', 'Più sbagliate prima'],
+  ['ease', 'Più difficili (facilità ↑)'],
+  ['ivl', 'Intervallo più lungo ↓'],
+  ['recent', 'Più recenti prima']
+];
+const cardBrowserState = { homeFilter: 'decks', homeQ: '', homeSort: 'order', deckFilter: 'all', deckSort: 'order', secFilter: 'all', secSort: 'order' };
+
+function matchAnkiQuery(c, rawQ, now) {
+  const tokens = String(rawQ || '').trim().split(/\s+/).filter(Boolean);
+  if (!tokens.length) return true;
+  const hay = foldAccents(`${plainText(c.front, 500)} ${plainText(c.back, 500)} ${c.note || ''} ${tagsOf(c).join(' ')} ${nbById(c.notebookId)?.name || ''} ${secById(c.sectionId)?.title || ''}`);
+  for (const raw of tokens) {
+    const neg = raw.startsWith('-') && raw.length > 1;
+    const tok = (neg ? raw.slice(1) : raw).toLowerCase();
+    let ok = true;
+    if (tok.startsWith('is:')) {
+      const k = tok.slice(3);
+      if (k === 'suspended' || k === 'sospesa' || k === 'sospese') ok = !!c.suspended;
+      else if (k === 'due' || k === 'oggi') ok = !c.suspended && c.srs && c.srs.state !== 'new' && c.srs.due <= now;
+      else if (k === 'new' || k === 'nuova' || k === 'nuove') ok = !c.suspended && c.srs && c.srs.state === 'new' && !cardHeld(c);
+      else if (k === 'learn' || k === 'apprendimento') ok = !c.suspended && c.srs && (c.srs.state === 'learning' || c.srs.state === 'relearning');
+      else if (k === 'review' || k === 'ripasso') ok = !c.suspended && c.srs && c.srs.state === 'review';
+      else if (k === 'young' || k === 'giovani') ok = !c.suspended && c.srs && c.srs.state === 'review' && (c.srs.interval || 0) < 21;
+      else if (k === 'mature' || k === 'mature') ok = !c.suspended && c.srs && c.srs.state === 'review' && (c.srs.interval || 0) >= 21;
+      else if (k === 'leech' || k === 'sanguisuga' || k === 'sanguisughe') ok = isLeech(c);
+      else if (k === 'lapsed' || k === 'sbagliate') ok = !!(c.srs && c.srs.lapses > 0);
+      else if (k === 'buried' || k === 'held' || k === 'rimandate') ok = !c.suspended && cardHeld(c);
+      else if (k === 'io' || k === 'occlusion' || k === 'occlusioni') ok = c.type === 'occlusion';
+      else if (k === 'note' || k === 'noted' || k === 'nota') ok = !!String(c.note || '').trim();
+      else ok = hay.includes(foldAccents(tok));
+    } else if (tok.startsWith('tag:') || tok.startsWith('#')) {
+      const tg = normTag(tok.startsWith('tag:') ? tok.slice(4) : tok);
+      ok = !tg || tagsOf(c).some(t => t.includes(tg));
+    } else {
+      ok = hay.includes(foldAccents(tok));
+    }
+    if (neg ? ok : !ok) return false;
+  }
+  return true;
+}
+
+function sortCardsBy(list, sortKey) {
+  const arr = list.slice();
+  if (sortKey === 'due') {
+    const key = c => (c.suspended ? 9e15 : c.srs.state === 'new' ? (cardHeld(c) ? 8e15 : 7e15) : (c.srs.due || 0));
+    arr.sort((a, b) => key(a) - key(b) || a.order - b.order);
+  } else if (sortKey === 'lapses') {
+    arr.sort((a, b) => (b.srs?.lapses || 0) - (a.srs?.lapses || 0) || (a.srs?.ease || 2.5) - (b.srs?.ease || 2.5));
+  } else if (sortKey === 'ease') {
+    arr.sort((a, b) => (a.srs?.ease || 2.5) - (b.srs?.ease || 2.5) || (b.srs?.lapses || 0) - (a.srs?.lapses || 0));
+  } else if (sortKey === 'ivl') {
+    arr.sort((a, b) => (b.srs?.interval || 0) - (a.srs?.interval || 0));
+  } else if (sortKey === 'recent') {
+    arr.sort((a, b) => (b.created || 0) - (a.created || 0));
+  } else {
+    arr.sort((a, b) => a.order - b.order);
+  }
+  return arr;
+}
+
+function cardBrowserControlsHtml({ filter, q = '', sort = 'order', hasDecksTab = false } = {}) {
+  return `
+    <div class="cf-controls">
+      <div class="cf-chips" role="tablist" aria-label="Filtri flashcard stile Anki">
+        ${hasDecksTab ? `<button type="button" class="sf-chip${filter === 'decks' ? ' on' : ''}" role="tab" aria-selected="${filter === 'decks'}" data-cf="decks">📚 Mazzi</button>` : ''}
+        ${ANKI_FILTERS.map(f => `<button type="button" class="sf-chip${f.warn ? ' cf-warn' : ''}${filter === f.key ? ' on' : ''}" role="tab" aria-selected="${filter === f.key}" data-cf="${f.key}"></button>`).join('')}
+      </div>
+      <div class="cf-bar">
+        <input type="search" class="input search cf-q" placeholder="Cerca testo, #tag o is:suspended, is:due, is:leech…" aria-label="Cerca e filtra flashcard" value="${esc(q)}">
+        <select class="input cf-sort" aria-label="Ordina flashcard">${ANKI_SORTS.map(([k, l]) => `<option value="${k}" ${k === sort ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+        <span class="cf-selhost"></span>
+      </div>
+      <div class="cf-suspbar" hidden></div>
+    </div>`;
+}
+
+function bindCardBrowser({ host, listEl, getCards, limit = 300, showNb = false, hasDecksTab = false, decksEl = null, statePrefix = 'deck', onCountsChange = null }) {
+  const fKey = `${statePrefix}Filter`, sKey = `${statePrefix}Sort`, qKey = `${statePrefix}Q`;
+  let filter = cardBrowserState[fKey] || (hasDecksTab ? 'decks' : 'all');
+  let sort = cardBrowserState[sKey] || 'order';
+  let q = hasDecksTab ? (cardBrowserState[qKey] || '') : '';
+  let lastFiltered = [];
+
+  host.innerHTML = cardBrowserControlsHtml({ filter, q, sort, hasDecksTab });
+  const qIn = $('.cf-q', host);
+  const sortSel = $('.cf-sort', host);
+  const suspBar = $('.cf-suspbar', host);
+  const selHost = $('.cf-selhost', host);
+
+  const render = () => {
+    const all = getCards();
+    const now = Date.now();
+    // Aggiorna i contatori su ogni chip stile Anki
+    ANKI_FILTERS.forEach(f => {
+      const btn = $(`[data-cf="${f.key}"]`, host);
+      if (!btn) return;
+      const n = all.filter(c => f.test(c, now)).length;
+      btn.textContent = `${f.label} (${n})`;
+      btn.hidden = !f.always && n === 0 && filter !== f.key;
+      btn.classList.toggle('on', filter === f.key);
+      btn.classList.toggle('has-n', f.warn && n > 0);
+      btn.setAttribute('aria-selected', String(filter === f.key));
+    });
+    const decksBtn = $('[data-cf="decks"]', host);
+    if (decksBtn) {
+      decksBtn.classList.toggle('on', filter === 'decks');
+      decksBtn.setAttribute('aria-selected', String(filter === 'decks'));
+    }
+
+    const showingDecks = hasDecksTab && filter === 'decks' && !q.trim();
+    if (decksEl) decksEl.hidden = !showingDecks;
+    listEl.hidden = showingDecks;
+    sortSel.hidden = showingDecks;
+    selHost.hidden = showingDecks;
+    if (showingDecks) {
+      suspBar.hidden = true;
+      lastFiltered = [];
+      return;
+    }
+
+    const activeFilter = ANKI_FILTERS.find(f => f.key === filter) || ANKI_FILTERS[0];
+    const filtered = sortCardsBy(
+      all.filter(c => activeFilter.test(c, now) && matchAnkiQuery(c, q, now)),
+      sort
+    );
+    lastFiltered = filtered;
+
+    const suspInView = filtered.filter(c => c.suspended);
+    if (filter === 'suspended' && suspInView.length) {
+      suspBar.hidden = false;
+      suspBar.innerHTML = `<span>⏸ <strong>${suspInView.length}</strong> ${suspInView.length === 1 ? 'flashcard sospesa' : 'flashcard sospese'} (non compaiono nello studio finché non le riattivi)</span><button type="button" class="btn sm primary" data-cf-unsusp-all>▶ Riattiva tutte (${suspInView.length})</button>`;
+    } else {
+      suspBar.hidden = true;
+    }
+
+    const more = $('#moreHint');
+    if (more) more.hidden = filtered.length <= limit;
+
+    listEl.innerHTML = filtered.slice(0, limit).map(c => cardRow(c, { showNb })).join('')
+      || `<li class="row muted">${filter === 'suspended' ? 'Nessuna flashcard sospesa.' : 'Nessuna flashcard corrisponde a questo filtro.'}</li>`;
+  };
+
+  const setFilter = next => {
+    filter = next;
+    cardBrowserState[fKey] = next;
+    render();
+  };
+
+  host.addEventListener('click', async e => {
+    const b = e.target.closest('[data-cf]');
+    if (b) {
+      if (b.dataset.cf === 'decks') { q = ''; qIn.value = ''; cardBrowserState[qKey] = ''; }
+      setFilter(b.dataset.cf);
+      return;
+    }
+    if (e.target.closest('[data-cf-unsusp-all]')) {
+      const list = lastFiltered.filter(c => c.suspended);
+      if (!list.length) return;
+      list.forEach(c => { c.suspended = false; });
+      await saveCards(list);
+      toast(`${list.length} ${list.length === 1 ? 'flashcard riattivata' : 'flashcard riattivate'}`, '', {
+        label: 'Annulla',
+        fn: async () => { list.forEach(c => { c.suspended = true; }); await saveCards(list); render(); if (onCountsChange) onCountsChange(); }
+      });
+      render();
+      if (onCountsChange) onCountsChange();
+    }
+  });
+
+  qIn.addEventListener('input', () => {
+    q = qIn.value;
+    if (hasDecksTab) cardBrowserState[qKey] = q;
+    if (hasDecksTab && filter === 'decks' && q.trim()) { filter = 'all'; cardBrowserState[fKey] = 'all'; }
+    render();
+  });
+
+  sortSel.addEventListener('change', () => {
+    sort = sortSel.value;
+    cardBrowserState[sKey] = sort;
+    render();
+  });
+
+  // Riattivazione rapida 1-tocco direttamente dalla riga della carta sospesa
+  listEl.addEventListener('click', async e => {
+    const u = e.target.closest('[data-unsusp]');
+    if (!u) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const c = cardById(u.dataset.unsusp);
+    if (!c) return;
+    c.suspended = false;
+    await saveCard(c);
+    toast('Flashcard riattivata', '', {
+      label: 'Annulla',
+      fn: async () => { c.suspended = true; await saveCard(c); render(); if (onCountsChange) onCountsChange(); }
+    });
+    render();
+    if (onCountsChange) onCountsChange();
+  });
+
+  bindCardSelect(listEl, () => (lastFiltered.length ? lastFiltered : getCards()), selHost, { onMutate: () => { render(); if (onCountsChange) onCountsChange(); } });
+  render();
+  return { render, setFilter };
 }
 
 async function saveCard(card) {
@@ -445,10 +673,11 @@ function modeCards(sec, body) {
     <p class="hint">Copri le etichette di uno schema: ogni riquadro diventa una flashcard. Puoi anche toccare un’immagine in Leggi.</p>
     <div class="row-actions"><button class="btn sm" data-act="io-new">Scegli l’immagine</button></div>
     ${cards.length ? `
-      <div class="cs-head"><h2 class="sub">${cards.length} flashcard in questa sezione</h2><span id="csHostS"></span></div>
-      <ul class="list" id="cardListS">${cards.map(cardRow).join('')}</ul>` : ''}
+      <h2 class="sub">${cards.length} flashcard in questa sezione</h2>
+      <div id="cfHostS"></div>
+      <ul class="list" id="cardListS"></ul>` : ''}
   `;
-  if (cards.length) bindCardSelect($('#cardListS', body), () => cardsOfSection(sec.id), $('#csHostS', body));
+  if (cards.length) bindCardBrowser({ host: $('#cfHostS', body), listEl: $('#cardListS', body), getCards: () => cardsOfSection(sec.id), statePrefix: 'sec' });
   on('[data-act="new-card"]', 'click', async () => {
     const c = await openCardSheet({ sectionId: sec.id, notebookId: sec.notebookId });
     if (c) route();
@@ -504,11 +733,12 @@ function viewCardsHome() {
   const nbs = [...state.notebooks].sort((a, b) => a.created - b.created);
   const all = cardCounts(state.cards);
   const total = all.n + all.l + all.r;
+  const suspCount = state.cards.filter(c => c.suspended).length;
   setView(`
     <header class="page-head">
       <div>
         <h1>Flashcard</h1>
-        <p class="lede">${state.cards.length ? (total ? `${total} da studiare adesso.` : 'Niente da studiare adesso.') : 'Nessuna flashcard ancora.'}</p>
+        <p class="lede">${state.cards.length ? `${total ? `${total} da studiare adesso.` : 'Niente da studiare adesso.'}${suspCount ? ` · ${suspCount} ${suspCount === 1 ? 'sospesa' : 'sospese'}.` : ''}` : 'Nessuna flashcard ancora.'}</p>
       </div>
       <div class="actions">
         ${total ? studyBtns('all', all) : ''}
@@ -516,23 +746,39 @@ function viewCardsHome() {
       </div>
     </header>
     ${examBannerHtml('cards')}
+    ${state.cards.length ? '<div id="cfHostHome"></div><ul class="list" id="cardListHome" hidden></ul>' : ''}
     ${nbs.length ? `
-      <ul class="list">
-        ${nbs.map(nb => {
-          const cs = cardsOf(nb.id);
-          return `<li><a class="row" href="#/deck/${nb.id}">
-            ${nbTile(nb)}
-            <span class="row-main"><span class="row-title">${esc(nb.name)}</span>
-            <span class="row-sub">${cs.length ? `${cs.length} flashcard` : 'Nessuna flashcard'}</span></span>
-            ${cs.length ? countsHtml(cardCounts(cs)) : ''}
-          </a></li>`;
-        }).join('')}
-      </ul>
-      ${state.cards.length ? COUNTS_LEGEND : ''}
-      ${!state.cards.length ? '<p class="hint">Crea le flashcard da una sezione: seleziona del testo in Leggi, oppure apri la scheda Flashcard della sezione.</p>' : ''}` : `
+      <div id="decksWrap">
+        <ul class="list">
+          ${nbs.map(nb => {
+            const cs = cardsOf(nb.id);
+            const sc = cs.filter(c => c.suspended).length;
+            return `<li><a class="row" href="#/deck/${nb.id}">
+              ${nbTile(nb)}
+              <span class="row-main"><span class="row-title">${esc(nb.name)}</span>
+              <span class="row-sub">${cs.length ? `${cs.length} flashcard${sc ? ` · ${sc} ${sc === 1 ? 'sospesa' : 'sospese'}` : ''}` : 'Nessuna flashcard'}</span></span>
+              ${cs.length ? countsHtml(cardCounts(cs)) : ''}
+            </a></li>`;
+          }).join('')}
+        </ul>
+        ${state.cards.length ? COUNTS_LEGEND : ''}
+        ${!state.cards.length ? '<p class="hint">Crea le flashcard da una sezione: seleziona del testo in Leggi, oppure apri la scheda Flashcard della sezione.</p>' : ''}
+      </div>` : `
       <div class="empty"><p>Crea prima un notebook e importa del materiale.</p><a class="btn primary" href="#/notebooks">Vai ai notebook</a></div>`}
   `);
   bindExamBanner();
+  if (state.cards.length) {
+    bindCardBrowser({
+      host: $('#cfHostHome'),
+      listEl: $('#cardListHome'),
+      getCards: () => state.cards.slice().sort((a, b) => a.order - b.order),
+      limit: 300,
+      showNb: true,
+      hasDecksTab: true,
+      decksEl: $('#decksWrap'),
+      statePrefix: 'home'
+    });
+  }
 }
 
 function viewDeck(nbId) {
@@ -540,13 +786,14 @@ function viewDeck(nbId) {
   if (!nb) return notFound('Questo notebook');
   const cards = cardsOf(nbId);
   const cnt = cardCounts(cards);
+  const suspCount = cards.filter(c => c.suspended).length;
   const LIMIT = 300;
   setView(`
     <a class="back" href="#/cards">Flashcard</a>
     <header class="page-head">
       <div>
         <h1>${esc(nb.name)}</h1>
-        <p class="lede">${cards.length} flashcard</p>
+        <p class="lede">${cards.length} flashcard${suspCount ? ` · ${suspCount} ${suspCount === 1 ? 'sospesa' : 'sospese'}` : ''}</p>
       </div>
       <div class="actions">
         ${studyBtns(nb.id, cnt)}
@@ -555,24 +802,30 @@ function viewDeck(nbId) {
       </div>
     </header>
     ${cards.length ? `
-      <div class="deck-counts">${countsHtml(cnt)}</div>
+      <div class="deck-counts" id="deckCounts">${countsHtml(cnt)}</div>
       ${COUNTS_LEGEND}
-      <div class="cs-head">${cards.length > 5 ? '<input type="search" class="input search" id="cardSearch" placeholder="Cerca tra le flashcard" aria-label="Cerca tra le flashcard">' : ''}<span id="csHost"></span></div>
-      <ul class="list" id="cardList">${cards.slice(0, LIMIT).map(cardRow).join('')}</ul>
-      ${cards.length > LIMIT ? `<p class="hint" id="moreHint">Mostro le prime ${LIMIT}: usa la ricerca per trovare le altre.</p>` : ''}` : `
+      <div id="cfHostDeck"></div>
+      <ul class="list" id="cardList"></ul>
+      ${cards.length > LIMIT ? `<p class="hint" id="moreHint">Mostro le prime ${LIMIT}: usa i filtri o la ricerca per trovare le altre.</p>` : ''}` : `
       <div class="empty"><p>Nessuna flashcard in questo notebook. Selezionando del testo in una sezione puoi crearne una in un attimo.</p></div>`}
   `);
   on('[data-act="new-card"]', 'click', async () => {
     const c = await openCardSheet({ notebookId: nb.id });
     if (c) route();
   });
-  bindCardSelect($('#cardList'), () => cardsOf(nbId), $('#csHost'));
-  const search = $('#cardSearch');
-  if (search) search.addEventListener('input', () => {
-    const q = search.value.trim().toLowerCase();
-    const list = q ? cards.filter(c => (c.front + '\n' + c.back).toLowerCase().includes(q)) : cards;
-    $('#cardList').innerHTML = list.slice(0, LIMIT).map(cardRow).join('') || '<li class="row muted">Nessuna flashcard contiene questo testo.</li>';
-  });
+  if (cards.length) {
+    bindCardBrowser({
+      host: $('#cfHostDeck'),
+      listEl: $('#cardList'),
+      getCards: () => cardsOf(nbId),
+      limit: LIMIT,
+      statePrefix: 'deck',
+      onCountsChange: () => {
+        const dc = $('#deckCounts');
+        if (dc) dc.innerHTML = countsHtml(cardCounts(cardsOf(nbId)));
+      }
+    });
+  }
 }
 
 function viewCardEditor(id) {
@@ -1765,7 +2018,7 @@ function examModeSheet() {
    ===================================================================== */
 // Selezione di più flashcard in un elenco: tocca “Seleziona”, poi le righe;
 // al computer Maiusc + clic prende tutte quelle in mezzo.
-function bindCardSelect(listEl, getCards, btnHost) {
+function bindCardSelect(listEl, getCards, btnHost, { onMutate = null } = {}) {
   if (!listEl || !btnHost) return;
   let on = false;
   let picked = new Set();
@@ -1785,6 +2038,8 @@ function bindCardSelect(listEl, getCards, btnHost) {
     <button type="button" class="btn sm ghost" data-cs="all">Tutte</button>
     <button type="button" class="btn sm ghost" data-cs="none">Nessuna</button>
     <button type="button" class="btn sm ghost" data-cs="dup" title="Seleziona le flashcard con lo stesso fronte di un’altra, lasciando la prima">Doppioni</button>
+    <button type="button" class="btn sm primary" data-cs="unsusp">▶ Riattiva</button>
+    <button type="button" class="btn sm ghost" data-cs="susp">⏸ Sospendi</button>
     <button type="button" class="btn sm ghost" data-cs="post">Rimanda…</button>
     <button type="button" class="btn sm danger-solid" data-cs="del">Elimina</button>
     <button type="button" class="btn sm ghost" data-cs="end">Fine</button>`;
@@ -1800,12 +2055,14 @@ function bindCardSelect(listEl, getCards, btnHost) {
       if (!on && box) box.remove();
     });
     listEl.classList.toggle('cs-mode', on);
-    // spazio in fondo, così le ultime flashcard possono scorrere sopra la barra
     document.body.classList.toggle('cs-on', on);
     bar.hidden = !on;
     $('.cs-n', bar).textContent = `${picked.size} selezionate`;
+    const selList = getCards().filter(c => picked.has(c.id));
     $('[data-cs="del"]', bar).disabled = !picked.size;
     $('[data-cs="post"]', bar).disabled = !picked.size;
+    $('[data-cs="unsusp"]', bar).disabled = !selList.some(c => c.suspended);
+    $('[data-cs="susp"]', bar).disabled = !selList.some(c => !c.suspended);
     btn.textContent = on ? 'Fine selezione' : 'Seleziona';
   };
   const set = v => { on = v; if (!on) { picked = new Set(); lastIdx = -1; } paint(); };
@@ -1849,6 +2106,20 @@ function bindCardSelect(listEl, getCards, btnHost) {
       toast(n ? `${n} doppioni selezionati: resta la prima di ognuna` : 'Nessun doppione');
       return;
     }
+    if (k === 'susp' || k === 'unsusp') {
+      const wantSusp = k === 'susp';
+      const list = getCards().filter(c => picked.has(c.id) && !!c.suspended !== wantSusp);
+      if (!list.length) return;
+      list.forEach(c => { c.suspended = wantSusp; });
+      await saveCards(list);
+      toast(`${list.length} ${list.length === 1 ? (wantSusp ? 'flashcard sospesa' : 'flashcard riattivata') : (wantSusp ? 'flashcard sospese' : 'flashcard riattivate')}`, '', {
+        label: 'Annulla',
+        fn: async () => { list.forEach(c => { c.suspended = !wantSusp; }); await saveCards(list); if (onMutate) onMutate(); else route(); }
+      });
+      set(false);
+      if (onMutate) onMutate(); else route();
+      return;
+    }
     if (k === 'post') {
       const list = getCards().filter(c => picked.has(c.id));
       if (!list.length) return;
@@ -1858,7 +2129,7 @@ function bindCardSelect(listEl, getCards, btnHost) {
       await saveCards(list);
       toast(`${list.length} flashcard rimandate a ${fmtDay(day)}`);
       set(false);
-      route();
+      if (onMutate) onMutate(); else route();
       return;
     }
     if (k === 'del') {

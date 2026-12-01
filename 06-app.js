@@ -1428,6 +1428,7 @@ async function init() {
       if (isTyping() || document.activeElement?.isContentEditable || $('#modalRoot').children.length) return;
       const st = e.detail?.store;
       const ids = e.detail?.ids || [];
+      if (st === 'images') rehydrateMissing();
       if (st === 'sections') {
         const m = location.hash.match(/^#\/sec\/([^/]+)(?:\/([^/]+))?/);
         if (m && ids.includes(m[1]) && m[2] !== 'edit') { const y = window.scrollY; route(); window.scrollTo(0, y); }
@@ -1469,6 +1470,7 @@ async function init() {
     }
   });
   window.addEventListener('nb-live', e => {
+    if (e.detail?.store === 'images') rehydrateMissing();
     if (e.detail?.store === 'links') {
       NavPins.syncFromState();
       Resume.syncFromState();
@@ -1607,6 +1609,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.52", title: "scelta paragrafo per i ritagli dal PDF + filtri flashcard stile Anki (con Sospese)", html: `      <ul>
+        <li><strong>Scelta del paragrafo per immagini dal PDF / lazo</strong>: ritagliando un’immagine da un PDF (sia con <em>Ritaglia</em> e invio diretto in <em>Affianca</em>, sia dal pannello <em>Figure</em> o con <em>📋 Incolla img</em> in <em>Leggi</em>), l’app ora ti chiede in quale paragrafo (<code>H2/H3/H4</code>) inserirla, con filtro rapido, opzione <em>In cima / In fondo</em> e <em>＋ Crea nuovo paragrafo</em>.</li>
+        <li><strong>Filtri Flashcard stile Anki + gestione Sospese</strong>: nella pagina principale <em>Flashcard</em>, dentro ogni mazzo e nella scheda <em>Flashcard</em> di ogni sezione arrivano i filtri rapidi <strong>⏸ Sospese</strong>, <strong>Oggi</strong>, <strong>Nuove</strong>, <strong>Apprendimento</strong>, <strong>Giovani (&lt;21g)</strong>, <strong>Mature (≥21g)</strong>, <strong>Sbagliate</strong>, <strong>Sanguisughe</strong>, <strong>Rimandate</strong>, <strong>Occlusioni</strong> e <strong>Con nota</strong> (oltre alla sintassi <code>is:suspended</code>, <code>is:due</code>, <code>#tag</code> e all’ordinamento per scadenza, errori, facilità o intervallo).</li>
+        <li><strong>Riattivazione in 1 tocco o in blocco</strong>: su ogni carta sospesa trovi subito <strong>▶ Riattiva</strong>, nel filtro <em>Sospese</em> il tasto <strong>▶ Riattiva tutte</strong>, e in <em>Seleziona</em> i pulsanti di blocco <strong>▶ Riattiva</strong> e <strong>⏸ Sospendi</strong>.</li>
+      </ul>` },
   { v: "4.51", title: "Scrivi a mano completo come il Blocco note + righe, quadretti e puntini ben visibili ovunque", html: `      <ul>
         <li><strong>Scrivi a mano sugli appunti (in Leggi) con tutte le funzioni del Blocco note</strong>: Penna, Evidenziatore separato (6 Stabilo Boss Pastello + 9 Classici), Gomma per tratto o per area (doppio tocco), Lazo (seleziona, sposta, ridimensiona, cambia colore/spessore, duplica, elimina), 7 Forme e frecce (piene o vuote), Testo, Mano/Scorri, Colore personalizzato, slider spessore con <code>− / +</code>, tieni ferma la penna per linee dritte, Annulla/Ripeti, Svuota e Solo penna (<code>✍︎</code>).</li>
         <li><strong>Inserisci “Scrivi a mano” (in Modifica e Flashcard) potenziato al Blocco note completo</strong>: ora dispone anche di Evidenziatore pastello, Lazo, Forme/frecce con <code>＋ Ramo</code> e <code>Aa</code>, Testo, Zoom, Tela infinita (<code>∞</code>), sfondo righe/quadretti/puntini/bianco e ritaglio automatico dell’immagine inserita.</li>
@@ -5206,10 +5213,12 @@ const Pad = {
         } catch (err) { toast(err.message || 'Non riesco a creare il PDF', 'err'); }
       }
       if (ch === 'sec' && sec) {
+        const target = await pickParagraphForImage(sec, { defaultHeading: 'Appunti a mano' });
+        if (!target) return;
         const cv = padExportCanvas(this.pg(), this.bg());
         const im = await saveImage(await canvasToImage(cv, 0.92), sec.notebookId);
-        await appendImagesUnder(sec, 'Appunti a mano', [imageMd(im.id, `Appunti a mano, ${new Date().toLocaleDateString('it-IT')}`)]);
-        toast('Pagina aggiunta in fondo alla sezione, sotto “Appunti a mano”');
+        const place = await insertImagesAtParagraph(sec, target, [imageMd(im.id, `Appunti a mano, ${new Date().toLocaleDateString('it-IT')}`)]);
+        toast(`Pagina aggiunta a “${sec.title}”${place ? ` › ${place}` : ''}`);
         if (/\/(read|edit)$/.test(location.hash)) route();
       }
     } else if (a === 'clear') {
