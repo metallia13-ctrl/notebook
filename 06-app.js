@@ -1609,6 +1609,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.55", title: "test di ricostruzione delle mappe mentali (riordina e ricollega i rami a memoria)", html: `      <ul>
+        <li><strong>🧩 Ricostruisci la mappa (nella scheda Mappe e in 🎯 Allenamento)</strong>: toglie i rami dalla mappa e li mescola nel banco per ricostruirla a memoria — ideale per vie nervose, classificazioni e cascate fisiopatologiche.</li>
+        <li><strong>Due modalità + filtro per singolo ramo</strong>: scegli tra <strong>Con scheletro</strong> (riempi gli slot <code>?</code> guidati) e <strong>Da zero (libera)</strong> (parti solo dal titolo, ricollega ogni ramo al genitore giusto e riordina i fratelli con <code>↑ / ↓</code>). Puoi esercitarti su tutta la mappa, su un singolo ramo principale o solo sui primi due livelli, sia toccando (S Pen / tablet) sia trascinando (PC).</li>
+        <li><strong>Verifica dettagliata, Indizio e “? Non so”</strong>: controlla sia il collegamento gerarchico sia l’<strong>ordine sequenziale</strong> (verde esatto, ambra ordine errato, rosso ramo errato con correzione), permette di <strong>ripetere solo gli sbagliati</strong> mantenendo fissi quelli giusti e di segnare gli errori nei punti deboli della mappa.</li>
+      </ul>` },
   { v: "4.54", title: "fix critico lettore PDF: Evidenzia, Sottolinea e Barra di nuovo funzionanti su tutti i PDF", html: `      <ul>
         <li><strong>Risolto il blocco di Evidenzia / Sottolinea / Barra con S Pen sui PDF testuali</strong>: rimossa la regola <code>user-select: none</code> che dalla v4.50 si applicava anche alle pagine con testo quando rilevava la S Pen e impediva a Chrome/Android di creare la selezione.</li>
         <li><strong>Selezione e applicazione ancora più robuste</strong>: aggiunto il calcolo diretto del <code>Range</code> dai punti di trascinamento (con fallback automatico a fascia/riga libera sui PDF ibridi o OCR incompleti), supporto completo a <code>TreeWalker</code> per i livelli di testo con ricerche evidenziate e variabili <code>--scale-round-x/y</code> per <code>pdf.js</code>.</li>
@@ -6769,10 +6774,16 @@ function viewQuizHub(tabParam = '') {
         ${mapShow.length ? `
           <h3 class="sub3 qh-sub3">Mappe mentali in modalità quiz (${d.mapSecs.length})</h3>
           <ul class="list">${mapShow.map(s => `
-            <li><button type="button" class="row" data-qh-map="${s.id}">
-              <span class="row-main"><span class="row-title">${esc(s.title)}</span><span class="row-sub">${esc(secSub(s))} · ${mapsOf(s).length} ${mapsOf(s).length === 1 ? 'mappa' : 'mappe'}</span></span>
-              ${statusPill(s)}
-            </button></li>`).join('')}</ul>` : ''}
+            <li class="qh-dual-row">
+              <div class="qh-dual-main">
+                <a class="qh-dual-t" href="#/sec/${s.id}/map">${esc(s.title)}</a>
+                <span class="row-sub">${esc(secSub(s))} · ${mapsOf(s).length} ${mapsOf(s).length === 1 ? 'mappa' : 'mappe'}</span>
+              </div>
+              <div class="inline">
+                <button type="button" class="btn sm primary" data-qh-map-rebuild="${s.id}" title="Togli i rami e ricostruisci la mappa a memoria">🧩 Ricostruisci</button>
+                <button type="button" class="btn sm ghost" data-qh-map="${s.id}" title="Copri e scopri i rami">Ripassa</button>
+              </div>
+            </li>`).join('')}</ul>` : ''}
       </section>`);
 
     return parts.join('');
@@ -7006,6 +7017,12 @@ function viewQuizHub(tabParam = '') {
     if (lbl) {
       const s = secById(lbl.dataset.qhLabel);
       if (s) startLabels(s, lbl.dataset.qhImg || null);
+      return;
+    }
+    const mpr = e.target.closest('[data-qh-map-rebuild]');
+    if (mpr) {
+      window._mapStartRebuild = true;
+      go(`#/sec/${mpr.dataset.qhMapRebuild}/map`);
       return;
     }
     const mp = e.target.closest('[data-qh-map]');

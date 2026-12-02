@@ -7850,6 +7850,8 @@ function modeMap(sec, body) {
   addCleanup(() => document.removeEventListener('keydown', onEscFull));
   let quiz = !!window._mapStartQuiz;
   window._mapStartQuiz = false;
+  const startRebuildNow = !!window._mapStartRebuild;
+  window._mapStartRebuild = false;
   // v3.57: semaforo nel ripasso delle mappe; le parti rosse e arancio diventano punti deboli
   let rateFor = null;
   const mpMarks = () => (sec.mpMarks && typeof sec.mpMarks === 'object' ? sec.mpMarks : (sec.mpMarks = {}));
@@ -7951,6 +7953,7 @@ function modeMap(sec, body) {
         ${edit ? '<button class="btn sm primary" data-act="map-edit">Fine</button>' : `
           <button class="btn sm" data-act="map-edit">✎ Modifica</button>
           <button class="btn sm ${quiz ? 'primary' : ''}" data-act="map-quiz" aria-pressed="${quiz}">${quiz ? `Fine ripasso (${shown.size}/${total})` : 'Ripassa'}</button>
+          ${!quiz && total >= 2 ? '<button class="btn sm" data-act="map-rebuild" title="Togli i rami e ricostruisci la mappa a memoria (ottimo per vie nervose e sequenze)">🧩 Ricostruisci</button>' : ''}
           ${quiz ? '<button class="btn sm ghost" data-act="map-reveal">Scopri tutto</button>' : ''}
           <button class="btn sm ghost" data-act="map-more">Altro</button>`}
       </div>
@@ -8545,6 +8548,7 @@ function modeMap(sec, body) {
     const me = e.target.closest('[data-me]');
     if (me) { op(me.dataset.me); return; }
     if (e.target.closest('[data-act="map-quiz"]')) { quiz = !quiz; shown.clear(); rateFor = null; draw(); return; }
+    if (e.target.closest('[data-act="map-rebuild"]')) { openMapRebuildTest(sec, m, sheet); return; }
     const mpr = e.target.closest('[data-mpr]');
     if (mpr && rateFor) {
       const n = findNode(sheet, rateFor);
@@ -8665,6 +8669,778 @@ function modeMap(sec, body) {
     if (r) toast(`Nuovo nodo sotto “${String(r.parent).slice(0, 40)}”`);
   });
   draw();
+  if (startRebuildNow && maps.length) {
+    const m0 = maps[mi];
+    const sh0 = m0 && (m0.sheets[si] || m0.sheets[0]);
+    if (sh0 && mapCountNodes(sh0.root) >= 3) setTimeout(() => openMapRebuildTest(sec, m0, sh0), 20);
+  }
+}
+
+/* =====================================================================
+   v4.55: Test "Ricostruisci la mappa" — toglie i rami e li fa riordinare
+   e ricollegare a memoria (Con scheletro o Da zero, con controllo ordine)
+   ===================================================================== */
+function openMapRebuildTest(sec, mapRec, sheet) {
+  if (!sheet || !sheet.root || mapCountNodes(sheet.root) < 3) {
+    toast('Servono almeno 2 rami nella mappa per il test di ricostruzione');
+    return;
+  }
+
+  let mode = S().mrMode === 'free' ? 'free' : 'skeleton';
+  let checkOrder = S().mrOrder !== false;
+  let branchIdx = -1;
+  let maxDepth = 0;
+  let liveCheck = false;
+  let treeZoom = 1;
+  let bankQ = '';
+  let showSolution = false;
+
+  const topBranches = (sheet.root.c || []).filter(c => mapCountNodes(c) >= 2);
+  const normTxt = t => foldAccents(richPlain(String(t || ''))).replace(/\s+/g, ' ').trim();
+
+  let nodes = new Map();
+  let rootId = 'n0';
+  let targetIds = [];
+  let bank = [];
+  let placedSlot = new Map();
+  let freeParent = new Map();
+  let freeKids = new Map();
+  let idkIds = new Set();
+  let selBankId = null;
+  let selTargetId = null;
+  let verified = null;
+  let hintFlashId = null;
+  let dragData = null;
+
+  const buildSubtree = () => {
+    nodes = new Map();
+    const srcRoot = (branchIdx >= 0 && sheet.root.c && sheet.root.c[branchIdx]) ? sheet.root.c[branchIdx] : sheet.root;
+    let seq = 0;
+    const walk = (n, parentId, orderIdx, depth, topIdx, path) => {
+      const id = `n${seq++}`;
+      const text = richPlain(n.t || ' ').trim() || '(senza testo)';
+      const hue = depth === 0 ? 190 : branchHue(topIdx);
+      const rec = { id, text, norm: normTxt(text), parentId, orderIdx, depth, hue, childrenIds: [], pathKey: path.join('.') };
+      nodes.set(id, rec);
+      if (parentId) nodes.get(parentId).childrenIds.push(id);
+      if (maxDepth > 0 && depth >= maxDepth) return;
+      (n.c || []).forEach((ch, idx) => {
+        const nextTop = depth === 0 ? idx : topIdx;
+        walk(ch, id, idx, depth + 1, nextTop, [...path, idx]);
+      });
+    };
+    const startPath = branchIdx >= 0 ? [0, branchIdx] : [0];
+    walk(srcRoot, null, 0, 0, branchIdx >= 0 ? branchIdx : 0, startPath);
+    rootId = 'n0';
+    targetIds = [...nodes.keys()].filter(id => id !== rootId);
+  };
+
+  const resetAttempt = ({ keepCorrect = false } = {}) => {
+    const prevVerified = verified;
+    const prevSlot = new Map(placedSlot);
+    const prevParent = new Map(freeParent);
+    const prevKids = new Map([...freeKids.entries()].map(([k, v]) => [k, v.slice()]));
+
+    placedSlot = new Map();
+    freeParent = new Map();
+    freeKids = new Map([[rootId, []]]);
+    idkIds = new Set();
+    selBankId = null;
+    selTargetId = mode === 'free' ? rootId : null;
+    verified = null;
+    showSolution = false;
+    hintFlashId = null;
+
+    if (keepCorrect && prevVerified) {
+      if (mode === 'skeleton') {
+        const keptChips = new Set();
+        targetIds.forEach(slotId => {
+          const chipId = prevSlot.get(slotId);
+          if (chipId && prevVerified.get(slotId)?.status === 'ok') {
+            placedSlot.set(slotId, chipId);
+            keptChips.add(chipId);
+          }
+        });
+        bank = shuffleArr(targetIds.filter(id => !keptChips.has(id)));
+      } else {
+        const kept = new Set([rootId]);
+        let changed = true;
+        while (changed) {
+          changed = false;
+          for (const id of targetIds) {
+            if (kept.has(id)) continue;
+            const p = prevParent.get(id);
+            if (p && kept.has(p) && prevVerified.get(id)?.status === 'ok') {
+              kept.add(id);
+              changed = true;
+            }
+          }
+        }
+        kept.forEach(id => {
+          if (id === rootId) return;
+          const p = prevParent.get(id);
+          freeParent.set(id, p);
+          if (!freeKids.has(p)) freeKids.set(p, []);
+        });
+        kept.forEach(p => {
+          const oldList = (prevKids.get(p) || []).filter(c => kept.has(c) && freeParent.get(c) === p);
+          freeKids.set(p, oldList);
+        });
+        bank = shuffleArr(targetIds.filter(id => !kept.has(id)));
+      }
+    } else {
+      bank = shuffleArr(targetIds.slice());
+    }
+    if (mode === 'skeleton') {
+      selTargetId = targetIds.find(id => !placedSlot.has(id)) || null;
+    }
+  };
+
+  const evaluate = () => {
+    const res = new Map();
+    if (mode === 'skeleton') {
+      for (const slotId of targetIds) {
+        if (idkIds.has(slotId)) {
+          res.set(slotId, { status: 'idk', hint: nodes.get(slotId).text });
+          continue;
+        }
+        const chipId = placedSlot.get(slotId);
+        if (!chipId) {
+          res.set(slotId, { status: 'miss', hint: nodes.get(slotId).text });
+          continue;
+        }
+        const expected = nodes.get(slotId);
+        const placed = nodes.get(chipId);
+        if (chipId === slotId || placed.norm === expected.norm) {
+          res.set(slotId, { status: 'ok', hint: '' });
+        } else {
+          const sameParent = placed.parentId === expected.parentId
+            || nodes.get(expected.parentId).childrenIds.some(sibId => nodes.get(sibId).norm === placed.norm);
+          if (sameParent) {
+            if (!checkOrder) res.set(slotId, { status: 'ok', hint: '' });
+            else res.set(slotId, { status: 'order', hint: `Qui va: ${expected.text}` });
+          } else {
+            const rightParent = nodes.get(placed.parentId);
+            res.set(slotId, { status: 'wrong', hint: `Va sotto “${rightParent?.text || ''}” · Qui: ${expected.text}` });
+          }
+        }
+      }
+      return res;
+    }
+
+    for (const id of targetIds) {
+      if (idkIds.has(id)) {
+        res.set(id, { status: 'idk', hint: '' });
+        continue;
+      }
+      const pId = freeParent.get(id);
+      if (!pId) {
+        res.set(id, { status: 'miss', hint: `Va sotto “${nodes.get(nodes.get(id).parentId)?.text || ''}”` });
+        continue;
+      }
+      const orig = nodes.get(id);
+      const expectedParent = nodes.get(orig.parentId);
+      const actualParent = nodes.get(pId);
+      const parentMatch = pId === orig.parentId || (actualParent && expectedParent && actualParent.norm === expectedParent.norm && actualParent.depth === expectedParent.depth);
+      if (!parentMatch) {
+        res.set(id, { status: 'wrong', hint: `Va sotto “${expectedParent?.text || ''}”` });
+        continue;
+      }
+      if (!checkOrder) {
+        res.set(id, { status: 'ok', hint: '' });
+        continue;
+      }
+      const placedSibs = (freeKids.get(pId) || []).filter(sid => {
+        const sOrig = nodes.get(sid);
+        return sOrig && (sOrig.parentId === orig.parentId || nodes.get(sOrig.parentId)?.norm === expectedParent?.norm);
+      });
+      const myPos = placedSibs.indexOf(id);
+      const expectedOrder = placedSibs.slice().sort((a, b) => nodes.get(a).orderIdx - nodes.get(b).orderIdx);
+      const expectedAtPos = expectedOrder[myPos];
+      if (expectedAtPos === id || nodes.get(expectedAtPos)?.norm === orig.norm) {
+        res.set(id, { status: 'ok', hint: '' });
+      } else {
+        res.set(id, { status: 'order', hint: `Posizione attesa tra i fratelli: #${orig.orderIdx + 1}` });
+      }
+    }
+    return res;
+  };
+
+  const scoreOf = resMap => {
+    let ok = 0, order = 0, wrong = 0, idk = 0, miss = 0;
+    for (const v of resMap.values()) {
+      if (v.status === 'ok') ok++;
+      else if (v.status === 'order') order++;
+      else if (v.status === 'wrong') wrong++;
+      else if (v.status === 'idk') idk++;
+      else miss++;
+    }
+    return { ok, order, wrong, idk, miss, total: targetIds.length };
+  };
+
+  const placeInSlot = (slotId, chipId) => {
+    if (!slotId || !chipId || slotId === rootId) return;
+    for (const [sId, cId] of placedSlot.entries()) {
+      if (cId === chipId) placedSlot.delete(sId);
+    }
+    const prevChip = placedSlot.get(slotId);
+    if (prevChip && prevChip !== chipId) {
+      if (!bank.includes(prevChip)) bank.push(prevChip);
+    }
+    bank = bank.filter(id => id !== chipId);
+    idkIds.delete(slotId);
+    placedSlot.set(slotId, chipId);
+    selBankId = null;
+    hintFlashId = null;
+    selTargetId = targetIds.find(id => !placedSlot.has(id)) || null;
+    verified = liveCheck ? evaluate() : null;
+    render();
+  };
+
+  const removeFromSlot = slotId => {
+    const chipId = placedSlot.get(slotId);
+    if (!chipId) return;
+    placedSlot.delete(slotId);
+    idkIds.delete(slotId);
+    if (!bank.includes(chipId)) bank.unshift(chipId);
+    selTargetId = slotId;
+    verified = liveCheck ? evaluate() : null;
+    render();
+  };
+
+  const swapSlots = (slotA, slotB) => {
+    if (!slotA || !slotB || slotA === slotB) return;
+    const cA = placedSlot.get(slotA), cB = placedSlot.get(slotB);
+    if (cA) placedSlot.set(slotB, cA); else placedSlot.delete(slotB);
+    if (cB) placedSlot.set(slotA, cB); else placedSlot.delete(slotA);
+    idkIds.delete(slotA); idkIds.delete(slotB);
+    verified = liveCheck ? evaluate() : null;
+    render();
+  };
+
+  const isFreeDescendant = (parentId, candidateId) => {
+    let cur = candidateId;
+    while (cur) {
+      if (cur === parentId) return true;
+      cur = freeParent.get(cur) || null;
+    }
+    return false;
+  };
+
+  const attachFree = (chipId, parentId) => {
+    if (!chipId || !parentId || chipId === rootId || chipId === parentId) return;
+    if (isFreeDescendant(chipId, parentId)) { toast('Non puoi agganciare un ramo dentro se stesso'); return; }
+    const oldP = freeParent.get(chipId);
+    if (oldP && freeKids.has(oldP)) freeKids.set(oldP, freeKids.get(oldP).filter(x => x !== chipId));
+    bank = bank.filter(id => id !== chipId);
+    freeParent.set(chipId, parentId);
+    if (!freeKids.has(parentId)) freeKids.set(parentId, []);
+    if (!freeKids.get(parentId).includes(chipId)) freeKids.get(parentId).push(chipId);
+    if (!freeKids.has(chipId)) freeKids.set(chipId, []);
+    idkIds.delete(chipId);
+    selBankId = null;
+    hintFlashId = null;
+    selTargetId = parentId;
+    verified = liveCheck ? evaluate() : null;
+    render();
+  };
+
+  const detachFree = chipId => {
+    if (!chipId || chipId === rootId) return;
+    const oldP = freeParent.get(chipId);
+    if (oldP && freeKids.has(oldP)) freeKids.set(oldP, freeKids.get(oldP).filter(x => x !== chipId));
+    const sub = [];
+    const collect = id => {
+      sub.push(id);
+      (freeKids.get(id) || []).forEach(collect);
+      freeKids.delete(id);
+      freeParent.delete(id);
+      idkIds.delete(id);
+    };
+    collect(chipId);
+    sub.forEach(id => { if (!bank.includes(id)) bank.unshift(id); });
+    if (selTargetId && sub.includes(selTargetId)) selTargetId = oldP || rootId;
+    verified = liveCheck ? evaluate() : null;
+    render();
+  };
+
+  const moveFreeSibling = (chipId, dir) => {
+    const p = freeParent.get(chipId);
+    if (!p) return;
+    const arr = freeKids.get(p) || [];
+    const i = arr.indexOf(chipId);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= arr.length) return;
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+    verified = liveCheck ? evaluate() : null;
+    render();
+  };
+
+  const revealOneNode = ({ markAsIdk = false } = {}) => {
+    if (mode === 'skeleton') {
+      const slot = (selTargetId && !placedSlot.has(selTargetId)) ? selTargetId
+        : (selBankId && targetIds.includes(selBankId) ? selBankId : targetIds.find(id => placedSlot.get(id) !== id));
+      if (!slot) { toast('Tutti i rami sono già al loro posto'); return; }
+      placeInSlot(slot, slot);
+      if (markAsIdk) {
+        idkIds.add(slot);
+        if (verified || liveCheck) verified = evaluate();
+        render();
+      }
+      toast(markAsIdk ? `Rivelato (Non so): “${nodes.get(slot).text}”` : `Indizio inserito: “${nodes.get(slot).text}”`);
+      return;
+    }
+    if (!markAsIdk && selBankId && nodes.has(selBankId)) {
+      const targetParent = nodes.get(selBankId).parentId;
+      if (targetParent === rootId || freeParent.has(targetParent)) {
+        hintFlashId = targetParent;
+        selTargetId = targetParent;
+        render();
+        toast(`Indizio: “${nodes.get(selBankId).text}” va sotto “${nodes.get(targetParent).text}”`);
+        return;
+      }
+    }
+    const nextId = targetIds.find(id => {
+      const n = nodes.get(id);
+      const pReady = n.parentId === rootId || freeParent.has(n.parentId);
+      const alreadyRight = freeParent.get(id) === n.parentId;
+      return pReady && !alreadyRight;
+    });
+    if (!nextId) { toast('Tutti i rami sono già collegati al genitore giusto'); return; }
+    const n = nodes.get(nextId);
+    attachFree(nextId, n.parentId);
+    const arr = freeKids.get(n.parentId) || [];
+    arr.sort((a, b) => nodes.get(a).orderIdx - nodes.get(b).orderIdx);
+    if (markAsIdk) idkIds.add(nextId);
+    if (verified || liveCheck) verified = evaluate();
+    selTargetId = nextId;
+    render();
+    toast(markAsIdk ? `Rivelato (Non so): “${n.text}” sotto “${nodes.get(n.parentId).text}”` : `Indizio: “${n.text}” agganciato sotto “${nodes.get(n.parentId).text}”`);
+  };
+
+  buildSubtree();
+  resetAttempt();
+
+  const ov = document.createElement('div');
+  ov.className = 'fp-overlay mr-overlay';
+  ov.setAttribute('role', 'dialog');
+  ov.setAttribute('aria-modal', 'true');
+  ov.setAttribute('aria-label', `Ricostruisci mappa: ${mapRec.name}`);
+  document.body.appendChild(ov);
+
+  const close = () => {
+    document.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('hashchange', onHash);
+    ov.remove();
+  };
+  const onHash = () => close();
+  window.addEventListener('hashchange', onHash);
+
+  const renderSkeletonTree = id => {
+    const nd = nodes.get(id);
+    if (!nd) return '';
+    const isRoot = id === rootId;
+    const chipId = isRoot ? rootId : placedSlot.get(id);
+    const chip = chipId ? nodes.get(chipId) : null;
+    const st = !isRoot && verified ? verified.get(id) : null;
+    const stCls = st ? ` st-${st.status}` : '';
+    const isSel = selTargetId === id;
+    const isFlash = hintFlashId === id;
+    const kids = nd.childrenIds;
+    const badge = st?.status === 'ok' ? '✓' : st?.status === 'order' ? '↕' : st?.status === 'wrong' ? '✗' : st?.status === 'idk' ? '?' : '';
+    return `
+      <div class="mr-branch">
+        <div class="mr-node-wrap">
+          <div class="mr-node ${isRoot ? 'is-root' : chip ? 'is-filled' : 'is-slot'}${isSel ? ' is-sel' : ''}${isFlash ? ' is-flash' : ''}${stCls}"
+               data-mr-slot="${id}"
+               ${!isRoot && chip ? 'draggable="true"' : ''}
+               style="--h:${nd.hue}"
+               role="button" tabindex="0"
+               title="${st?.hint ? esc(st.hint) : (isRoot ? esc(nd.text) : chip ? esc(chip.text) : 'Tocca o trascina qui il ramo giusto')}">
+            ${isRoot
+              ? `<span class="mr-nt">${esc(nd.text)}</span>`
+              : chip
+                ? `<span class="mr-nt">${badge ? `<b class="mr-st-ic">${badge}</b> ` : ''}${esc(chip.text)}</span><button type="button" class="mr-nx" data-mr-unslot="${id}" title="Rimetti nel banco" aria-label="Rimetti nel banco">✕</button>`
+                : `<span class="mr-slot-ph">${st?.status === 'miss' ? '?' : '＋ ?'}</span>`}
+          </div>
+          ${st && st.hint && (st.status === 'wrong' || st.status === 'order' || st.status === 'miss') ? `<div class="mr-node-hint">${esc(st.hint)}</div>` : ''}
+        </div>
+        ${kids.length ? `<div class="mr-kids">${kids.map(renderSkeletonTree).join('')}</div>` : ''}
+      </div>`;
+  };
+
+  const renderFreeTree = id => {
+    const nd = nodes.get(id);
+    if (!nd) return '';
+    const isRoot = id === rootId;
+    const kids = freeKids.get(id) || [];
+    const st = !isRoot && verified ? verified.get(id) : null;
+    const stCls = st ? ` st-${st.status}` : '';
+    const isSel = selTargetId === id;
+    const isFlash = hintFlashId === id;
+    const pId = freeParent.get(id);
+    const sibs = pId ? (freeKids.get(pId) || []) : [];
+    const posInSibs = sibs.indexOf(id);
+    const badge = st?.status === 'ok' ? '✓' : st?.status === 'order' ? '↕' : st?.status === 'wrong' ? '✗' : st?.status === 'idk' ? '?' : '';
+    return `
+      <div class="mr-branch">
+        <div class="mr-node-wrap">
+          <div class="mr-node ${isRoot ? 'is-root' : 'is-filled'}${isSel ? ' is-sel' : ''}${isFlash ? ' is-flash' : ''}${stCls}"
+               data-mr-parent="${id}"
+               ${!isRoot ? 'draggable="true"' : ''}
+               style="--h:${isRoot ? 190 : nd.hue}"
+               role="button" tabindex="0"
+               title="${st?.hint ? esc(st.hint) : 'Tocca per agganciare qui il prossimo ramo (o trascina per spostare)'}">
+            <span class="mr-nt">${badge ? `<b class="mr-st-ic">${badge}</b> ` : ''}${esc(nd.text)}</span>
+            ${!isRoot ? `<span class="mr-nacts">
+              ${sibs.length > 1 ? `<button type="button" class="mr-na" data-mr-up="${id}" ${posInSibs <= 0 ? 'disabled' : ''} title="Sposta su tra i fratelli">↑</button><button type="button" class="mr-na" data-mr-dn="${id}" ${posInSibs >= sibs.length - 1 ? 'disabled' : ''} title="Sposta giù tra i fratelli">↓</button>` : ''}
+              <button type="button" class="mr-na" data-mr-detach="${id}" title="Stacca e rimetti nel banco">↩</button>
+            </span>` : ''}
+          </div>
+          ${st && st.hint && (st.status === 'wrong' || st.status === 'order') ? `<div class="mr-node-hint">${esc(st.hint)}</div>` : ''}
+        </div>
+        ${kids.length ? `<div class="mr-kids">${kids.map(renderFreeTree).join('')}</div>` : ''}
+      </div>`;
+  };
+
+  const renderSolutionTree = id => {
+    const nd = nodes.get(id);
+    if (!nd) return '';
+    const isRoot = id === rootId;
+    return `
+      <div class="mr-branch">
+        <div class="mr-node-wrap">
+          <div class="mr-node ${isRoot ? 'is-root' : 'is-filled is-sol'}" style="--h:${nd.hue}">
+            <span class="mr-nt">${esc(nd.text)}</span>
+          </div>
+        </div>
+        ${nd.childrenIds.length ? `<div class="mr-kids">${nd.childrenIds.map(renderSolutionTree).join('')}</div>` : ''}
+      </div>`;
+  };
+
+  const render = () => {
+    const oldCanvas = $('.mr-canvas-scroll', ov);
+    const keepSc = oldCanvas ? [oldCanvas.scrollLeft, oldCanvas.scrollTop] : null;
+    const placedCount = targetIds.length - bank.length;
+    const sc = verified ? scoreOf(verified) : null;
+    const activeParentTxt = mode === 'free' && selTargetId && nodes.has(selTargetId) ? nodes.get(selTargetId).text : '';
+    const filteredBank = bankQ.trim() ? bank.filter(id => matchTokens(nodes.get(id)?.text || '', bankQ)) : bank;
+
+    ov.innerHTML = `
+      <div class="fp-shell mr-shell">
+        <header class="fp-top mr-top">
+          <div class="fp-top-main">
+            <span class="fp-badge">🧩 Ricostruisci la mappa</span>
+            <h2 class="fp-sec-t">${esc(mapRec.name)}${sheet.title && sheet.title !== mapRec.name ? ` · ${esc(sheet.title)}` : ''}</h2>
+          </div>
+          <div class="fp-top-acts">
+            <span class="mr-prog" title="Rami posizionati">${placedCount}/${targetIds.length}</span>
+            <button type="button" class="btn sm ghost" data-mr="close" aria-label="Chiudi">✕</button>
+          </div>
+        </header>
+
+        <div class="mr-opts">
+          <div class="seg sm" role="tablist" aria-label="Modalità di ricostruzione">
+            <button type="button" role="tab" data-mr-mode="skeleton" aria-selected="${mode === 'skeleton'}" title="Vedi gli slot vuoti (?) della mappa e li riempi">Con scheletro</button>
+            <button type="button" role="tab" data-mr-mode="free" aria-selected="${mode === 'free'}" title="Parti solo dal titolo e ricolleghi e riordini i rami a memoria">Da zero (libera)</button>
+          </div>
+          ${topBranches.length > 1 ? `
+            <select class="input mr-sel" id="mrBranch" aria-label="Quale ramo ricostruire">
+              <option value="-1" ${branchIdx < 0 ? 'selected' : ''}>Tutta la mappa (${mapCountNodes(sheet.root) - 1})</option>
+              ${topBranches.map(b => {
+                const idx = (sheet.root.c || []).indexOf(b);
+                return `<option value="${idx}" ${branchIdx === idx ? 'selected' : ''}>Solo: ${esc(richPlain(b.t).slice(0, 38))} (${mapCountNodes(b) - 1})</option>`;
+              }).join('')}
+            </select>` : ''}
+          <select class="input mr-sel" id="mrDepth" aria-label="Profondità">
+            <option value="0" ${maxDepth === 0 ? 'selected' : ''}>Tutti i livelli</option>
+            <option value="2" ${maxDepth === 2 ? 'selected' : ''}>Solo 1°–2° livello</option>
+          </select>
+          <label class="check mr-chk"><input type="checkbox" id="mrOrder" ${checkOrder ? 'checked' : ''}><span>Controlla l’ordine</span></label>
+          <label class="check mr-chk"><input type="checkbox" id="mrLive" ${liveCheck ? 'checked' : ''}><span>Controllo live</span></label>
+          <div class="mr-zoom" role="group" aria-label="Zoom mappa">
+            <button type="button" class="btn sm ghost" data-mr-z="-" aria-label="Rimpicciolisci">−</button>
+            <button type="button" class="btn sm ghost" data-mr-z="0">${Math.round(treeZoom * 100)}%</button>
+            <button type="button" class="btn sm ghost" data-mr-z="+" aria-label="Ingrandisci">+</button>
+          </div>
+        </div>
+
+        ${sc ? `
+          <div class="mr-score ${sc.ok === sc.total ? 'is-perfect' : ''}">
+            <div class="mr-score-nums">
+              <span class="dq-st-ok">✓ ${sc.ok}/${sc.total} esatti</span>
+              ${sc.order ? `<span class="mr-st-ord">↕ ${sc.order} ordine errato</span>` : ''}
+              ${sc.wrong ? `<span class="dq-st-ko">✗ ${sc.wrong} ramo errato</span>` : ''}
+              ${sc.idk ? `<span class="dq-st-idk">? ${sc.idk} non so</span>` : ''}
+              ${sc.miss ? `<span class="muted-inline">· ${sc.miss} mancanti</span>` : ''}
+            </div>
+            <div class="inline">
+              <button type="button" class="btn sm ${showSolution ? 'primary' : ''}" data-mr="sol">${showSolution ? 'Torna alla tua mappa' : '👁 Mostra soluzione'}</button>
+              ${sc.ok < sc.total ? '<button type="button" class="btn sm primary" data-mr="retry-wrong">↻ Ripeti solo gli sbagliati</button>' : ''}
+              ${sc.wrong + sc.order + sc.idk > 0 ? '<button type="button" class="btn sm ghost" data-mr="save-weak" title="Segna i rami sbagliati nel semaforo della mappa">⚠ Segna punti deboli</button>' : ''}
+            </div>
+          </div>` : ''}
+
+        <div class="mr-work">
+          <div class="mr-canvas-scroll">
+            <p class="hint mr-guide">${showSolution
+              ? 'Soluzione originale della mappa (solo consultazione).'
+              : mode === 'skeleton'
+                ? (selBankId ? `Hai scelto “${esc(nodes.get(selBankId)?.text || '')}”: tocca uno slot <b>?</b> nella mappa (oppure trascina).` : 'Tocca uno slot <b>?</b> (già evidenziato) e poi il ramo giusto nel banco, oppure trascina i rami negli slot.')
+                : (selBankId ? `Hai scelto “${esc(nodes.get(selBankId)?.text || '')}”: tocca il nodo a cui agganciarlo.` : `Nodo attivo: <b>${esc(activeParentTxt)}</b> — tocca un ramo nel banco per agganciarlo qui sotto (o tocca un altro nodo per cambiare genitore, e usa ↑/↓ per l’ordine).`)}</p>
+            <div class="mr-tree-stage" style="zoom:${treeZoom}">
+              ${showSolution ? renderSolutionTree(rootId) : (mode === 'skeleton' ? renderSkeletonTree(rootId) : renderFreeTree(rootId))}
+            </div>
+          </div>
+
+          <aside class="mr-bank" aria-label="Rami da posizionare">
+            <div class="mr-bank-head">
+              <strong>Rami da posizionare (${bank.length})</strong>
+              ${bank.length > 10 || bankQ ? `<input type="search" class="input mr-bq" id="mrBankQ" placeholder="Filtra…" value="${esc(bankQ)}" aria-label="Filtra rami nel banco">` : ''}
+            </div>
+            ${bank.length ? `
+              <div class="mr-chips">
+                ${filteredBank.map(id => {
+                  const nd = nodes.get(id);
+                  const isSel = selBankId === id;
+                  return `<button type="button" class="mr-chip${isSel ? ' on' : ''}" data-mr-chip="${id}" draggable="true" aria-pressed="${isSel}">${esc(nd.text)}</button>`;
+                }).join('') || '<p class="hint">Nessun ramo corrisponde al filtro.</p>'}
+              </div>` : `
+              <div class="mr-bank-done">
+                <p>${sc && sc.ok === sc.total ? '🎉 Perfetto! Hai ricostruito tutta la mappa correttamente.' : 'Tutti i rami sono stati posizionati! Premi <strong>✓ Verifica</strong> qui sotto.'}</p>
+              </div>`}
+          </aside>
+        </div>
+
+        <footer class="fp-foot mr-foot">
+          <div class="inline">
+            <button type="button" class="btn sm ghost" data-mr="hint" ${!bank.length && (!verified || scoreOf(verified).ok === targetIds.length) ? 'disabled' : ''}>💡 Indizio</button>
+            <button type="button" class="btn sm ghost" data-mr="idk" title="Rivela il prossimo ramo segnandolo come Non so">? Non so</button>
+            <button type="button" class="btn sm ghost" data-mr="shuffle">🔀 Rimescola</button>
+          </div>
+          <div class="inline">
+            <button type="button" class="btn sm ghost" data-mr="sol">${showSolution ? 'La tua mappa' : '👁 Soluzione'}</button>
+            <button type="button" class="btn primary" data-mr="verify">✓ Verifica</button>
+          </div>
+        </footer>
+      </div>`;
+
+    const newSc = $('.mr-canvas-scroll', ov);
+    if (keepSc && newSc) { newSc.scrollLeft = keepSc[0]; newSc.scrollTop = keepSc[1]; }
+
+    $('#mrBranch', ov)?.addEventListener('change', e => {
+      branchIdx = +e.target.value;
+      buildSubtree();
+      resetAttempt();
+      render();
+    });
+    $('#mrDepth', ov)?.addEventListener('change', e => {
+      maxDepth = +e.target.value;
+      buildSubtree();
+      resetAttempt();
+      render();
+    });
+    $('#mrOrder', ov)?.addEventListener('change', e => {
+      checkOrder = e.target.checked;
+      S().mrOrder = checkOrder; Settings.save();
+      if (verified || liveCheck) verified = evaluate();
+      render();
+    });
+    $('#mrLive', ov)?.addEventListener('change', e => {
+      liveCheck = e.target.checked;
+      verified = liveCheck ? evaluate() : null;
+      render();
+    });
+    const bq = $('#mrBankQ', ov);
+    if (bq) {
+      bq.addEventListener('input', () => { bankQ = bq.value; const pos = bq.selectionStart; render(); const bq2 = $('#mrBankQ', ov); if (bq2) { bq2.focus(); bq2.setSelectionRange(pos, pos); } });
+    }
+  };
+
+  ov.addEventListener('dragstart', e => {
+    const ch = e.target.closest('[data-mr-chip]');
+    if (ch) {
+      dragData = { from: 'bank', id: ch.dataset.mrChip };
+      ch.classList.add('dragging');
+      try { e.dataTransfer.setData('text/plain', ch.dataset.mrChip); e.dataTransfer.effectAllowed = 'move'; } catch { /* niente */ }
+      return;
+    }
+    const sl = e.target.closest('[data-mr-slot]');
+    if (sl && placedSlot.has(sl.dataset.mrSlot)) {
+      dragData = { from: 'slot', slotId: sl.dataset.mrSlot, id: placedSlot.get(sl.dataset.mrSlot) };
+      sl.classList.add('dragging');
+      try { e.dataTransfer.setData('text/plain', dragData.id); e.dataTransfer.effectAllowed = 'move'; } catch { /* niente */ }
+      return;
+    }
+    const pn = e.target.closest('[data-mr-parent]');
+    if (pn && pn.dataset.mrParent !== rootId) {
+      dragData = { from: 'free', id: pn.dataset.mrParent };
+      pn.classList.add('dragging');
+      try { e.dataTransfer.setData('text/plain', dragData.id); e.dataTransfer.effectAllowed = 'move'; } catch { /* niente */ }
+    }
+  });
+  ov.addEventListener('dragend', () => {
+    dragData = null;
+    $$('.dragging, .mr-drop-over', ov).forEach(x => x.classList.remove('dragging', 'mr-drop-over'));
+  });
+  ov.addEventListener('dragover', e => {
+    if (!dragData) return;
+    const tgt = e.target.closest('[data-mr-slot], [data-mr-parent], .mr-bank');
+    if (!tgt) return;
+    e.preventDefault();
+    try { e.dataTransfer.dropEffect = 'move'; } catch { /* niente */ }
+    $$('.mr-drop-over', ov).forEach(x => { if (x !== tgt) x.classList.remove('mr-drop-over'); });
+    tgt.classList.add('mr-drop-over');
+  });
+  ov.addEventListener('drop', e => {
+    if (!dragData) return;
+    const d = dragData;
+    dragData = null;
+    $$('.dragging, .mr-drop-over', ov).forEach(x => x.classList.remove('dragging', 'mr-drop-over'));
+    const slotEl = e.target.closest('[data-mr-slot]');
+    if (slotEl && mode === 'skeleton' && slotEl.dataset.mrSlot !== rootId) {
+      e.preventDefault();
+      if (d.from === 'slot') swapSlots(d.slotId, slotEl.dataset.mrSlot);
+      else placeInSlot(slotEl.dataset.mrSlot, d.id);
+      return;
+    }
+    const parEl = e.target.closest('[data-mr-parent]');
+    if (parEl && mode === 'free') {
+      e.preventDefault();
+      attachFree(d.id, parEl.dataset.mrParent);
+      return;
+    }
+    if (e.target.closest('.mr-bank')) {
+      e.preventDefault();
+      if (d.from === 'slot') removeFromSlot(d.slotId);
+      else if (d.from === 'free') detachFree(d.id);
+    }
+  });
+
+  ov.addEventListener('click', async e => {
+    const md = e.target.closest('[data-mr-mode]');
+    if (md) {
+      const next = md.dataset.mrMode;
+      if (next !== mode) {
+        mode = next;
+        S().mrMode = mode; Settings.save();
+        resetAttempt();
+        render();
+      }
+      return;
+    }
+    const zb = e.target.closest('[data-mr-z]');
+    if (zb) {
+      const k = zb.dataset.mrZ;
+      treeZoom = k === '0' ? 1 : Math.max(0.6, Math.min(1.4, +(treeZoom + (k === '+' ? 0.1 : -0.1)).toFixed(2)));
+      render();
+      return;
+    }
+    const unslot = e.target.closest('[data-mr-unslot]');
+    if (unslot) { e.stopPropagation(); removeFromSlot(unslot.dataset.mrUnslot); return; }
+    const up = e.target.closest('[data-mr-up]');
+    if (up) { e.stopPropagation(); moveFreeSibling(up.dataset.mrUp, -1); return; }
+    const dn = e.target.closest('[data-mr-dn]');
+    if (dn) { e.stopPropagation(); moveFreeSibling(dn.dataset.mrDn, 1); return; }
+    const det = e.target.closest('[data-mr-detach]');
+    if (det) { e.stopPropagation(); detachFree(det.dataset.mrDetach); return; }
+
+    const chipBtn = e.target.closest('[data-mr-chip]');
+    if (chipBtn) {
+      const id = chipBtn.dataset.mrChip;
+      showSolution = false;
+      if (mode === 'skeleton') {
+        if (selTargetId && selTargetId !== rootId) {
+          placeInSlot(selTargetId, id);
+        } else {
+          selBankId = selBankId === id ? null : id;
+          render();
+        }
+      } else {
+        if (selTargetId && (selTargetId === rootId || freeParent.has(selTargetId))) {
+          attachFree(id, selTargetId);
+        } else {
+          selBankId = selBankId === id ? null : id;
+          render();
+        }
+      }
+      return;
+    }
+
+    const slotEl = e.target.closest('[data-mr-slot]');
+    if (slotEl && mode === 'skeleton') {
+      const sId = slotEl.dataset.mrSlot;
+      if (sId === rootId) return;
+      if (selBankId) {
+        placeInSlot(sId, selBankId);
+      } else if (selTargetId && selTargetId !== sId && (placedSlot.has(selTargetId) || placedSlot.has(sId))) {
+        swapSlots(selTargetId, sId);
+        selTargetId = null;
+      } else {
+        selTargetId = selTargetId === sId ? null : sId;
+        render();
+      }
+      return;
+    }
+
+    const parEl = e.target.closest('[data-mr-parent]');
+    if (parEl && mode === 'free') {
+      const pId = parEl.dataset.mrParent;
+      if (selBankId) {
+        attachFree(selBankId, pId);
+      } else {
+        selTargetId = pId;
+        hintFlashId = null;
+        render();
+      }
+      return;
+    }
+
+    const act = e.target.closest('[data-mr]')?.dataset.mr;
+    if (!act) return;
+    if (act === 'close') { close(); return; }
+    if (act === 'sol') { showSolution = !showSolution; render(); return; }
+    if (act === 'shuffle') { resetAttempt(); render(); toast('Rami rimescolati'); return; }
+    if (act === 'retry-wrong') { resetAttempt({ keepCorrect: true }); render(); toast('Restano fissi i rami giusti: riprova quelli mancanti'); return; }
+    if (act === 'hint') { showSolution = false; revealOneNode({ markAsIdk: false }); return; }
+    if (act === 'idk') { showSolution = false; revealOneNode({ markAsIdk: true }); return; }
+    if (act === 'verify') {
+      showSolution = false;
+      verified = evaluate();
+      render();
+      const s = scoreOf(verified);
+      if (s.ok === s.total) toast('Perfetto! Tutti i rami sono nell’ordine e posto giusti 🎉');
+      else toast(`Verifica: ${s.ok} esatti su ${s.total}${s.order ? `, ${s.order} ordine errato` : ''}${s.wrong ? `, ${s.wrong} ramo errato` : ''}`);
+      return;
+    }
+    if (act === 'save-weak' && verified) {
+      const mp = (sec.mpMarks && typeof sec.mpMarks === 'object') ? sec.mpMarks : (sec.mpMarks = {});
+      const sheetIdx = Math.max(0, (mapRec.sheets || []).indexOf(sheet));
+      let saved = 0;
+      for (const [id, v] of verified.entries()) {
+        if (!['wrong', 'order', 'idk', 'miss'].includes(v.status)) continue;
+        const nd = nodes.get(id);
+        if (!nd) continue;
+        const k = `${mapRec.id}|${sheetIdx}|${nd.pathKey}`;
+        const mark = v.status === 'order' ? 'o' : 'r';
+        mp[k] = mark;
+        recordCzMark(sec, k, mark, `${mapRec.name}: ${nd.text}`, `${nodes.get(nd.parentId)?.text || mapRec.name} → ${nd.text}`, 'mpHist');
+        saved++;
+      }
+      if (saved) {
+        await saveSection(sec);
+        toast(`${saved} ${saved === 1 ? 'ramo segnato' : 'rami segnati'} nei punti deboli della mappa`);
+      }
+    }
+  });
+
+  const onKey = e => {
+    if ($('#modalRoot').children.length) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+  };
+  document.addEventListener('keydown', onKey, true);
+
+  render();
 }
 
 /* =====================================================================
