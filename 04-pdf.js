@@ -175,6 +175,7 @@ function viewPdf(id, pageParam, modeParam = '') {
         <label class="pdf-pageno"><span class="sr-only">Pagina</span><input class="input" id="pdfPage" type="number" inputmode="numeric" min="1" max="${meta.pages}" value="1"><span>/ ${meta.pages}</span></label>
         <button class="btn sm pdf-bm-btn" type="button" data-pdf="bookmark" aria-pressed="false" title="Segnalibro su questa pagina (B)">${ICON_BM}<span>Segnalibro</span></button>
         <a class="btn sm ghost pdf-split-btn" href="#/split" title="Apri di fianco una sezione o un altro PDF">⇆<span>Affianca</span></a>
+        <button class="btn sm ghost pdf-drag-btn" type="button" data-pdf="drag" title="Apri subito il pannello Trascina per creare flashcard dai brani del PDF">🧲<span>Trascina${meta.drafts.length ? ` (${meta.drafts.length})` : ''}</span></button>
         <button class="btn sm ghost pdf-panel-btn" type="button" data-pdf="panel" aria-expanded="false" title="Pannello laterale">${ICON_PANEL}<span>Pannello</span></button>
       </header>
       <div class="pdf-tools" role="toolbar" aria-label="Strumenti">
@@ -605,11 +606,20 @@ function viewPdf(id, pageParam, modeParam = '') {
   const newAnnotsFromSel = (s, type, color) => [...s.byPage.entries()].map(([n, rects], i) => ({
     id: uid(), type, color, page: n, rects, text: i === 0 ? s.text.slice(0, 2000) : '', created: Date.now()
   }));
+  const syncDragBtn = () => {
+    const b = $('[data-pdf="drag"]', app);
+    if (!b) return;
+    const n = (meta.drafts || []).length;
+    const sp = $('span', b);
+    if (sp) sp.textContent = n ? `Trascina (${n})` : 'Trascina';
+    b.classList.toggle('on', !panel.hidden && R.tab === 'drag');
+  };
   const addDraft = (text, page) => {
     meta.drafts.push({ id: uid(), front: '', back: text.slice(0, 4000), page: page || R.cur });
     saveSoon();
     openPanel('drag');
     refreshPanel('drag');
+    syncDragBtn();
   };
   // la fonte di quello che prendi dal PDF: la citazione se è un articolo, se no nome e pagina
   const pdfSource = page => {
@@ -952,12 +962,18 @@ function viewPdf(id, pageParam, modeParam = '') {
   };
   const inSelection = (sel, x, y) => {
     if (!sel || sel.isCollapsed || !sel.rangeCount) return false;
+    const lines = [];
     for (let i = 0; i < sel.rangeCount; i++) {
       for (const r of sel.getRangeAt(i).getClientRects()) {
-        if (r.width && x >= r.left - 1 && x <= r.right + 1 && y >= r.top - 1 && y <= r.bottom + 1) return true;
+        if (!r.width || !r.height) continue;
+        if (x >= r.left - 6 && x <= r.right + 6 && y >= r.top - 4 && y <= r.bottom + 4) return true;
+        // Unisce i rettangoli sulla stessa riga così anche cliccando sugli spazi tra parole selezionate parte il trascinamento
+        const ln = lines.find(l => Math.min(l.bottom, r.bottom) - Math.max(l.top, r.top) > Math.min(l.bottom - l.top, r.height) * 0.4);
+        if (ln) { ln.left = Math.min(ln.left, r.left); ln.right = Math.max(ln.right, r.right); ln.top = Math.min(ln.top, r.top); ln.bottom = Math.max(ln.bottom, r.bottom); }
+        else lines.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
       }
     }
-    return false;
+    return lines.some(l => x >= l.left - 4 && x <= l.right + 4 && y >= l.top - 3 && y <= l.bottom + 3);
   };
   // v4.50: verifica se c’è davvero testo selezionabile proprio sotto il puntatore
   // (nei PDF da app di appunti o scansioni con poche parole/intestazioni permette di evidenziare liberamente anche le parti scritte a mano o scansionate)
@@ -1391,6 +1407,7 @@ function viewPdf(id, pageParam, modeParam = '') {
     app.classList.add('panel-open');
     $('[data-pdf="panel"]', app).setAttribute('aria-expanded', 'true');
     $$('[data-ptab]', panel).forEach(b => b.setAttribute('aria-selected', b.dataset.ptab === R.tab));
+    syncDragBtn();
     drawPanel();
     if (R.doc && window.innerWidth >= 900 && !R.dragging) zoomTo(R.zoom);
   };
@@ -1398,6 +1415,7 @@ function viewPdf(id, pageParam, modeParam = '') {
     panel.hidden = true;
     app.classList.remove('panel-open');
     $('[data-pdf="panel"]', app).setAttribute('aria-expanded', 'false');
+    syncDragBtn();
     S().pdfPanel = '';
     Settings.save();
     R.thumbIo?.disconnect();
@@ -1781,6 +1799,7 @@ function viewPdf(id, pageParam, modeParam = '') {
 
   // Trascina: bozze di flashcard
   function drawDrag() {
+    syncDragBtn();
     const d = meta.drafts;
     const missing = d.filter(x => !x.front.trim()).length;
     const ready = d.filter(x => x.front.trim() && x.back.trim()).length;
@@ -1978,7 +1997,12 @@ function viewPdf(id, pageParam, modeParam = '') {
   /* v3.84: trascinando il testo si apre il riquadro Trascina, ma senza ridisegnare le pagine
      mentre trascini (il ridisegno annullava il trascinamento: il testo spariva da sotto il
      mouse). Con Affianca aperto (la mappa o la sezione sono lì accanto) il riquadro non si apre. */
-  pagesEl.addEventListener('dragstart', () => {
+  pagesEl.addEventListener('dragstart', e => {
+    bar.hidden = true;
+    menu.hidden = true;
+    // Assicura che il testo selezionato sia sempre presente in text/plain anche in drag tra finestre/iframe
+    const txt = (document.getSelection()?.toString() || '').replace(/[ \t]+/g, ' ').trim();
+    if (txt && e.dataTransfer) { try { e.dataTransfer.setData('text/plain', txt); e.dataTransfer.effectAllowed = 'copyMove'; } catch { /* niente */ } }
     if (EMBED || document.body.classList.contains('split-open')) return;
     if (!panel.hidden && R.tab === 'drag') return;
     R.dragging = true;
@@ -2246,6 +2270,7 @@ function viewPdf(id, pageParam, modeParam = '') {
     if (!p) return;
     const act = p.dataset.pdf;
     if (act === 'bookmark') addBookmark(R.cur, selForBm());
+    else if (act === 'drag') { if (!panel.hidden && R.tab === 'drag') closePanel(); else openPanel('drag'); }
     else if (act === 'panel') { if (panel.hidden) openPanel(); else closePanel(); }
     else if (act === 'zoom+') zoomTo(R.zoom * 1.2);
     else if (act === 'zoom-') zoomTo(R.zoom / 1.2);

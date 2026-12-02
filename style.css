@@ -1961,17 +1961,15 @@ html.pdf-open, html.pdf-open body { overflow: hidden; }
 .pdf-panel.drop-on { box-shadow: inset 0 0 0 3px var(--accent); }
 .pdf-tabs {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
   padding: 6px;
   border-bottom: 1px solid var(--line);
-  overflow-x: auto;
-  scrollbar-width: none;
 }
-.pdf-tabs::-webkit-scrollbar { display: none; }
 .pdf-tabs [data-ptab] {
   flex: none;
-  padding: 7px 11px;
+  padding: 6px 9px;
   border: 0;
   border-radius: 999px;
   background: transparent;
@@ -3906,7 +3904,7 @@ body.au-on .view { padding-bottom: calc(250px + env(safe-area-inset-bottom, 0px)
 body.embed .nav, body.embed .nav-show, body.embed .pad-fab, body.embed .cap-fab, body.embed .pdf-back, body.embed .pdf-split-btn, body.embed .guard-banner, body.embed .pdf-title, body.embed .card-rem, body.embed .lj-chip, body.embed .sec-extra a[href="#/split"] { display: none !important; }
 body.embed .view { margin: 0 !important; max-width: none !important; padding: 14px 16px 76px !important; }
 html.pdf-open body.embed .view { padding: 0 !important; }
-body.embed .toasts, body.embed .sel-bar, body.embed .ink-bar { left: 50% !important; }
+body.embed .toasts, body.embed .sel-bar:not(.rt-side):not(.rt-top), body.embed .ink-bar { left: 50% !important; }
 body.embed .page-head h1, body.embed .sec-head h1 { font-size: clamp(1.35rem, 1.15rem + 1vw, 1.85rem); }
 body.embed .page-head { margin-bottom: 14px; padding-bottom: 12px; }
 body.embed .sec-head { margin-bottom: 10px; }
@@ -7099,3 +7097,21 @@ body.print-page .img-mv-btn { display: none; }
   font-size: 0.9rem;
 }
 .mr-foot { gap: 8px; }
+
+/* =====================================================================
+   v4.56: Trascina sempre visibile nel PDF + drop testo nelle mappe mentali
+   ===================================================================== */
+.pdf-drag-btn.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+.map-box.drop-on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.ml-row.drop {
+  background: var(--accent-soft);
+  border-radius: var(--r-sm);
+  outline: 1.5px dashed var(--accent);
+}

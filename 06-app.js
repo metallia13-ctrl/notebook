@@ -1609,6 +1609,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.56", title: "Trascina subito visibile nel PDF e trascinamento testo nelle mappe mentali ripristinato", html: `      <ul>
+        <li><strong>Pannello Trascina subito raggiungibile</strong>: aggiunto il pulsante rapido <strong>🧲 Trascina</strong> direttamente nella barra in alto del lettore PDF (con contatore delle bozze) e rese visibili tutte e 6 le schede del pannello laterale andando a capo, così <em>Trascina</em> non resta più tagliata fuori a destra.</li>
+        <li><strong>Trascinamento testo dal PDF alle Mappe (e a Trascina) corretto</strong>: ampliata la tolleranza di <code>inSelection</code> anche sugli spazi tra parole selezionate (prima cliccando uno spazio la selezione spariva invece di partire il trascinamento), con evidenziazione del nodo bersaglio nella mappa e aggiunta diretta al nodo su cui rilasci (anche tra finestra principale e <em>Affianca</em>).</li>
+        <li><strong>“Alla mappa” anche dalle Sezioni</strong>: nella barra di selezione di <em>Leggi</em> compare ora <strong>Alla mappa</strong> (oltre che nel PDF), così puoi inviare testo nella mappa aperta con 1 tocco anche su tablet/S Pen.</li>
+      </ul>` },
   { v: "4.55", title: "test di ricostruzione delle mappe mentali (riordina e ricollega i rami a memoria)", html: `      <ul>
         <li><strong>🧩 Ricostruisci la mappa (nella scheda Mappe e in 🎯 Allenamento)</strong>: toglie i rami dalla mappa e li mescola nel banco per ricostruirla a memoria — ideale per vie nervose, classificazioni e cascate fisiopatologiche.</li>
         <li><strong>Due modalità + filtro per singolo ramo</strong>: scegli tra <strong>Con scheletro</strong> (riempi gli slot <code>?</code> guidati) e <strong>Da zero (libera)</strong> (parti solo dal titolo, ricollega ogni ramo al genitore giusto e riordina i fratelli con <code>↑ / ↓</code>). Puoi esercitarti su tutta la mappa, su un singolo ramo principale o solo sui primi due livelli, sia toccando (S Pen / tablet) sia trascinando (PC).</li>

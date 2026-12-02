@@ -5187,6 +5187,7 @@ function readingToolsHtml() {
       ${HL_COLORS.map(c => `<button type="button" class="rt-dot hl-${c.key} ul-${c.key}" data-rt-col="${c.key}" data-rt="${c.key}" title="${esc(hlColTip(c, 'Evidenzia'))}" aria-label="${esc(c.name)}"></button>`).join('')}
     </span>
     <button type="button" class="rt-btn" data-rt="none" title="Togli evidenziatura e sottolineatura" aria-label="Togli evidenziatura e sottolineatura">✕</button>
+    <button type="button" class="rt-btn" data-rt="map" title="Aggiunge questo testo come nodo nella mappa aperta (in Affianca o nella sezione)">Alla mappa</button>
     <button type="button" class="rt-btn" data-rt="gloss" title="Aggiungi al glossario">Glossario</button>
     <button type="button" class="rt-btn" data-rt="clin" title="Crea una nota clinica">Nota clinica</button>
     <button type="button" class="rt-btn rt-card" data-rt="card">Flashcard</button>`;
@@ -5592,7 +5593,7 @@ function setupReadingTools(container, sec) {
     const c = cur || pieces[pieces.length - 1];
     if (!c) return;
     document.getSelection()?.removeAllRanges();
-    if (pieces.length > 1 && !['gloss', 'clin', 'move', 'edit', 'card'].includes(kind)) {
+    if (pieces.length > 1 && !['gloss', 'clin', 'move', 'edit', 'card', 'map'].includes(kind)) {
       // tutte le parti in un colpo, dalla più in fondo, così le posizioni prima non cambiano
       const rs = [];
       let lost = 0;
@@ -5624,6 +5625,33 @@ function setupReadingTools(container, sec) {
       return;
     }
     if (pieces.length > 1 && (kind === 'card' || kind === 'clin')) c.listText = pieces.map(p => p.listText || `- ${p.text}`).join('\n');
+    if (kind === 'map') {
+      const findMap = () => {
+        if (EMBED) {
+          try { const t = parent.MapTarget?.get(); if (t) return t; } catch { /* cross */ }
+          return MapTarget.get();
+        }
+        const local = MapTarget.get();
+        if (local) return local;
+        try { return Split.frame?.contentWindow?.MapTarget?.get() || null; } catch { return null; }
+      };
+      let tgt = findMap();
+      if (!tgt) {
+        if (EMBED) {
+          try { parent.postMessage({ nbEmbed: 'nav', hash: `#/sec/${sec.id}/map` }, location.origin); } catch { /* niente */ }
+          for (let i = 0; i < 20 && !tgt; i++) { await sleep(120); tgt = findMap(); }
+        } else {
+          await Split.show({ kind: 'map', id: sec.id });
+          for (let i = 0; i < 25 && !tgt; i++) { await sleep(120); tgt = findMap(); }
+        }
+        if (!tgt) { toast('Mappa aperta: riprova a mandare il testo appena carica'); return; }
+      }
+      const list = pieces.length ? pieces : [c];
+      let r = null;
+      for (const p of list) r = tgt.add(p.text.replace(/\s+/g, ' ').trim());
+      if (r) toast(`${list.length > 1 ? `${list.length} nodi` : 'Nuovo nodo'} nella mappa “${String(r.map).slice(0, 40)}”, sotto “${String(r.parent).slice(0, 40)}”`);
+      return;
+    }
     if (kind === 'gloss') {
       if (await glossarySheet(null, { term: c.text.slice(0, 80), nbId: sec.notebookId })) { const y = window.scrollY; route(); window.scrollTo(0, y); }
       return;
@@ -7892,32 +7920,34 @@ function modeMap(sec, body) {
 
   // v3.73: il testo che arriva dal PDF diventa un nodo
   const inTree = (n, x) => n === x || (n.c || []).some(k => inTree(k, x));
+  const addTextNode = (text, note = '', targetNode = null) => {
+    let c = cur();
+    if (!c) {
+      const name = sec.title;
+      const rec = { id: uid(), name, sheets: [{ title: name, root: { t: name } }], created: Date.now(), edited: Date.now() };
+      sec.maps = [...mapsOf(sec), rec];
+      maps = sec.maps; mi = maps.length - 1; si = 0;
+      c = cur();
+      S().mapLast = rec.id;
+    }
+    snap();
+    const parent = (targetNode && inTree(c.sheet.root, targetNode))
+      ? targetNode
+      : (selNode && inTree(c.sheet.root, selNode) ? selNode : c.sheet.root);
+    const node = { t: String(text) };
+    if (note) node.n = note;
+    parent.c = [...(parent.c || []), node];
+    collapsed.delete(parent);
+    if (!edit) { edit = true; selNode = parent; }
+    touched();
+    draw();
+    setTimeout(() => { const k = pathOf(c.sheet.root, node); const el = k && $(`[data-mkey="${k}"]`, body); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, 40);
+    return { map: c.m.name, parent: parent.t };
+  };
   MapTarget.set({
     secId: sec.id,
     alive: () => body.isConnected,
-    add(text, note = '') {
-      let c = cur();
-      if (!c) {
-        const name = sec.title;
-        const rec = { id: uid(), name, sheets: [{ title: name, root: { t: name } }], created: Date.now(), edited: Date.now() };
-        sec.maps = [...mapsOf(sec), rec];
-        maps = sec.maps; mi = maps.length - 1; si = 0;
-        c = cur();
-        S().mapLast = rec.id;
-      }
-      snap();
-      const parent = selNode && inTree(c.sheet.root, selNode) ? selNode : c.sheet.root;
-      const node = { t: String(text) };
-      if (note) node.n = note;
-      parent.c = [...(parent.c || []), node];
-      collapsed.delete(parent);
-      if (!edit) { edit = true; selNode = parent; }
-      touched();
-      draw();
-      // la mappa resta dov’era; se il nodo nuovo non si vede, lo porto in vista
-      setTimeout(() => { const k = pathOf(c.sheet.root, node); const el = k && $(`[data-mkey="${k}"]`, body); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, 40);
-      return { map: c.m.name, parent: parent.t };
-    }
+    add: (text, note = '') => addTextNode(text, note)
   });
   const draw = () => {
     maps = mapsOf(sec);
@@ -8656,16 +8686,38 @@ function modeMap(sec, body) {
     }
   });
   const flushSave = () => { if (saveT) { clearTimeout(saveT); saveT = 0; saveSection(sec); } };
-  // al computer: trascina del testo (dal PDF o da altrove) su un nodo
-  body.addEventListener('dragover', e => { if (e.dataTransfer && [...e.dataTransfer.types].includes('text/plain')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+  // Trascina del testo (dal PDF, da una sezione o da altrove) direttamente su un nodo o sulla mappa
+  const clearTextDrop = () => {
+    $('.map-box', body)?.classList.remove('drop-on');
+    $$('.mn.drop, .ml-row.drop', body).forEach(x => x.classList.remove('drop'));
+  };
+  const hasTextDrag = dt => !!(dt && ([...(dt.types || [])].includes('text/plain') || [...(dt.types || [])].includes('text/html')));
+  body.addEventListener('dragover', e => {
+    if (!hasTextDrag(e.dataTransfer)) return;
+    // Se stai trascinando dentro un nodo modificabile contenteditable, lascia fare al browser
+    if (e.target.closest && e.target.closest('[contenteditable="true"]')) return;
+    e.preventDefault();
+    try { e.dataTransfer.dropEffect = 'copy'; } catch { /* niente */ }
+    $('.map-box', body)?.classList.add('drop-on');
+    const hit = e.target.closest && e.target.closest('g.mn[data-mkey], .ml-row');
+    $$('.mn.drop, .ml-row.drop', body).forEach(x => { if (x !== hit) x.classList.remove('drop'); });
+    if (hit) hit.classList.add('drop');
+  });
+  body.addEventListener('dragleave', e => {
+    if (!e.relatedTarget || !body.contains(e.relatedTarget)) clearTextDrop();
+  });
   body.addEventListener('drop', e => {
-    const t = e.dataTransfer && e.dataTransfer.getData('text/plain');
-    if (!t || !t.trim()) return;
+    clearTextDrop();
+    if (e.target.closest && e.target.closest('[contenteditable="true"]')) return;
+    const raw = (e.dataTransfer && (e.dataTransfer.getData('text/plain') || e.dataTransfer.getData('text'))) || '';
+    const txt = raw.replace(/\s+/g, ' ').trim();
+    if (!txt) return;
     e.preventDefault();
     const c = cur();
-    const k = e.target.closest && e.target.closest('[data-mkey]');
-    if (c && k) { const n = findNode(c.sheet, k.dataset.mkey); if (n) { selNode = n; edit = true; } }
-    const r = MapTarget.get()?.add(t.replace(/\s+/g, ' ').trim());
+    const kEl = e.target.closest && (e.target.closest('[data-mkey]') || e.target.closest('.ml-row')?.querySelector('[data-mkey]'));
+    const targetNode = (c && kEl) ? findNode(c.sheet, kEl.dataset.mkey) : null;
+    if (targetNode) { selNode = targetNode; edit = true; }
+    const r = addTextNode(txt, '', targetNode);
     if (r) toast(`Nuovo nodo sotto “${String(r.parent).slice(0, 40)}”`);
   });
   draw();
