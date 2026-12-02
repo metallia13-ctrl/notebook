@@ -487,29 +487,47 @@ function viewPdf(id, pageParam, modeParam = '') {
   };
 
   // ---------- selezione del testo
-  const readSelection = () => {
-    const sel = document.getSelection();
-    if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
-    const range = sel.getRangeAt(0);
+  const rectsFromRange = range => {
+    if (!range || range.collapsed) return null;
     if (!pagesEl.contains(range.commonAncestorContainer)) return null;
-    const text = sel.toString().replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
+    const text = range.toString().replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
     if (!text) return null;
-    const pgs = $$('.pdf-page.ready', pagesEl).filter(p => range.intersectsNode(p)).map(p => ({ n: +p.dataset.p, r: p.getBoundingClientRect() }));
+    const pgs = $$('.pdf-page.ready', pagesEl).filter(p => { try { return range.intersectsNode(p); } catch { return false; } }).map(p => ({ n: +p.dataset.p, r: p.getBoundingClientRect() }));
     const byPage = new Map();
     for (const cr of range.getClientRects()) {
       if (cr.width < 1 || cr.height < 2) continue;
       const cx = cr.left + cr.width / 2;
       const cy = cr.top + cr.height / 2;
-      const pg = pgs.find(({ r }) => cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom);
+      const pg = pgs.find(({ r }) => cx >= r.left - 4 && cx <= r.right + 4 && cy >= r.top - 4 && cy <= r.bottom + 4);
       if (!pg) continue;
       const sz = sizeOf(pg.n);
       const k = sz.width / pg.r.width;
       if (!byPage.has(pg.n)) byPage.set(pg.n, []);
-      byPage.get(pg.n).push([(cr.left - pg.r.left) * k, (cr.top - pg.r.top) * k, cr.width * k, cr.height * k]);
+      byPage.get(pg.n).push([Math.max(0, (cr.left - pg.r.left) * k), Math.max(0, (cr.top - pg.r.top) * k), cr.width * k, cr.height * k]);
     }
     if (!byPage.size) return null;
     for (const [n, list] of byPage) byPage.set(n, mergeRects(list));
     return { text, byPage, firstPage: Math.min(...byPage.keys()) };
+  };
+  const selectionFromEndpoints = (a, f) => {
+    if (!a || !f || !a.node || !f.node || !a.node.isConnected || !f.node.isConnected) return null;
+    try {
+      const r1 = document.createRange();
+      const r2 = document.createRange();
+      r1.setStart(a.node, Math.min(a.offset, (a.node.nodeValue || '').length));
+      r2.setStart(f.node, Math.min(f.offset, (f.node.nodeValue || '').length));
+      const fwd = r1.compareBoundaryPoints(Range.START_TO_START, r2) <= 0;
+      const [s, e] = fwd ? [a, f] : [f, a];
+      const range = document.createRange();
+      range.setStart(s.node, Math.min(s.offset, (s.node.nodeValue || '').length));
+      range.setEnd(e.node, Math.min(e.offset, (e.node.nodeValue || '').length));
+      return rectsFromRange(range);
+    } catch { return null; }
+  };
+  const readSelection = () => {
+    const sel = document.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+    return rectsFromRange(sel.getRangeAt(0));
   };
   const selHtml = () => `
     ${PDF_COLORS.map(([k, , , n]) => `<button type="button" class="rt-dot pdf-hl-dot" data-ps="hl" data-c="${k}" style="--dot:${pdfCol(k)}" aria-label="Evidenzia in ${n.toLowerCase()}" title="Evidenzia in ${n.toLowerCase()}"></button>`).join('')}
@@ -831,15 +849,35 @@ function viewPdf(id, pageParam, modeParam = '') {
     $$('[data-shape]', opts).forEach(b => b.classList.toggle('on', b.dataset.shape === R.shape));
     if (t !== 'select') bar.hidden = true;
     if (!textTool && t !== 'select') document.getSelection()?.removeAllRanges();
+    // Se avevi già selezionato del testo e tocchi Evidenzia / Sottolinea / Barra, lo applica subito
+    if (textTool) {
+      const curSel = readSelection();
+      if (curSel) {
+        addAnnots(newAnnotsFromSel(curSel, t, R.color));
+        document.getSelection()?.removeAllRanges();
+      }
+    }
   };
   // evidenziatore, sottolineatura e barrato: si applicano appena finisci di selezionare
   let textToolTimer = null;
-  const applyTextTool = () => {
-    if (!['hl', 'ul', 'st'].includes(R.tool)) return;
-    const s = readSelection();
-    if (!s) return;
-    addAnnots(newAnnotsFromSel(s, R.tool, R.color));
-    document.getSelection()?.removeAllRanges();
+  const applyTextTool = (fallbackEndpoints = null, fallbackDrag = null) => {
+    if (!['hl', 'ul', 'st'].includes(R.tool)) return false;
+    const s = readSelection() || (fallbackEndpoints ? selectionFromEndpoints(fallbackEndpoints.a, fallbackEndpoints.f) : null);
+    if (s) {
+      addAnnots(newAnnotsFromSel(s, R.tool, R.color));
+      document.getSelection()?.removeAllRanges();
+      return true;
+    }
+    // Fallback su PDF ibridi / OCR incompleti: se hai trascinato chiaramente ma non c'è selezione valida, crea la fascia/riga libera
+    if (fallbackDrag && fallbackDrag.el && fallbackDrag.el.isConnected) {
+      const box = areaBoxOf(fallbackDrag.el, fallbackDrag.p0, fallbackDrag.p1, R.tool);
+      const sc = R.scale || 1;
+      if (box && box[2] * sc > 8) {
+        addAnnots([{ id: uid(), type: R.tool, color: R.color, page: +fallbackDrag.el.dataset.p, rects: [box], text: '', created: Date.now() }]);
+        return true;
+      }
+    }
+    return false;
   };
   // v3.45: con il mouse evidenzia appena rilasci; con la penna quando la alzi dopo aver
   // trascinato; col dito (pressione lunga e maniglie) non evidenzia più da solo a metà:
@@ -857,19 +895,28 @@ function viewPdf(id, pageParam, modeParam = '') {
     const r = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
     return r ? { node: r.startContainer, offset: r.startOffset } : null;
   };
+  const textNodesOf = layer => {
+    const out = [];
+    if (!layer) return out;
+    const tw = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = tw.nextNode())) {
+      if (n.nodeValue && n.nodeValue.trim()) out.push(n);
+    }
+    return out;
+  };
   const textPos = (layer, x, y) => {
+    if (!layer) return null;
     const hit = document.elementFromPoint(x, y);
-    const sp = hit && hit.closest ? hit.closest('.textLayer span') : null;
+    const sp = hit && hit.closest ? hit.closest('.textLayer span, .textLayer mark') : null;
     if (sp && layer.contains(sp)) {
       const c = caretAt(x, y);
-      if (c && c.node.nodeType === 3 && sp.contains(c.node)) return c;
+      if (c && c.node.nodeType === 3 && layer.contains(c.node)) return c;
     }
     let best = null, bd = Infinity;
-    for (const s of layer.querySelectorAll('span')) {
-      const t = s.firstChild;
-      if (!t || t.nodeType !== 3 || !t.nodeValue.trim()) continue;
-      const r = s.getBoundingClientRect();
-      if (!r.width || !r.height) continue;
+    for (const t of textNodesOf(layer)) {
+      const r = t.parentElement?.getBoundingClientRect();
+      if (!r || !r.width || !r.height) continue;
       const dy = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
       const dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
       const d = dy * 3 + dx;
@@ -880,7 +927,10 @@ function viewPdf(id, pageParam, modeParam = '') {
     if (x <= r.left) return { node: t, offset: 0 };
     if (x >= r.right) return { node: t, offset: t.nodeValue.length };
     const c = caretAt(x, r.top + r.height / 2);
-    return c && c.node === t ? c : { node: t, offset: t.nodeValue.length };
+    if (c && c.node === t) return c;
+    // Stima proporzionale del carattere se caretAt non risponde (es. Android)
+    const frac = Math.max(0, Math.min(1, (x - r.left) / Math.max(1, r.width)));
+    return { node: t, offset: Math.round(frac * t.nodeValue.length) };
   };
   const layerAt = (x, y, fallback) => {
     const el = document.elementFromPoint(x, y);
@@ -914,13 +964,11 @@ function viewPdf(id, pageParam, modeParam = '') {
   const hasNearbyText = (layer, x, y, padX = 18, padY = 14) => {
     if (!layer) return false;
     const hit = document.elementFromPoint(x, y);
-    const sp = hit && hit.closest ? hit.closest('.textLayer span') : null;
+    const sp = hit && hit.closest ? hit.closest('.textLayer span, .textLayer mark') : null;
     if (sp && layer.contains(sp) && String(sp.textContent || '').trim()) return true;
-    for (const s of layer.querySelectorAll('span')) {
-      const t = s.firstChild;
-      if (!t || t.nodeType !== 3 || !t.nodeValue.trim()) continue;
-      const r = s.getBoundingClientRect();
-      if (!r.width || !r.height) continue;
+    for (const t of textNodesOf(layer)) {
+      const r = t.parentElement?.getBoundingClientRect();
+      if (!r || !r.width || !r.height) continue;
       if (x >= r.left - padX && x <= r.right + padX && y >= r.top - padY && y <= r.bottom + padY) return true;
     }
     return false;
@@ -941,11 +989,13 @@ function viewPdf(id, pageParam, modeParam = '') {
     const a = e.shiftKey && sel.rangeCount ? { node: sel.anchorNode, offset: sel.anchorOffset } : textPos(layer, e.clientX, e.clientY);
     if (!a) return;
     e.preventDefault();
-    ps = { id: e.pointerId, type: e.pointerType, layer, a, x: e.clientX, y: e.clientY, t: Date.now(), moved: !!e.shiftKey };
+    ps = { id: e.pointerId, type: e.pointerType, el, p0: pointInPage(el, e), layer, a, f: null, x: e.clientX, y: e.clientY, t: Date.now(), moved: !!e.shiftKey };
     penDown = e.pointerType === 'pen';
     penNative = false;
-    if (e.shiftKey) { const f = textPos(layer, e.clientX, e.clientY); if (f) sel.setBaseAndExtent(a.node, a.offset, f.node, f.offset); }
-    else sel.removeAllRanges();
+    if (e.shiftKey) {
+      const f = textPos(layer, e.clientX, e.clientY);
+      if (f) { ps.f = f; try { sel.setBaseAndExtent(a.node, a.offset, f.node, f.offset); } catch { /* ignora */ } }
+    } else sel.removeAllRanges();
   });
   const onPsMove = e => {
     if (!ps || e.pointerId !== ps.id) return;
@@ -957,7 +1007,10 @@ function viewPdf(id, pageParam, modeParam = '') {
     else if (e.clientY < sr.top + 36) scroller.scrollTop -= 14;
     const layer = layerAt(e.clientX, e.clientY, ps.layer);
     const f = textPos(layer, e.clientX, e.clientY);
-    if (f) document.getSelection().setBaseAndExtent(ps.a.node, ps.a.offset, f.node, f.offset);
+    if (f) {
+      ps.f = f;
+      try { document.getSelection().setBaseAndExtent(ps.a.node, ps.a.offset, f.node, f.offset); } catch { /* ignora */ }
+    }
   };
   window.addEventListener('pointermove', onPsMove);
   addCleanup(() => window.removeEventListener('pointermove', onPsMove));
@@ -1003,9 +1056,13 @@ function viewPdf(id, pageParam, modeParam = '') {
       if (t && pagesEl.contains(t)) t.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: e.clientX, clientY: e.clientY, view: window }));
     }
     stylusTaken = false;
-    // mouse e penna: gli strumenti del testo partono appena alzi, dopo aver trascinato
-    if (cur.moved && cur.type === 'mouse') { clearTimeout(textToolTimer); textToolTimer = setTimeout(applyTextTool, 30); }
-    if (cur.moved && cur.type === 'pen') setTimeout(applyTextTool, 60);
+    // mouse e penna: gli strumenti del testo partono subito con fallback sui punti esatti (mai persi)
+    if (cur.moved && ['hl', 'ul', 'st'].includes(R.tool)) {
+      clearTimeout(textToolTimer);
+      const endpoints = cur.f ? { a: cur.a, f: cur.f } : null;
+      const dragBox = cur.el ? { el: cur.el, p0: cur.p0, p1: pointInPage(cur.el, e) } : null;
+      applyTextTool(endpoints, dragBox);
+    }
   };
   const onPsCancel = e => {
     if (!ps || e.pointerId !== ps.id) return;
@@ -1145,7 +1202,7 @@ function viewPdf(id, pageParam, modeParam = '') {
       path.setAttribute('d', inkPath(ink.pts));
     }
   });
-  pagesEl.addEventListener('pointermove', e => {
+  const onInkMove = e => {
     if (pan && e.pointerId === pan.id) { scroller.scrollBy(pan.x - e.clientX, pan.y - e.clientY); pan.x = e.clientX; pan.y = e.clientY; return; }
     if (!ink || e.pointerId !== ink.id) return;
     if (ink.eraser) { eraseAt(e); return; }
@@ -1183,7 +1240,7 @@ function viewPdf(id, pageParam, modeParam = '') {
       if (Math.hypot(p[0] - l[0], p[1] - l[1]) > 0.7) ink.pts.push(p);
     }
     ink.path.setAttribute('d', inkPath(ink.pts));
-  });
+  };
   const endInk = e => {
     if (pan && e.pointerId === pan.id) { pan = null; return; }
     if (!ink || e.pointerId !== ink.id) return;
@@ -1215,8 +1272,10 @@ function viewPdf(id, pageParam, modeParam = '') {
     cur.path.remove();
     addAnnots([{ id: uid(), type: 'ink', page: +cur.el.dataset.p, color: R.ink, w: inkWNow(), ...(R.inkW >= 6 ? { m: 1 } : {}), pts: cur.pts, created: Date.now() }]);
   };
-  pagesEl.addEventListener('pointerup', endInk);
-  pagesEl.addEventListener('pointercancel', endInk);
+  window.addEventListener('pointermove', onInkMove);
+  window.addEventListener('pointerup', endInk);
+  window.addEventListener('pointercancel', endInk);
+  addCleanup(() => { window.removeEventListener('pointermove', onInkMove); window.removeEventListener('pointerup', endInk); window.removeEventListener('pointercancel', endInk); });
   pagesEl.addEventListener('contextmenu', e => { if (R.tool === 'pen' || R.tool === 'eraser') e.preventDefault(); });
   twoFingerTap(pagesEl, () => undo(), () => (R.tool === 'pen' || R.tool === 'eraser') && R.penSeen);
   pagesEl.addEventListener('click', async e => {
@@ -2164,11 +2223,21 @@ function viewPdf(id, pageParam, modeParam = '') {
     restoreAnchor(a);
     renderAround();
   };
+  // Non perdere la selezione del testo quando tocchi Evidenzia / Sottolinea / Barra o un colore nella barra in alto
+  app.addEventListener('pointerdown', e => {
+    if (e.target.closest('button[data-tool="hl"], button[data-tool="ul"], button[data-tool="st"], [data-hlc]')) e.preventDefault();
+  });
   app.addEventListener('click', e => {
     const t = e.target.closest('button[data-tool]');
     if (t) { setTool(t.dataset.tool); return; }
     const hlc = e.target.closest('[data-hlc]');
-    if (hlc) { R.color = hlc.dataset.hlc; S().pdfColor = R.color; Settings.save(); $$('[data-hlc]', app).forEach(b => b.classList.toggle('on', b === hlc)); paintLegend(); return; }
+    if (hlc) {
+      R.color = hlc.dataset.hlc; S().pdfColor = R.color; Settings.save();
+      $$('[data-hlc]', app).forEach(b => b.classList.toggle('on', b === hlc));
+      paintLegend();
+      if (['hl', 'ul', 'st'].includes(R.tool)) applyTextTool();
+      return;
+    }
     const shp = e.target.closest('[data-shape]');
     if (shp) { R.shape = shp.dataset.shape; S().pdfShape = R.shape; Settings.save(); $$('[data-shape]', app).forEach(b => b.classList.toggle('on', b === shp)); return; }
     const inkB = e.target.closest('[data-ink]');

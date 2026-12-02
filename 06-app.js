@@ -1609,6 +1609,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.54", title: "fix critico lettore PDF: Evidenzia, Sottolinea e Barra di nuovo funzionanti su tutti i PDF", html: `      <ul>
+        <li><strong>Risolto il blocco di Evidenzia / Sottolinea / Barra con S Pen sui PDF testuali</strong>: rimossa la regola <code>user-select: none</code> che dalla v4.50 si applicava anche alle pagine con testo quando rilevava la S Pen e impediva a Chrome/Android di creare la selezione.</li>
+        <li><strong>Selezione e applicazione ancora più robuste</strong>: aggiunto il calcolo diretto del <code>Range</code> dai punti di trascinamento (con fallback automatico a fascia/riga libera sui PDF ibridi o OCR incompleti), supporto completo a <code>TreeWalker</code> per i livelli di testo con ricerche evidenziate e variabili <code>--scale-round-x/y</code> per <code>pdf.js</code>.</li>
+        <li><strong>Applicazione immediata su testo già selezionato</strong>: se selezioni prima una frase e poi tocchi <em>Evidenzia</em>, <em>Sottolinea</em>, <em>Barra</em> o un colore nella barra in alto, la selezione non sparisce e l’annotazione viene applicata subito.</li>
+      </ul>` },
   { v: "4.53", title: "spostamento rapido delle immagini già presenti (in Leggi, Lightbox e Modifica)", html: `      <ul>
         <li><strong>Sposta in 1 tocco direttamente da Leggi</strong>: su ogni immagine compare il pulsante discreto <strong>↕ Sposta</strong> (presente anche aprendo l’immagine a schermo intero), per spostarla subito in un altro paragrafo (<code>H2/H3/H4</code>), in cima, in fondo, in un nuovo paragrafo oppure <strong>in un’altra sezione</strong> (sempre con <em>Annulla</em>). Puoi anche trascinarla direttamente sopra un paragrafo.</li>
         <li><strong>Blocchi immagine gestibili in Modifica → Anteprima</strong>: le immagini non sono più bloccate nel codice, ma hanno una barra dedicata con <strong>↑</strong>, <strong>↓</strong>, <strong>📑 Paragrafo…</strong>, <strong>✎</strong> (didascalia) e <strong>🗑</strong>, oltre al <strong>trascinamento diretto</strong> sopra o sotto qualsiasi altro blocco con linea azzurra di anteprima.</li>

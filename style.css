@@ -1900,6 +1900,8 @@ html.pdf-open, html.pdf-open body { overflow: hidden; }
   z-index: 2;
   caret-color: CanvasText;
   --min-font-size: 1;
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
   --text-scale-factor: calc(var(--total-scale-factor, var(--scale-factor)) * var(--min-font-size));
   --min-font-size-inv: calc(1 / var(--min-font-size));
 }
@@ -6615,13 +6617,21 @@ u.ul-l { text-decoration-color: #4d7c0f; }
 }
 
 /* =====================================================================
-   v4.50: PDF da app di appunti e scansioni — evidenzia/sottolinea/barra con S Pen
+   v4.50 + v4.54: PDF da app di appunti, scansioni e PDF con testo — S Pen fix
+   NOTA: su pagine con testo (data-text="1") NON si mette mai user-select:none,
+   altrimenti Chrome/Android impedisce la selezione e blocca Evidenzia/Sottolinea!
    ===================================================================== */
-.pdf-app:is([data-tool="hl"], [data-tool="ul"], [data-tool="st"]) .pdf-page[data-text="0"],
-.pdf-app.pen-seen:is([data-tool="hl"], [data-tool="ul"], [data-tool="st"]) .pdf-page {
+.pdf-app:is([data-tool="hl"], [data-tool="ul"], [data-tool="st"]) .pdf-page[data-text="0"] {
   touch-action: none;
   -webkit-user-select: none;
   user-select: none;
+}
+.pdf-app.pen-seen:is([data-tool="hl"], [data-tool="ul"], [data-tool="st"]) .pdf-page {
+  touch-action: none;
+}
+.pdf-app:is([data-tool="select"], [data-tool="hl"], [data-tool="ul"], [data-tool="st"]) .pdf-page[data-text="1"] .textLayer {
+  -webkit-user-select: text;
+  user-select: text;
 }
 .pdf-app:is([data-tool="hl"], [data-tool="ul"], [data-tool="st"]) .pdf-page[data-text="0"] {
   cursor: crosshair;
