@@ -8003,7 +8003,7 @@ function modeMap(sec, body) {
         <button type="button" class="btn sm ghost" data-me="undo" ${undo.length ? '' : 'disabled'} title="Annulla (Ctrl+Z)">Annulla</button>
       </div>` : ''}
       <p class="hint map-hint">${edit
-        ? (view === 'list' ? 'Scrivi direttamente sui nodi. Invio aggiunge un nodo accanto, Tab lo mette dentro quello sopra, Maiusc+Tab lo porta fuori, Canc su un nodo vuoto lo elimina.' : 'Tocca un nodo per sceglierlo e due volte per rinominarlo; trascinalo su un altro nodo per spostarlo lì dentro (sul telefono tieni premuto prima di trascinare).')
+        ? (view === 'list' ? 'Scrivi direttamente sui nodi. Invio crea un nuovo ramo allo stesso livello (spostando il testo dopo il cursore), Tab lo mette dentro quello sopra, Maiusc+Tab lo porta fuori, Canc su un nodo vuoto lo elimina.' : 'Tocca un nodo per sceglierlo e due volte per rinominarlo; trascinalo su un altro nodo per spostarlo lì dentro (sul telefono tieni premuto prima di trascinare).')
         : quiz ? 'Prova a ricordare ogni ramo, poi toccalo per scoprirlo; toccalo di nuovo per coprirlo.' : view === 'map' ? 'Tocca un nodo per chiudere o aprire i suoi rami; il pallino indica una nota. Zoom con due dita, Ctrl + rotellina o i pulsanti.' : 'Tocca la freccetta per chiudere o aprire un ramo.'}</p>
       ${quiz && rateFor && findNode(sheet, rateFor) ? `<div class="mp-rate" role="group" aria-label="Com’è andata">
         <span>Com’è andata con <b>${esc(findNode(sheet, rateFor).t)}</b>?</span>
@@ -8292,7 +8292,8 @@ function modeMap(sec, body) {
       el.focus();
       const r = document.createRange();
       r.selectNodeContents(el);
-      if (atEnd) r.collapse(false);
+      if (atEnd === 'start') r.collapse(true);
+      else if (atEnd) r.collapse(false);
       const s = getSelection();
       s.removeAllRanges();
       s.addRange(r);
@@ -8511,9 +8512,140 @@ function modeMap(sec, body) {
     if (selNode !== n) { selNode = n; $$('.ml-row.sel', body).forEach(r => r.classList.remove('sel')); t.closest('.ml-row').classList.add('sel'); }
     textSnapFor = null;
   });
+  // v4.57: andando a capo con Invio nell’outliner, il testo dopo il cursore va in un nuovo ramo allo stesso livello
+  const splitListNodeWithParts = (el, beforeHtml, afterHtml) => {
+    if (!el || !el.isConnected) return false;
+    const c = cur();
+    if (!c) return false;
+    const n = findNode(c.sheet, el.dataset.mkey);
+    if (!n) return false;
+    const root = c.sheet.root;
+    const p = parentOf(root, n);
+    snap();
+    textSnapFor = null;
+    setNodeRich(n, beforeHtml);
+    const k = { t: '' };
+    setNodeRich(k, afterHtml);
+    if (!p) {
+      // Nodo centrale (radice): il nuovo ramo diventa il primo figlio
+      (n.c || (n.c = [])).unshift(k);
+      collapsed.delete(n);
+    } else {
+      // Nuovo ramo allo stesso livello, subito accanto a quello precedente
+      p.c.splice(p.c.indexOf(n) + 1, 0, k);
+    }
+    selNode = k;
+    touched();
+    draw();
+    focusSel('start');
+    return true;
+  };
+  const splitListNodeAtCaret = el => {
+    if (!el || !el.isConnected) return false;
+    let beforeHtml = el.innerHTML;
+    let afterHtml = '';
+    const sel = document.getSelection();
+    if (sel && sel.rangeCount) {
+      const r = sel.getRangeAt(0);
+      if (el.contains(r.startContainer) && el.contains(r.endContainer)) {
+        const rBefore = document.createRange();
+        rBefore.selectNodeContents(el);
+        rBefore.setEnd(r.startContainer, r.startOffset);
+        const dBefore = document.createElement('div');
+        dBefore.appendChild(rBefore.cloneContents());
+        beforeHtml = dBefore.innerHTML;
+
+        const rAfter = document.createRange();
+        rAfter.selectNodeContents(el);
+        rAfter.setStart(r.endContainer, r.endOffset);
+        const dAfter = document.createElement('div');
+        dAfter.appendChild(rAfter.cloneContents());
+        afterHtml = dAfter.innerHTML;
+      }
+    }
+    return splitListNodeWithParts(el, beforeHtml, afterHtml);
+  };
+  // Fallback per tastiere Android/tablet (IME) che inseriscono <br>, <div>, <p> o \n senza passare da keydown/beforeinput
+  const splitListNodeOnBreak = el => {
+    if (!el || !el.isConnected) return false;
+    const tmp = document.createElement('div');
+    tmp.innerHTML = el.innerHTML;
+    const br = tmp.querySelector('br');
+    let beforeHtml = null, afterHtml = null;
+    if (br) {
+      const r1 = document.createRange();
+      r1.selectNodeContents(tmp);
+      r1.setEndBefore(br);
+      const d1 = document.createElement('div');
+      d1.appendChild(r1.cloneContents());
+      beforeHtml = d1.innerHTML;
+
+      const r2 = document.createRange();
+      r2.selectNodeContents(tmp);
+      r2.setStartAfter(br);
+      const d2 = document.createElement('div');
+      d2.appendChild(r2.cloneContents());
+      afterHtml = d2.innerHTML;
+    } else {
+      const blk = tmp.querySelector('div, p');
+      if (blk) {
+        const kids = [...tmp.childNodes];
+        const idx = kids.findIndex(ch => ch === blk || (ch.nodeType === 1 && ch.contains(blk)));
+        if (idx > 0) {
+          const d1 = document.createElement('div'), d2 = document.createElement('div');
+          kids.slice(0, idx).forEach(ch => d1.appendChild(ch.cloneNode(true)));
+          kids.slice(idx).forEach(ch => d2.appendChild(ch.cloneNode(true)));
+          beforeHtml = d1.innerHTML;
+          afterHtml = d2.innerHTML;
+        } else if (kids.length > 1) {
+          const d1 = document.createElement('div'), d2 = document.createElement('div');
+          d1.appendChild(kids[0].cloneNode(true));
+          kids.slice(1).forEach(ch => d2.appendChild(ch.cloneNode(true)));
+          beforeHtml = d1.innerHTML;
+          afterHtml = d2.innerHTML;
+        }
+      } else if (tmp.textContent.includes('\n')) {
+        const tw = document.createTreeWalker(tmp, NodeFilter.SHOW_TEXT);
+        let tn;
+        while ((tn = tw.nextNode())) {
+          const pos = tn.nodeValue.indexOf('\n');
+          if (pos >= 0) {
+            const r1 = document.createRange();
+            r1.selectNodeContents(tmp);
+            r1.setEnd(tn, pos);
+            const d1 = document.createElement('div');
+            d1.appendChild(r1.cloneContents());
+            beforeHtml = d1.innerHTML;
+
+            const r2 = document.createRange();
+            r2.selectNodeContents(tmp);
+            r2.setStart(tn, pos + 1);
+            const d2 = document.createElement('div');
+            d2.appendChild(r2.cloneContents());
+            afterHtml = d2.innerHTML;
+            break;
+          }
+        }
+      }
+    }
+    if (beforeHtml === null) return false;
+    return splitListNodeWithParts(el, beforeHtml, afterHtml || '');
+  };
+
+  body.addEventListener('beforeinput', e => {
+    if (!edit) return;
+    if (e.inputType !== 'insertParagraph' && e.inputType !== 'insertLineBreak') return;
+    const t = e.target.closest('.ml-t[contenteditable]');
+    if (!t) return;
+    e.preventDefault();
+    splitListNodeAtCaret(t);
+  });
   body.addEventListener('input', e => {
     const t = e.target.closest('.ml-t[contenteditable]');
     if (!t) return;
+    if (edit && (t.querySelector('br, div, p') || t.textContent.includes('\n'))) {
+      if (splitListNodeOnBreak(t)) return;
+    }
     const c = cur();
     const n = c && findNode(c.sheet, t.dataset.mkey);
     if (!n) return;
@@ -8531,7 +8663,7 @@ function modeMap(sec, body) {
     if (edit && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); op('undo'); return; }
     const t = e.target.closest('.ml-t[contenteditable]');
     if (t && edit) {
-      if (e.key === 'Enter') { e.preventDefault(); op('sib'); return; }
+      if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); splitListNodeAtCaret(t); return; }
       if (e.key === 'Tab') { e.preventDefault(); op(e.shiftKey ? 'out' : 'in'); return; }
       if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); op(e.key === 'ArrowUp' ? 'up' : 'down'); return; }
       if ((e.key === 'Backspace' || e.key === 'Delete') && !t.textContent.trim()) { e.preventDefault(); op('del'); return; }

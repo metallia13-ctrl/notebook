@@ -1609,6 +1609,9 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.57", title: "outliner delle mappe: Invio sposta il testo dopo il cursore in un nuovo ramo allo stesso livello", html: `      <ul>
+        <li><strong>Invio nell’outliner delle mappe (vista Elenco)</strong>: premendo <strong>Invio</strong> sia a fine riga sia in mezzo a una frase (su PC e su tastiere Android/tablet), il testo dopo il cursore viene spostato automaticamente in un <strong>nuovo ramo fratello allo stesso livello</strong>, conservando grassetti, corsivi, sottolineature e colori e posizionando il cursore all’inizio del nuovo ramo.</li>
+      </ul>` },
   { v: "4.56", title: "Trascina subito visibile nel PDF e trascinamento testo nelle mappe mentali ripristinato", html: `      <ul>
         <li><strong>Pannello Trascina subito raggiungibile</strong>: aggiunto il pulsante rapido <strong>🧲 Trascina</strong> direttamente nella barra in alto del lettore PDF (con contatore delle bozze) e rese visibili tutte e 6 le schede del pannello laterale andando a capo, così <em>Trascina</em> non resta più tagliata fuori a destra.</li>
         <li><strong>Trascinamento testo dal PDF alle Mappe (e a Trascina) corretto</strong>: ampliata la tolleranza di <code>inSelection</code> anche sugli spazi tra parole selezionate (prima cliccando uno spazio la selezione spariva invece di partire il trascinamento), con evidenziazione del nodo bersaglio nella mappa e aggiunta diretta al nodo su cui rilasci (anche tra finestra principale e <em>Affianca</em>).</li>
