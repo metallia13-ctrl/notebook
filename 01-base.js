@@ -10,7 +10,7 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '4.57';
+const APP_VERSION = '4.58';
 
 // v4.01: Safari (iPad e iPhone) non sa ancora leggere un ReadableStream con “for await”.
 // Il lettore PDF lo usa per prendere il testo delle pagine: senza questo, su iPad il testo
@@ -2137,6 +2137,10 @@ function sectionRow(s, { showNb = false, review = false } = {}) {
   if (hm) bits.push(`${hm} ${hm === 1 ? 'mappa HTML' : 'mappe HTML'}`);
   if (s.needsFormat) bits.push('da formattare');
   if (s.incomplete) bits.push('⚠ incompleta');
+  if (s.paraStates && typeof s.paraStates === 'object') {
+    const stN = Object.values(s.paraStates).filter(v => v === 'study').length;
+    if (stN) bits.push(`📖 ${stN} da studiare`);
+  }
   const href = review ? `#/sec/${s.id}/${defaultMode(s)}` : `#/sec/${s.id}/${openMode(s)}`;
   return `
     <li data-id="${s.id}">

@@ -729,12 +729,17 @@ async function resetSectionReview(sec) {
   const canUndo = !sec.studyhub && !!(sec.srs?.prev || (sec.srs?.history && sec.srs.history.length));
   const hasSrs = !!(sec.studyhub || sec.srs?.due || (sec.srs?.history && sec.srs.history.length));
   const ch = await actionSheet('Gestisci ripasso', [
+    ...(sec.md.trim() ? [{ key: 'paradiff', label: '🏷️ Differenzia paragrafi (Studia / Ripassa)…' }] : []),
     ...(sec.md.trim() ? [{ key: 'addon', label: '✨ Ripasso a parte per nuove aggiunte…' }] : []),
     ...(canUndo ? [{ key: 'undo', label: 'Annulla l’ultimo ripasso' }] : []),
     ...(hasSrs ? [{ key: 'relearn', label: 'Rimetti in primo apprendimento (ripasso domani)' }] : []),
     ...(hasSrs ? [{ key: 'reset', label: 'Togli dal ripasso (torna “Nuova”)', danger: true }] : [])
   ]);
   if (!ch) return;
+  if (ch === 'paradiff') {
+    if (await openParaDiffSheet(sec)) route();
+    return;
+  }
   if (ch === 'addon') {
     if (await openAddonPickerSheet(sec)) route();
     return;
@@ -885,9 +890,12 @@ function setupFolds(article, key) {
     const name = el.textContent.replace(/\s+/g, ' ').trim();
     const short = name.slice(0, 80);
     seen[short] = (seen[short] || 0) + 1;
+    const pnorm = paraKeyNorm(name);
+    seen['p:' + pnorm] = (seen['p:' + pnorm] || 0) + 1;
     const fold = document.createElement('section');
     fold.className = 'fold';
     fold.dataset.fold = `${lvl}:${short}#${seen[short]}`;
+    fold.dataset.pkey = `${lvl}:${pnorm}#${seen['p:' + pnorm]}`;
     el.classList.add('fold-h');
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -949,13 +957,296 @@ function bindFoldAll(btn, api) {
   btn.closest('.mode-body, #view')?.addEventListener('click', e => { if (e.target.closest('.fold-h')) setTimeout(label, 0); });
 }
 
+
+/* =====================================================================
+   v4.58: Differenziazione paragrafi (Corsia Da studiare vs Da ripassare)
+   Se nessun paragrafo è segnato, la sezione funziona esattamente come prima.
+   ===================================================================== */
+function paraKeyNorm(title) {
+  const s = String(title || '')
+    .replace(/\^\[[^\]]*\]/g, '')
+    .replace(/ⓘ/g, '');
+  return foldAccents(stripMarks(stripCloze(s)).replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim()).slice(0, 80);
+}
+const paraStatesOf = sec => (sec && sec.paraStates && typeof sec.paraStates === 'object' ? sec.paraStates : {});
+
+function analyzeSectionParas(sec) {
+  const md = String(sec?.md || '');
+  const { lines, list } = parseMdHeadings(md);
+  const states = paraStatesOf(sec);
+  const seen = {};
+  const items = [];
+  const stack = [];
+  for (let i = 0; i < list.length; i++) {
+    const h = list[i];
+    const norm = paraKeyNorm(h.rawTitle || h.title);
+    seen[norm] = (seen[norm] || 0) + 1;
+    const key = `${h.level}:${norm}#${seen[norm]}`;
+    while (stack.length && items[stack[stack.length - 1]].level >= h.level) stack.pop();
+    const parentIdx = stack.length ? stack[stack.length - 1] : -1;
+    const nextAny = i + 1 < list.length ? list[i + 1].line : lines.length;
+    let hasOwnBody = false;
+    for (let ln = h.line + 1; ln < nextAny; ln++) {
+      if (lines[ln].trim()) { hasOwnBody = true; break; }
+    }
+    const explicit = states[key] === 'study' ? 'study' : '';
+    const effective = explicit || (parentIdx >= 0 ? items[parentIdx].effective : 'review');
+    const item = {
+      idx: i, key, level: h.level, title: h.title, line: h.line, endLine: h.endLine,
+      nextAny, parentIdx, children: [], hasOwnBody, explicit, effective,
+      hasStudyDesc: false, hasReviewDesc: false
+    };
+    items.push(item);
+    if (parentIdx >= 0) items[parentIdx].children.push(i);
+    stack.push(i);
+  }
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    it.hasStudyDesc = it.children.some(c => items[c].effective === 'study' || items[c].hasStudyDesc);
+    it.hasReviewDesc = it.children.some(c => items[c].effective === 'review' || items[c].hasReviewDesc);
+  }
+  const byKey = new Map(items.map(it => [it.key, it]));
+  const studyRoots = items.filter(it => it.effective === 'study' && (it.parentIdx < 0 || items[it.parentIdx].effective !== 'study'));
+  const hasDiff = studyRoots.length > 0;
+  const revSet = new Set();
+  const reviewRoots = [];
+  for (const it of items) {
+    if (it.effective !== 'review') continue;
+    if (revSet.has(it.parentIdx)) continue;
+    if (!it.hasOwnBody && it.hasStudyDesc) continue;
+    revSet.add(it.idx);
+    reviewRoots.push(it);
+  }
+  return { lines, items, byKey, hasDiff, studyRoots, reviewRoots };
+}
+
+function hasParaDiff(sec) {
+  if (!sec || !sec.paraStates || typeof sec.paraStates !== 'object') return false;
+  if (!Object.values(sec.paraStates).some(v => v === 'study')) return false;
+  return analyzeSectionParas(sec).hasDiff;
+}
+
+function extractParaLaneMd(sec, lane = 'all') {
+  if (!sec || lane === 'all') return String(sec?.md || '');
+  const info = analyzeSectionParas(sec);
+  if (!info.hasDiff || !info.items.length) return String(sec.md || '');
+  const { lines, items } = info;
+  const out = [];
+  if (lane === 'review') {
+    const intro = lines.slice(0, items[0].line).join('\n').trim();
+    if (intro) out.push(intro);
+    for (const it of items) {
+      if (it.effective === 'review') {
+        if (!it.hasOwnBody && !it.hasReviewDesc && it.hasStudyDesc) continue;
+        const seg = lines.slice(it.line, it.nextAny).join('\n').trim();
+        if (seg) out.push(seg);
+      } else if (it.hasReviewDesc) {
+        out.push(lines[it.line]);
+      }
+    }
+  } else if (lane === 'study') {
+    const emitted = new Set();
+    for (const it of items) {
+      if (it.effective !== 'study') continue;
+      const ancs = [];
+      let p = it.parentIdx;
+      while (p >= 0) { ancs.push(p); p = items[p].parentIdx; }
+      for (let k = ancs.length - 1; k >= 0; k--) {
+        const a = ancs[k];
+        if (items[a].effective !== 'study' && !emitted.has(a)) {
+          out.push(lines[items[a].line]);
+          emitted.add(a);
+        }
+      }
+      const seg = lines.slice(it.line, it.nextAny).join('\n').trim();
+      if (seg) out.push(seg);
+    }
+  }
+  return out.join('\n\n').trim();
+}
+
+const lanePrefKey = secId => `nb-lane:${secId}`;
+function getSectionLane(sec) {
+  if (!hasParaDiff(sec)) return 'all';
+  try {
+    const v = sessionStorage.getItem(lanePrefKey(sec.id));
+    if (v === 'all' || v === 'review' || v === 'study') return v;
+  } catch { /* niente */ }
+  return 'review';
+}
+function setSectionLane(secId, lane) {
+  try { sessionStorage.setItem(lanePrefKey(secId), lane); } catch { /* niente */ }
+}
+
+async function planStudyLaneAsAddon(sec, { when = 'tomorrow' } = {}) {
+  const info = analyzeSectionParas(sec);
+  if (!info.studyRoots.length) { toast('Nessun paragrafo segnato “Da studiare”'); return null; }
+  const studyMd = extractParaLaneMd(sec, 'study');
+  const studyTitles = info.studyRoots.map(x => x.title);
+  const studyKeys = info.studyRoots.map(x => x.key);
+  const due = when === 'today' ? todayStr() : addDays(todayStr(), 1);
+  const title = `Da studiare · ${studyTitles.slice(0, 2).join(', ')}${studyTitles.length > 2 ? ` (+${studyTitles.length - 2})` : ''}`;
+  sec.addReviews = addReviewsOf(sec).slice();
+  const existing = sec.addReviews.find(a => a.fromStudy);
+  let rec;
+  if (existing) {
+    Object.assign(existing, {
+      title, parts: studyTitles, md: studyMd, fromStudy: true, fromStudyKeys: studyKeys, updated: Date.now()
+    });
+    if (!existing.srs || !existing.srs.due) {
+      existing.srs = { ef: 2.5, interval: when === 'today' ? 0 : 1, reps: 0, due, history: [] };
+    }
+    rec = existing;
+  } else {
+    rec = {
+      id: uid(),
+      title,
+      parts: studyTitles,
+      md: studyMd,
+      fromStudy: true,
+      fromStudyKeys: studyKeys,
+      created: Date.now(),
+      srs: { ef: 2.5, interval: when === 'today' ? 0 : 1, reps: 0, due, history: [] }
+    };
+    sec.addReviews.push(rec);
+  }
+  await saveSection(sec);
+  toast(existing
+    ? `Ripasso a parte aggiornato (${studyTitles.length} ${studyTitles.length === 1 ? 'paragrafo' : 'paragrafi'})`
+    : `Ripasso a parte creato per ${when === 'today' ? 'oggi' : 'domani'} (il ripasso principale resta separato)`);
+  return rec;
+}
+
+async function clearParaDiff(sec, { onlyKeys = null } = {}) {
+  if (!sec.paraStates) return;
+  if (Array.isArray(onlyKeys) && onlyKeys.length) {
+    const next = { ...sec.paraStates };
+    onlyKeys.forEach(k => { delete next[k]; });
+    if (Object.keys(next).length) sec.paraStates = next; else delete sec.paraStates;
+  } else {
+    delete sec.paraStates;
+  }
+  await saveSection(sec);
+}
+
+function openParaDiffSheet(sec) {
+  return new Promise(resolve => {
+    const info = analyzeSectionParas(sec);
+    if (info.items.length < 2) {
+      toast('Servono almeno 2 titoli (H2/H3) nella sezione per differenziare i paragrafi');
+      resolve(false);
+      return;
+    }
+    const picked = new Set(info.items.filter(it => it.explicit === 'study').map(it => it.key));
+    const sh = openSheet(`
+      <h2>🏷️ Differenzia paragrafi</h2>
+      <p class="sheet-sub">Spunta solo i paragrafi ancora <strong>da studiare</strong>: tutti gli altri restano nella corsia <strong>da ripassare</strong>. Se non ne spunti nessuno, la sezione rimane pianificata come blocco unico.</p>
+      <div class="inline" style="margin:6px 0">
+        <button type="button" class="btn sm ghost" data-pd="none">Nessuno (riunisci tutto)</button>
+      </div>
+      <ul class="cand pick-list" id="pdList">${info.items.map(it => `
+        <li class="pd-lv-${it.level}"><label class="check"><input type="checkbox" value="${esc(it.key)}" ${picked.has(it.key) ? 'checked' : ''}>
+          <span><span class="cand-f"><span class="ed-ol-lv">H${it.level}</span> ${esc(it.title)}</span></span>
+        </label></li>`).join('')}</ul>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" data-pd="no">Annulla</button>
+        <button type="button" class="btn primary" data-pd="ok">Applica</button>
+      </div>`, { label: 'Differenzia paragrafi', onClose: v => resolve(!!v) });
+
+    sh.el.addEventListener('change', e => {
+      const cb = e.target.closest('#pdList input[type="checkbox"]');
+      if (!cb) return;
+      if (cb.checked) picked.add(cb.value); else picked.delete(cb.value);
+    });
+    sh.el.addEventListener('click', async e => {
+      const b = e.target.closest('[data-pd]');
+      if (!b) return;
+      const k = b.dataset.pd;
+      if (k === 'no') { sh.close(false); return; }
+      if (k === 'none') {
+        picked.clear();
+        $$('#pdList input[type="checkbox"]', sh.el).forEach(cb => { cb.checked = false; });
+        return;
+      }
+      if (picked.size) {
+        const next = {};
+        picked.forEach(key => { next[key] = 'study'; });
+        sec.paraStates = next;
+        toast(`${picked.size} ${picked.size === 1 ? 'paragrafo segnato' : 'paragrafi segnati'} “Da studiare”`);
+      } else {
+        delete sec.paraStates;
+        toast('Sezione riunificata (ripasso unico)');
+      }
+      await saveSection(sec);
+      sh.close(true);
+    });
+  });
+}
+
+function laneFilterBarHtml(sec, lane, { compact = false } = {}) {
+  const info = analyzeSectionParas(sec);
+  if (!info.hasDiff) return '';
+  const nS = info.studyRoots.length;
+  const nR = info.reviewRoots.length;
+  return `
+    <div class="pl-strip${compact ? ' is-compact' : ''}" role="tablist" aria-label="Corsia paragrafi">
+      <button type="button" role="tab" class="sf-chip${lane === 'review' ? ' on' : ''}" data-lane="review" aria-selected="${lane === 'review'}">🔄 Solo da ripassare (${nR})</button>
+      <button type="button" role="tab" class="sf-chip pl-chip-study${lane === 'study' ? ' on' : ''}" data-lane="study" aria-selected="${lane === 'study'}">📖 Solo da studiare (${nS})</button>
+      <button type="button" role="tab" class="sf-chip${lane === 'all' ? ' on' : ''}" data-lane="all" aria-selected="${lane === 'all'}">Tutta la sezione</button>
+    </div>`;
+}
+
 /* Leggi */
 function modeRead(sec, body) {
+  const paraInfo = analyzeSectionParas(sec);
+  const canDiff = paraInfo.items.length >= 2;
+  const hasDiff = paraInfo.hasDiff;
+  const studyCount = paraInfo.studyRoots.length;
+  const reviewCount = paraInfo.reviewRoots.length;
+  const reviewMd = hasDiff ? extractParaLaneMd(sec, 'review') : '';
+  const hasRevCloze = hasDiff && countCloze(reviewMd) > 0;
+  const hasStudyAddon = addReviewsOf(sec).some(a => a.fromStudy);
   body.innerHTML = `
     ${sec.needsFormat && AI.ready() ? `
       <div class="callout">
         <p>Questa sezione è stata salvata senza formattazione AI.</p>
         <button class="btn" data-act="fmt">Formatta con ${AI.name()}</button>
+      </div>` : ''}
+    ${hasDiff ? `
+      <div class="pl-box" id="plBox">
+        <div class="pl-head">
+          <div class="pl-counts">
+            <span class="pl-pill is-study">📖 ${studyCount} da studiare</span>
+            ${reviewCount ? `<span class="pl-pill is-rev">🔄 ${reviewCount} da ripassare</span>` : ''}
+          </div>
+          <div class="inline">
+            <button type="button" class="btn sm ghost" data-pl="pick" title="Scegli quali paragrafi sono da studiare">✎ Paragrafi</button>
+            <button type="button" class="btn sm ghost" data-pl="merge-all" title="Torna a pianificare tutta la sezione insieme">↺ Riunisci tutto</button>
+          </div>
+        </div>
+        <div class="pl-lanes">
+          <div class="pl-lane is-study">
+            <span class="pl-lane-t">📖 Corsia da studiare (${studyCount})</span>
+            <div class="inline">
+              <button type="button" class="btn sm primary" data-pl="fp-study">▶ Prima passata (${studyCount})</button>
+              <button type="button" class="btn sm" data-pl="plan-study" title="Crea o aggiorna un ripasso separato da domani per questi paragrafi senza toccare il resto della sezione">${hasStudyAddon ? '✨ Aggiorna ripasso a parte' : '✨ Ripasso a parte (domani)'}</button>
+            </div>
+          </div>
+          ${reviewCount ? `
+          <div class="pl-lane is-rev">
+            <span class="pl-lane-t">🔄 Corsia da ripassare (${reviewCount})</span>
+            <div class="inline">
+              ${hasRevCloze ? '<button type="button" class="btn sm" data-pl="go-rev:cloze">Cloze</button>' : ''}
+              <button type="button" class="btn sm" data-pl="go-rev:blank">Pagina bianca</button>
+              <button type="button" class="btn sm" data-pl="go-rev:oral">Orale</button>
+            </div>
+          </div>` : ''}
+        </div>
+        <div class="pl-filter" role="tablist" aria-label="Filtra paragrafi visibili in lettura">
+          <button type="button" role="tab" class="sf-chip on" data-plv="all" aria-selected="true">Mostra tutti</button>
+          <button type="button" role="tab" class="sf-chip pl-chip-study" data-plv="study" aria-selected="false">📖 Solo da studiare (${studyCount})</button>
+          ${reviewCount ? `<button type="button" role="tab" class="sf-chip" data-plv="review" aria-selected="false">🔄 Solo da ripassare (${reviewCount})</button>` : ''}
+        </div>
       </div>` : ''}
     ${addonBannerHtml(sec)}
     ${sec.md.trim() ? `
@@ -968,7 +1259,7 @@ function modeRead(sec, body) {
       </div>
       <div class="fp-radar" id="fpRadar" hidden></div>
       <div class="pk-bar" id="pkBar" hidden></div>
-      <div class="fold-tools"><button class="btn sm ghost ink-btn" data-act="listen" hidden>Ascolta</button><button class="btn sm ghost" data-act="listen-on" hidden title="Legge questa sezione e poi le successive del notebook">Ascolta da qui in poi</button><button class="btn sm ghost ink-btn" data-act="ink" hidden>Scrivi a mano</button><button class="btn sm ghost" type="button" data-act="paste-img" title="Incolla un’immagine copiata (es. dal lazo S Pen o da uno screenshot); puoi anche trascinarla qui sopra">📋 Incolla img</button><button class="btn sm ghost" data-act="imgs" hidden></button><button class="btn sm ghost" data-act="fold-all" hidden></button></div><article class="notes">${renderMd(sec.md)}</article>` : `
+      <div class="fold-tools"><button class="btn sm ghost ink-btn" data-act="listen" hidden>Ascolta</button><button class="btn sm ghost" data-act="listen-on" hidden title="Legge questa sezione e poi le successive del notebook">Ascolta da qui in poi</button><button class="btn sm ghost ink-btn" data-act="ink" hidden>Scrivi a mano</button><button class="btn sm ghost" type="button" data-act="paste-img" title="Incolla un’immagine copiata (es. dal lazo S Pen o da uno screenshot); puoi anche trascinarla qui sopra">📋 Incolla img</button>${canDiff ? `<button class="btn sm ghost${hasDiff ? ' on' : ''}" type="button" data-act="para-diff" aria-pressed="${hasDiff}" title="Segna singoli paragrafi come Da studiare e tieni gli altri Da ripassare">🏷️ ${hasDiff ? 'Stati attivi' : 'Differenzia'}</button>` : ''}<button class="btn sm ghost" data-act="imgs" hidden></button><button class="btn sm ghost" data-act="fold-all" hidden></button></div><article class="notes">${renderMd(sec.md)}</article>` : `
       <div class="empty"><p>Sezione vuota. Puoi anche trascinare o incollare un’immagine qui.</p><div class="inline"><a class="btn primary" href="#/sec/${sec.id}/edit">Scrivi in Modifica</a><button class="btn" type="button" data-act="paste-img">📋 Incolla immagine</button></div></div>`}
     ${sec.md.trim() ? '<p class="hint sel-hint">Seleziona del testo per evidenziarlo, sottolinearlo, farne un cloze o una flashcard. Sul PC puoi anche usare il tasto destro.</p>' : ''}
     ${sec.studyhub ? `
@@ -1111,6 +1402,144 @@ function modeRead(sec, body) {
     setupNotesInk(notesEl, sec, $('[data-act="ink"]', body));
     setupListen(notesEl, $('[data-act="listen"]', body), readFolds);
     setupFirstPassControls(sec, body, notesEl);
+    // v4.58: Badge cliccabili sui titoli (visibili solo quando attivi "Differenzia" o hai già segnato almeno 1 paragrafo)
+    let paraEditOn = hasDiff || sessionStorage.getItem(`nb-pdiff-ed:${sec.id}`) === '1';
+    const paintParaBadges = () => {
+      const infoNow = analyzeSectionParas(sec);
+      const showNow = paraEditOn || infoNow.hasDiff;
+      const diffBtn = $('[data-act="para-diff"]', body);
+      if (diffBtn) {
+        diffBtn.classList.toggle('on', showNow);
+        diffBtn.setAttribute('aria-pressed', String(showNow));
+        diffBtn.textContent = infoNow.hasDiff ? '🏷️ Stati attivi' : showNow ? '🏷️ Fine selezione' : '🏷️ Differenzia';
+      }
+      $$('.fold', notesEl).forEach(f => {
+        const h = f.querySelector(':scope > .fold-h');
+        if (!h) return;
+        let b = h.querySelector(':scope > .pl-hbadge');
+        if (!showNow) { if (b) b.remove(); return; }
+        const pkey = f.dataset.pkey;
+        const item = infoNow.byKey.get(pkey);
+        if (!item) return;
+        const isPureWrap = !item.hasOwnBody && item.children.length > 0 && item.explicit !== 'study' && item.hasStudyDesc;
+        if (isPureWrap) { if (b) b.remove(); return; }
+        if (!b) {
+          b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'pl-hbadge';
+          h.append(b);
+        }
+        const isStudy = item.effective === 'study';
+        const isInherited = isStudy && !item.explicit;
+        b.dataset.plKey = pkey;
+        b.classList.toggle('is-study', isStudy);
+        b.classList.toggle('is-rev', !isStudy && infoNow.hasDiff);
+        b.disabled = isInherited;
+        b.textContent = isStudy ? '📖 Da studiare' : (infoNow.hasDiff ? '🔄 Ripassa' : '+ Da studiare');
+        b.title = isInherited
+          ? 'Eredita “Da studiare” dal titolo sopra'
+          : isStudy ? 'Tocca per riportare questo paragrafo in “Da ripassare”' : 'Tocca per segnare questo paragrafo “Da studiare”';
+      });
+    };
+    paintParaBadges();
+    notesEl.addEventListener('click', async e => {
+      const b = e.target.closest('.pl-hbadge');
+      if (!b || b.disabled) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const key = b.dataset.plKey;
+      const curSt = { ...paraStatesOf(sec) };
+      if (curSt[key] === 'study') delete curSt[key];
+      else curSt[key] = 'study';
+      if (Object.keys(curSt).length) sec.paraStates = curSt;
+      else delete sec.paraStates;
+      await saveSection(sec);
+      const y = window.scrollY;
+      route();
+      window.scrollTo(0, y);
+    });
+    $('[data-act="para-diff"]', body)?.addEventListener('click', () => {
+      if (hasParaDiff(sec)) {
+        openParaDiffSheet(sec).then(ok => { if (ok) route(); });
+        return;
+      }
+      paraEditOn = !paraEditOn;
+      try {
+        if (paraEditOn) sessionStorage.setItem(`nb-pdiff-ed:${sec.id}`, '1');
+        else sessionStorage.removeItem(`nb-pdiff-ed:${sec.id}`);
+      } catch { /* niente */ }
+      paintParaBadges();
+      if (paraEditOn) toast('Tocca “+ Da studiare” accanto ai titoli ancora da studiare');
+    });
+    const plBox = $('#plBox', body);
+    if (plBox) {
+      const applyReadFilter = lane => {
+        $$('[data-plv]', plBox).forEach(x => {
+          const on = x.dataset.plv === lane;
+          x.classList.toggle('on', on);
+          x.setAttribute('aria-selected', String(on));
+        });
+        const infoNow = analyzeSectionParas(sec);
+        $$('.fold', notesEl).forEach(f => {
+          const it = infoNow.byKey.get(f.dataset.pkey);
+          if (!it || lane === 'all') { f.classList.remove('pl-hide'); return; }
+          if (lane === 'study') {
+            const show = it.effective === 'study' || it.hasStudyDesc;
+            f.classList.toggle('pl-hide', !show);
+            if (show) setFold(f, false);
+          } else {
+            const onlyStudy = !it.hasOwnBody && !it.hasReviewDesc && it.hasStudyDesc;
+            const show = (it.effective === 'review' && !onlyStudy) || it.hasReviewDesc;
+            f.classList.toggle('pl-hide', !show);
+          }
+        });
+      };
+      plBox.addEventListener('click', async e => {
+        const pv = e.target.closest('[data-plv]');
+        if (pv) { applyReadFilter(pv.dataset.plv); return; }
+        const pb = e.target.closest('[data-pl]');
+        if (!pb) return;
+        const a = pb.dataset.pl;
+        if (a === 'pick') {
+          if (await openParaDiffSheet(sec)) route();
+          return;
+        }
+        if (a === 'merge-all') {
+          const prev = sec.paraStates ? { ...sec.paraStates } : null;
+          try { sessionStorage.removeItem(`nb-pdiff-ed:${sec.id}`); } catch { /* niente */ }
+          await clearParaDiff(sec);
+          toast('Sezione riunificata: tutta la sezione torna in un unico ripasso', '', {
+            label: 'Annulla',
+            fn: async () => { if (prev) { sec.paraStates = prev; await saveSection(sec); route(); } }
+          });
+          route();
+          return;
+        }
+        if (a === 'fp-study') {
+          const infoNow = analyzeSectionParas(sec);
+          const sMd = extractParaLaneMd(sec, 'study');
+          if (!sMd.trim()) { toast('Nessun contenuto nei paragrafi da studiare'); return; }
+          openFirstPass(sec, {
+            onlyMd: sMd,
+            scopeLabel: `Da studiare (${infoNow.studyRoots.length})`,
+            studyKeys: infoNow.studyRoots.map(x => x.key),
+            studyTitles: infoNow.studyRoots.map(x => x.title),
+            onDone: refresh => { if (refresh) route(); }
+          });
+          return;
+        }
+        if (a === 'plan-study') {
+          if (await planStudyLaneAsAddon(sec, { when: 'tomorrow' })) route();
+          return;
+        }
+        if (a.startsWith('go-rev:')) {
+          const tab = a.slice(7);
+          setSectionLane(sec.id, 'review');
+          Nav.replace(`#/sec/${sec.id}/${tab}`);
+        }
+      });
+    }
+
     const lo = $('[data-act="listen-on"]', body);
     if (lo && (canSpeak || Voice.useGemini())) {
       lo.hidden = false;
@@ -1160,17 +1589,23 @@ function modeRead(sec, body) {
 
 /* Cloze */
 function modeCloze(sec, body) {
-  const n = countCloze(sec.md) + ioMaskCount(sec);
-  const hasTbl = /\n\s*\|[^\n]+\|\s*\n\s*\|[\s:|-]+\|/.test('\n' + (sec.md || ''));
+  const diffOn = hasParaDiff(sec);
+  const lane = diffOn ? getSectionLane(sec) : 'all';
+  const activeMd = diffOn ? extractParaLaneMd(sec, lane) : sec.md;
+  const n = countCloze(activeMd) + (lane === 'all' ? ioMaskCount(sec) : [...sectionMasks(sec).entries()].filter(([id]) => imageRefs(activeMd).includes(id)).reduce((a, [, l]) => a + l.length, 0));
+  const hasTbl = /\n\s*\|[^\n]+\|\s*\n\s*\|[\s:|-]+\|/.test('\n' + (activeMd || ''));
   if (!n && !hasTbl) {
     body.innerHTML = `
+      ${diffOn ? laneFilterBarHtml(sec, lane) : ''}
       <div class="empty">
-        <p>Nessun termine da nascondere. In Modifica selezioni una parola e tocchi “Cloze”; sugli schemi tocchi l’immagine in Leggi e crei un’image occlusion.</p>
+        <p>${diffOn && lane !== 'all' ? 'Nessun cloze o tabella nei paragrafi di questa corsia. Cambia filtro qui sopra oppure aggiungine in Modifica.' : 'Nessun termine da nascondere. In Modifica selezioni una parola e tocchi “Cloze”; sugli schemi tocchi l’immagine in Leggi e crei un’image occlusion.'}</p>
         <a class="btn primary" href="#/sec/${sec.id}/edit">Apri Modifica</a>
       </div>`;
+    if (diffOn) $$('[data-lane]', body).forEach(b => b.addEventListener('click', () => { setSectionLane(sec.id, b.dataset.lane); modeCloze(sec, body); }));
     return;
   }
   body.innerHTML = `
+    ${diffOn ? laneFilterBarHtml(sec, lane) : ''}
     <div class="toolbar">
       <span id="czCount" aria-live="polite">0 di ${n} rivelati</span>
       <button class="btn sm" data-act="reveal-all">Rivela tutto</button>
@@ -1180,8 +1615,9 @@ function modeCloze(sec, body) {
       <button class="btn sm ghost" data-act="imgs" hidden></button>
     </div>
     <p class="hint">Prova a ricordare ogni termine, poi toccalo per controllare. Segna com’è andata col pallino accanto ai titoli o toccando il margine sinistro; trascina le estremità di una linea per allungarla o accorciarla.<span class="kbd-hint"> Con la tastiera: Spazio rivela il successivo, 1-4 per valutare.</span></p>
-    <article class="notes cloze-mode">${renderMd(sec.md)}</article>
+    <article class="notes cloze-mode">${renderMd(activeMd)}</article>
     <div id="gradeSlot"></div>`;
+  if (diffOn) $$('[data-lane]', body).forEach(b => b.addEventListener('click', () => { setSectionLane(sec.id, b.dataset.lane); modeCloze(sec, body); }));
   const folds = setupFolds($('.notes', body), sec.id);
   bindFoldAll($('[data-act="fold-all"]', body), folds);
   bindImagesToggle($('[data-act="imgs"]', body), prepareImages($('.notes', body), sec, { cloze: true }).count);
@@ -1215,7 +1651,18 @@ function modeCloze(sec, body) {
   const update = () => {
     const r = marks.filter(m => m.classList.contains('shown')).length;
     $('#czCount', body).textContent = `${r} di ${marks.length} rivelati`;
-    if (r === marks.length && !slot.innerHTML) gradeBar(sec, slot, { mode: 'cloze' });
+    if (r === marks.length && !slot.innerHTML) {
+      if (diffOn && lane === 'study') {
+        slot.innerHTML = `<div class="callout end"><p>Hai completato i cloze dei paragrafi <strong>Da studiare</strong>. Vuoi pianificare un ripasso a parte (senza toccare il resto della sezione)?</p><div class="inline"><button type="button" class="btn primary" data-cz-plan="tomorrow">✨ Ripasso a parte da domani</button><button type="button" class="btn ghost" data-cz-plan="today">Subito oggi</button><button type="button" class="btn ghost" data-cz-plan="main">Valuta tutta la sezione</button></div></div>`;
+        $$('[data-cz-plan]', slot).forEach(b => b.addEventListener('click', async () => {
+          if (b.dataset.czPlan === 'main') { gradeBar(sec, slot, { mode: 'cloze' }); return; }
+          await planStudyLaneAsAddon(sec, { when: b.dataset.czPlan });
+          go(`#/sec/${sec.id}/read`);
+        }));
+      } else {
+        gradeBar(sec, slot, { mode: 'cloze' });
+      }
+    }
   };
   marks.forEach(hide);
   // v4.09: cloze per colonna nelle tabelle Markdown
@@ -1453,9 +1900,13 @@ function appendSpoken(ta, t) {
 
 /* Pagina bianca e Orale */
 function modeBlank(sec, body, { oral = false } = {}) {
-  const dk = oral ? `oral:${sec.id}` : sec.id;
-  const headings = (sec.md.match(/^#{1,4}\s+.+$/gm) || []).map(h => stripCloze(h.replace(/^#+\s+/, '')));
+  const diffOn = hasParaDiff(sec);
+  const lane = diffOn ? getSectionLane(sec) : 'all';
+  const activeMd = diffOn ? extractParaLaneMd(sec, lane) : sec.md;
+  const dk = `${oral ? 'oral:' : ''}${sec.id}${lane !== 'all' ? `:${lane}` : ''}`;
+  const headings = (activeMd.match(/^#{1,4}\s+.+$/gm) || []).map(h => stripCloze(h.replace(/^#+\s+/, '')));
   body.innerHTML = `
+    ${diffOn ? laneFilterBarHtml(sec, lane) : ''}
     <p class="hint">${oral
       ? 'Spiega la sezione ad alta voce, come all’esame. La trascrizione compare qui sotto e puoi correggerla; poi confrontala con gli appunti o falla valutare dall’AI.'
       : 'Scrivi tutto quello che ricordi di questa sezione senza guardare, poi confronta con gli appunti.'}</p>
@@ -1482,6 +1933,7 @@ function modeBlank(sec, body, { oral = false } = {}) {
     <div id="cmp"></div>
     <div id="rlSum"></div>
     <div id="gradeSlot"></div>`;
+  if (diffOn) $$('[data-lane]', body).forEach(b => b.addEventListener('click', () => { setSectionLane(sec.id, b.dataset.lane); modeBlank(sec, body, { oral }); }));
   const ta = $('#recall', body);
   if (oral) bindOutlinePanel(body, sec);
   // segni a semaforo sugli appunti del confronto, come nel Cloze
@@ -1503,7 +1955,7 @@ function modeBlank(sec, body, { oral = false } = {}) {
   if (micBtn) {
     const live = $('.oral-live', body);
     dict = createDictation({
-      vocab: vocabFrom(sec.md),
+      vocab: vocabFrom(activeMd),
       onText: t => appendSpoken(ta, t),
       onInterim: t => { if (live) live.textContent = t; },
       onState: onNow => {
@@ -1558,8 +2010,8 @@ function modeBlank(sec, body, { oral = false } = {}) {
           ${val ? `<div class="mine">${esc(val).replace(/\n/g, '<br>')}</div>` : ''}
         </div>
         <div class="pane">
-          <h2>Appunti</h2>
-          <article class="notes">${renderMd(sec.md)}</article>
+          <h2>Appunti${diffOn && lane !== 'all' ? ` (${lane === 'study' ? 'Da studiare' : 'Da ripassare'})` : ''}</h2>
+          <article class="notes">${renderMd(activeMd)}</article>
         </div>
       </div>
       ${AI.ready() ? `<div class="row-actions"><button class="btn" data-act="ai-eval">Fatti valutare da ${AI.name()}</button></div><div id="evalOut"></div>` : ''}`;
@@ -1567,7 +2019,17 @@ function modeBlank(sec, body, { oral = false } = {}) {
     if (blankCmpCv) blankPrevApi = renderPadPreview(blankCmpCv, blankStrokes, { themeAware: true });
     const cmpNotes = $('#cmp .pane .notes', body);
     setupFolds(cmpNotes, sec.id);
-    gradeBar(sec, $('#gradeSlot', body), { mode: oral ? 'oral' : 'blank' });
+    const gSlot = $('#gradeSlot', body);
+    if (diffOn && lane === 'study') {
+      gSlot.innerHTML = `<div class="callout end"><p>Hai richiamato i paragrafi <strong>Da studiare</strong>. Mettili in ripasso separato senza modificare il calendario principale.</p><div class="inline"><button type="button" class="btn primary" data-bl-plan="tomorrow">✨ Ripasso a parte da domani</button><button type="button" class="btn ghost" data-bl-plan="today">Subito oggi</button><button type="button" class="btn ghost" data-bl-plan="main">Valuta tutta la sezione</button></div></div>`;
+      $$('[data-bl-plan]', gSlot).forEach(b => b.addEventListener('click', async () => {
+        if (b.dataset.blPlan === 'main') { gradeBar(sec, gSlot, { mode: oral ? 'oral' : 'blank' }); return; }
+        await planStudyLaneAsAddon(sec, { when: b.dataset.blPlan });
+        go(`#/sec/${sec.id}/read`);
+      }));
+    } else {
+      gradeBar(sec, gSlot, { mode: oral ? 'oral' : 'blank' });
+    }
     if (rl) rl.destroy();
     aiSug = null;
     rl = setupRateLines(cmpNotes, sec, { kind: 'recall', onChange: refreshSum });
@@ -1580,7 +2042,7 @@ function modeBlank(sec, body, { oral = false } = {}) {
       try {
         const r = await AI.generate({
           system: promptFor('eval'),
-          text: `APPUNTI ORIGINALI:\n${aiText(sec.md)}\n\n${oral
+          text: `APPUNTI ORIGINALI:\n${aiText(activeMd)}\n\n${oral
             ? 'ESPOSIZIONE ORALE DELLO STUDENTE, trascritta in automatico (ignora parole storpiate e punteggiatura mancante se il senso è chiaro; in fondo aggiungi una breve sezione “### Esposizione” su ordine, chiarezza e lessico medico)'
             : 'RICHIAMO DELLO STUDENTE'}:\n${val}`,
           maxTokens: 4000
@@ -2179,8 +2641,13 @@ function bindAddonBanner(root, sec) {
       });
       if (!ok) return;
       sec.addReviews = addReviewsOf(sec).filter(x => x.id !== a.id);
+      if (Array.isArray(a.fromStudyKeys) && a.fromStudyKeys.length && sec.paraStates) {
+        const nextSt = { ...sec.paraStates };
+        a.fromStudyKeys.forEach(k => { delete nextSt[k]; });
+        if (Object.keys(nextSt).length) sec.paraStates = nextSt; else delete sec.paraStates;
+      }
       await saveSection(sec);
-      toast('Nuove aggiunte integrate nel ripasso principale');
+      toast('Paragrafi integrati nel ripasso principale');
       route();
     }
   });
@@ -2444,8 +2911,13 @@ function viewAddonReview(secId, addonId) {
     });
     if (!ok) return;
     sec.addReviews = addReviewsOf(sec).filter(x => x.id !== addon.id);
+    if (Array.isArray(addon.fromStudyKeys) && addon.fromStudyKeys.length && sec.paraStates) {
+      const nextSt = { ...sec.paraStates };
+      addon.fromStudyKeys.forEach(k => { delete nextSt[k]; });
+      if (Object.keys(nextSt).length) sec.paraStates = nextSt; else delete sec.paraStates;
+    }
     await saveSection(sec);
-    toast('Nuove aggiunte integrate nel ripasso principale');
+    toast('Paragrafi integrati nel ripasso principale');
     go(`#/sec/${sec.id}/read`);
   });
 }
@@ -16248,8 +16720,13 @@ function openPreTest(sec, { onRadarSaved = () => {}, onStartFirstPass = null } =
 /* ---------- 4. Prima passata (Metodo 3R + Coda Criterio = 1 + Dividi/Unisci + Cloze) ---------- */
 function fpStateKey(secId) { return `nb-fp:${secId}`; }
 
-function openFirstPass(sec, { onDone = () => {} } = {}) {
-  let model = buildFirstPassModel(sec);
+function openFirstPass(sec, { onDone = () => {}, onlyMd = null, scopeLabel = '', studyKeys = null, studyTitles = null } = {}) {
+  let curOnlyMd = onlyMd;
+  const isScoped = typeof curOnlyMd === 'string';
+  let scopedCustom = null;
+  const makeFpSec = () => (isScoped ? { ...sec, md: curOnlyMd, fpCustom: scopedCustom } : sec);
+  const stStoreKey = () => fpStateKey(sec.id) + (isScoped ? ':study' : '');
+  let model = buildFirstPassModel(makeFpSec());
   if (!model.chunks.length) { toast('La sezione è vuota: scrivi o importa prima gli appunti'); return; }
 
   const makeSig = () => `${model.atoms.length}:${model.cuts.join(',')}`;
@@ -16259,7 +16736,7 @@ function openFirstPass(sec, { onDone = () => {} } = {}) {
     startedAt: Date.now()
   };
   try {
-    const saved = JSON.parse(sessionStorage.getItem(fpStateKey(sec.id)) || 'null');
+    const saved = JSON.parse(sessionStorage.getItem(stStoreKey()) || 'null');
     if (saved && saved.sig === st.sig && saved.phase !== 'done') {
       st = { ...st, ...saved, misses: saved.misses || {} };
     }
@@ -16309,8 +16786,8 @@ function openFirstPass(sec, { onDone = () => {} } = {}) {
 
   const saveSt = () => {
     try {
-      if (st.phase === 'done') sessionStorage.removeItem(fpStateKey(sec.id));
-      else sessionStorage.setItem(fpStateKey(sec.id), JSON.stringify(st));
+      if (st.phase === 'done') sessionStorage.removeItem(stStoreKey());
+      else sessionStorage.setItem(stStoreKey(), JSON.stringify(st));
     } catch { /* niente */ }
   };
 
@@ -16365,17 +16842,23 @@ function openFirstPass(sec, { onDone = () => {} } = {}) {
   // Salva una nuova configurazione di tagli (cuts) sulla sezione e aggiorna la sessione
   const applyCustomCuts = async (newCuts, preset = 'custom', adjust = null) => {
     const norm = normalizeCuts(newCuts, model.atoms.length);
-    if (preset === 'auto' && norm.join(',') === computePresetCuts(model.atoms, 'auto').join(',')) {
+    if (isScoped) {
+      scopedCustom = (preset === 'auto' && norm.join(',') === computePresetCuts(model.atoms, 'auto').join(','))
+        ? null
+        : { atomCount: model.atoms.length, preset, cuts: norm };
+    } else if (preset === 'auto' && norm.join(',') === computePresetCuts(model.atoms, 'auto').join(',')) {
       delete sec.fpCustom;
     } else {
       sec.fpCustom = { atomCount: model.atoms.length, preset, cuts: norm };
     }
-    model = buildFirstPassModel(sec);
+    model = buildFirstPassModel(makeFpSec());
     if (adjust) adjust();
     st.idx = Math.max(0, Math.min(model.chunks.length - 1, st.idx));
     st.sig = makeSig();
-    mdChanged = true;
-    await saveSection(sec);
+    if (!isScoped) {
+      mdChanged = true;
+      await saveSection(sec);
+    }
     render();
   };
 
@@ -16448,14 +16931,20 @@ function openFirstPass(sec, { onDone = () => {} } = {}) {
       toast('Seleziona prima una parola o frase nel blocco, poi tocca == Cloze');
       return;
     }
-    const rChunk = findSourceRange(ch.md, picked.text, picked.occurrence);
-    if (!rChunk) { toast('Non riesco a individuare quel testo nel Markdown'); return; }
-    const absRange = { start: ch.start + rChunk.start, end: ch.start + rChunk.end };
+    let absRange = null;
+    if (isScoped) {
+      absRange = findSourceRange(sec.md, picked.text, 0);
+    } else {
+      const rChunk = findSourceRange(ch.md, picked.text, picked.occurrence);
+      if (rChunk) absRange = { start: ch.start + rChunk.start, end: ch.start + rChunk.end };
+    }
+    if (!absRange) { toast('Non riesco a individuare quel testo nel Markdown'); return; }
     const nextSecMd = applyMarkToMd(sec.md, absRange, 'cloze');
     if (!nextSecMd || nextSecMd === sec.md) { toast('Nessuna modifica applicata'); return; }
     const added = nextSecMd.length > sec.md.length;
     sec.md = nextSecMd;
-    model = buildFirstPassModel(sec);
+    if (isScoped) curOnlyMd = extractParaLaneMd(sec, 'study');
+    model = buildFirstPassModel(makeFpSec());
     st.sig = makeSig();
     mdChanged = true;
     lastSel = null;
@@ -16542,10 +17031,14 @@ function openFirstPass(sec, { onDone = () => {} } = {}) {
                 <div class="fp-stat"><strong>${chunks.length}</strong><span>Blocchi totali</span></div>
               </div>
               <div class="fp-done-acts">
-                ${canPlan ? '<button type="button" class="btn primary" data-fp="studied">Segna come studiata in StudyHub</button><button type="button" class="btn" data-fp="plan">Ripassa nel Notebook</button>' : ''}
-                ${hasCloze ? '<button type="button" class="btn" data-fp="cloze">Passa al Cloze</button>' : ''}
+                ${isScoped ? `
+                  <button type="button" class="btn primary" data-fp="plan-addon-tmr">✨ Metti in ripasso a parte (da domani)</button>
+                  <button type="button" class="btn" data-fp="plan-addon-today">✨ Ripassa a parte oggi</button>
+                  <button type="button" class="btn ghost" data-fp="reunify-study">✓ Segna già studiate (riunisci)</button>
+                ` : `${canPlan ? '<button type="button" class="btn primary" data-fp="studied">Segna come studiata in StudyHub</button><button type="button" class="btn" data-fp="plan">Ripassa nel Notebook</button>' : ''}`}
+                ${hasCloze && !isScoped ? '<button type="button" class="btn" data-fp="cloze">Passa al Cloze</button>' : ''}
                 <button type="button" class="btn ghost" data-fp="restart">Rifai da capo</button>
-                <button type="button" class="btn ${canPlan ? 'ghost' : 'primary'}" data-fp="close">Torna a Leggi</button>
+                <button type="button" class="btn ${isScoped || canPlan ? 'ghost' : 'primary'}" data-fp="close">Torna a Leggi</button>
               </div>
             </div>
           </div>
@@ -16568,7 +17061,7 @@ function openFirstPass(sec, { onDone = () => {} } = {}) {
         <header class="fp-head">
           <div class="fp-htitle">
             <button type="button" class="fp-badge ${isQueue ? 'queue' : ''}" data-fp="toc" title="Mostra elenco blocchi e cambia suddivisione">
-              ${isQueue ? `↻ Coda di chiusura · ${st.queue.length} ${st.queue.length === 1 ? 'rimasto' : 'rimasti'}` : `Blocco ${st.idx + 1} di ${chunks.length}`} ▾
+              ${scopeLabel ? `📖 ${esc(scopeLabel)} · ` : ''}${isQueue ? `↻ Coda di chiusura · ${st.queue.length} ${st.queue.length === 1 ? 'rimasto' : 'rimasti'}` : `Blocco ${st.idx + 1} di ${chunks.length}`} ▾
             </button>
             <h2>${esc(sec.title)}</h2>
           </div>
@@ -16858,7 +17351,7 @@ function openFirstPass(sec, { onDone = () => {} } = {}) {
     if (act === 'toc') { tocOpen = !tocOpen; render(); return; }
     if (act === 'split-mode') { splitMode = !splitMode; tocOpen = false; render(); return; }
     if (act === 'restart') {
-      model = buildFirstPassModel(sec);
+      model = buildFirstPassModel(makeFpSec());
       st = { sig: makeSig(), phase: 'pass', idx: 0, step: 'read', queue: [], fixedFirst: [], fixedQueue: [], misses: {}, startedAt: Date.now() };
       tocOpen = false;
       resetBlockDraft();
@@ -16889,6 +17382,17 @@ function openFirstPass(sec, { onDone = () => {} } = {}) {
     }
     if (act === 'studied') {
       if (await markStudiedInStudyHub(sec)) close(true);
+      return;
+    }
+    if (act === 'plan-addon-tmr' || act === 'plan-addon-today') {
+      await planStudyLaneAsAddon(sec, { when: act === 'plan-addon-today' ? 'today' : 'tomorrow' });
+      close(true);
+      return;
+    }
+    if (act === 'reunify-study') {
+      await clearParaDiff(sec, { onlyKeys: studyKeys });
+      toast('Paragrafi riuniti nel ripasso principale');
+      close(true);
       return;
     }
     if (act === 'plan') {

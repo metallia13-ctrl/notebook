@@ -1609,6 +1609,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.58", title: "ripasso differenziato per paragrafi dentro una sezione (Da studiare vs Da ripassare)", html: `      <ul>
+        <li><strong>Due corsie dentro la stessa sezione (opzionali)</strong>: tocca <strong>🏷️ Differenzia</strong> in <em>Leggi</em> (oppure <em>↺ Ripasso → 🏷️ Differenzia paragrafi</em>) e segna con 1 tocco solo i titoli <code>H2/H3</code> ancora <strong>📖 Da studiare</strong>; tutti gli altri restano in <strong>🔄 Da ripassare</strong>. Se non selezioni nulla, la sezione mantiene al 100% la gestione unica attuale.</li>
+        <li><strong>Studia e pianifica a parte solo i paragrafi nuovi</strong>: dalla scheda delle corsie puoi avviare <strong>▶ Prima passata</strong> (con tastiera, dettatura o scrittura a mano) solo sui paragrafi da studiare e metterli subito in <strong>✨ Ripasso a parte</strong> (da domani o oggi) senza toccare il calendario del resto della sezione.</li>
+        <li><strong>Ripassa solo i paragrafi già studiati e riunisci quando vuoi</strong>: <em>Leggi</em>, <em>Cloze</em>, <em>Pagina bianca</em> e <em>Orale</em> si filtrano automaticamente sulla corsia scelta; quando hai consolidato i nuovi paragrafi, <strong>✓ Integrato</strong> o <strong>↺ Riunisci tutto</strong> riporta la sezione al blocco unico.</li>
+      </ul>` },
   { v: "4.57", title: "outliner delle mappe: Invio sposta il testo dopo il cursore in un nuovo ramo allo stesso livello", html: `      <ul>
         <li><strong>Invio nell’outliner delle mappe (vista Elenco)</strong>: premendo <strong>Invio</strong> sia a fine riga sia in mezzo a una frase (su PC e su tastiere Android/tablet), il testo dopo il cursore viene spostato automaticamente in un <strong>nuovo ramo fratello allo stesso livello</strong>, conservando grassetti, corsivi, sottolineature e colori e posizionando il cursore all’inizio del nuovo ramo.</li>
       </ul>` },
