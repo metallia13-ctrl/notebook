@@ -1609,6 +1609,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.59", title: "Preparazione all’esame: piano giorno per giorno e pacchetto d’esame", html: `      <ul>
+        <li><strong>Piano fino all’esame</strong>: in <em>Preparazione all’esame</em>, sotto il conto alla rovescia, una striscia con tutti i giorni fino alla data. Ogni giorno ha gli argomenti <strong>da studiare</strong> (prima quelli che escono di più e su cui sei più indietro), i <strong>ripassi</strong> a 1, 3, 7 e 14 giorni dal primo studio, poi i giorni di <strong>simulazione</strong> con i punti deboli e, la vigilia, solo le <strong>scalette</strong>.</li>
+        <li><strong>Si ricalcola da solo</strong>: spunta quello che fai oggi. Se salti un giorno, i ripassi arretrati tornano a oggi e i nuovi argomenti si ridistribuiscono sui giorni che restano. In cima al notebook il riquadro dell’esame dice quante cose hai in programma oggi.</li>
+        <li><strong>Importa pacchetto</strong> (sempre in Preparazione): un file <code>.json</code> porta sezioni con le risposte, scalette, flashcard già collegate alla sezione del loro argomento e schemi HTML. Le sezioni si collegano alle domande d’esame (controlli gli abbinamenti prima di importare). Reimportarlo non crea doppioni e non sovrascrive i testi che hai modificato.</li>
+      </ul>` },
   { v: "4.58", title: "ripasso differenziato per paragrafi dentro una sezione (Da studiare vs Da ripassare)", html: `      <ul>
         <li><strong>Due corsie dentro la stessa sezione (opzionali)</strong>: tocca <strong>🏷️ Differenzia</strong> in <em>Leggi</em> (oppure <em>↺ Ripasso → 🏷️ Differenzia paragrafi</em>) e segna con 1 tocco solo i titoli <code>H2/H3</code> ancora <strong>📖 Da studiare</strong>; tutti gli altri restano in <strong>🔄 Da ripassare</strong>. Se non selezioni nulla, la sezione mantiene al 100% la gestione unica attuale.</li>
         <li><strong>Studia e pianifica a parte solo i paragrafi nuovi</strong>: dalla scheda delle corsie puoi avviare <strong>▶ Prima passata</strong> (con tastiera, dettatura o scrittura a mano) solo sui paragrafi da studiare e metterli subito in <strong>✨ Ripasso a parte</strong> (da domani o oggi) senza toccare il calendario del resto della sezione.</li>

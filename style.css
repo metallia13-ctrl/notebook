@@ -4292,6 +4292,53 @@ body.map-full-on .pad-fab, body.map-full-on .au-bar { display: none; }
 .prep-banner { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin: 0 0 12px; padding: 10px 14px; border-radius: var(--r-lg); background: var(--accent-soft); color: var(--text); text-decoration: none; border: 1px solid var(--line); }
 .prep-banner b { color: var(--accent); }
 .prep-banner span { color: var(--muted); }
+/* v4.59: piano giorno per giorno */
+/* parole lunghe (es. “caudato/neostriato,”) non allargano più la pagina sul telefono */
+.prep-q, .plan-tx { overflow-wrap: anywhere; }
+.plan { margin: 4px 0 18px; padding: 14px 16px 16px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.plan-head h2, .prep-h2 { margin: 0 0 4px; font-size: 1.15rem; }
+.prep-h2 { margin: 18px 0 4px; }
+.plan-head .hint { margin: 0 0 10px; }
+.plan-none { margin: 0 0 14px; }
+.plan-strip { display: flex; gap: 6px; overflow-x: auto; padding: 2px 2px 8px; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; }
+.plan-day { flex: 0 0 auto; scroll-snap-align: start; display: grid; gap: 4px; min-width: 86px; padding: 8px 10px; text-align: left; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer; }
+.plan-day b { font-size: 0.9rem; text-transform: capitalize; }
+.plan-day small { color: var(--muted); font-size: 0.72rem; line-height: 1.25; white-space: nowrap; }
+.plan-day.today b { color: var(--accent); }
+.plan-day.sim { border-style: dashed; }
+.plan-day.eve { border-color: var(--warn); }
+.plan-day.sel { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent) inset; }
+.plan-load { display: block; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.plan-load i { display: block; height: 100%; background: var(--accent); border-radius: 2px; }
+.plan-day.sim .plan-load i { background: var(--warn); }
+.plan-sel { margin-top: 8px; }
+.plan-title { margin: 0; text-transform: none; }
+.plan-title b::first-letter { text-transform: uppercase; }
+.plan-tip { margin: 4px 0 8px; }
+.plan-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.plan-it { display: grid; grid-template-columns: 26px 1fr auto; gap: 8px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg); }
+.plan-it.done { opacity: 0.6; }
+.plan-it.done .plan-tx a, .plan-it.done .plan-tx b { text-decoration: line-through; }
+.plan-chk { display: grid; place-items: center; }
+.plan-chk input { width: 20px; height: 20px; accent-color: var(--accent); cursor: pointer; }
+.plan-tx { min-width: 0; line-height: 1.4; }
+.plan-tx a { color: var(--text); font-weight: 600; text-decoration: none; }
+.plan-tx a:hover { color: var(--accent); }
+.plan-kind { display: inline-block; margin-right: 4px; padding: 0 8px; border-radius: 999px; font-size: 0.74rem; font-weight: 600; background: var(--surface-2); color: var(--muted); vertical-align: 1px; }
+.plan-it.t-new .plan-kind { background: var(--accent-soft); color: var(--accent); }
+.plan-it.t-weak .plan-kind { background: var(--danger-soft); color: var(--danger); }
+.plan-it.t-sim .plan-kind { background: var(--warn-soft); color: var(--warn); }
+.plan-it.t-rev .plan-kind { background: var(--good-soft); color: var(--good); }
+.plan-acts { display: flex; gap: 6px; }
+.pk-list { display: grid; gap: 6px; max-height: 46vh; overflow-y: auto; margin: 6px 0; padding-right: 4px; }
+.pk-row { margin: 0; }
+.pk-row > span { font-size: 0.85rem; }
+.pk-row.pk-miss select { border-color: var(--warn); }
+@media (max-width: 600px) {
+  .plan { padding: 12px; }
+  .plan-it { grid-template-columns: 24px 1fr; }
+  .plan-acts { grid-column: 2; flex-wrap: wrap; }
+}
 @media (max-width: 600px) {
   .prep-count, .prep-stats { flex-basis: 100%; }
   .prep-row { grid-template-columns: 6px 1fr; }
