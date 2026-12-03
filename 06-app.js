@@ -1609,6 +1609,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.60", title: "Schemi da riordinare in ogni sezione e in Allenamento", html: `      <ul>
+        <li><strong>🧩 Schemi in ogni sezione</strong>: pulsante dedicato in cima a ogni sezione (accanto a <em>Etichette</em>) che estrae automaticamente gruppi e sottopunti dal testo o da un singolo paragrafo, pulendo cloze ed evidenziature.</li>
+        <li><strong>Togli tutte le scritte e riordina a memoria</strong>: scegli se svuotare anche i titoli numerati o solo i sottopunti, riponi le tessere con tocco (S Pen/tablet) o drag &amp; drop, verifica gli errori, usa <strong>? Non so</strong> e ripeti solo le sbagliate.</li>
+        <li><strong>Salvati nei test (🎯 Allenamento)</strong>: gli schemi si salvano sulla sezione (sincronizzati con Drive e backup) e compaiono anche in <em>Allenamento</em>, filtrabili per materia e ricerca.</li>
+      </ul>` },
   { v: "4.59", title: "Preparazione all’esame: piano giorno per giorno e pacchetto d’esame", html: `      <ul>
         <li><strong>Piano fino all’esame</strong>: in <em>Preparazione all’esame</em>, sotto il conto alla rovescia, una striscia con tutti i giorni fino alla data. Ogni giorno ha gli argomenti <strong>da studiare</strong> (prima quelli che escono di più e su cui sei più indietro), i <strong>ripassi</strong> a 1, 3, 7 e 14 giorni dal primo studio, poi i giorni di <strong>simulazione</strong> con i punti deboli e, la vigilia, solo le <strong>scalette</strong>.</li>
         <li><strong>Si ricalcola da solo</strong>: spunta quello che fai oggi. Se salti un giorno, i ripassi arretrati tornano a oggi e i nuovi argomenti si ridistribuiscono sui giorni che restano. In cima al notebook il riquadro dell’esame dice quante cose hai in programma oggi.</li>
