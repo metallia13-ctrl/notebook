@@ -10,7 +10,7 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '4.60';
+const APP_VERSION = '4.61';
 
 // v4.01: Safari (iPad e iPhone) non sa ancora leggere un ReadableStream con “for await”.
 // Il lettore PDF lo usa per prendere il testo delle pagine: senza questo, su iPad il testo
@@ -2192,7 +2192,8 @@ function route() {
   const navKey = p0 === 'nb' || p0 === 'sec' ? (state.fromReview ? 'review' : 'notebooks')
     : p0 === 'pdf' || p0 === 'pdfs' ? 'pdfs'
     : p0 === 'tag' || p0 === 'exam' || p0 === 'graph' ? 'notebooks'
-    : p0 === 'viva' && (p1 === 'exam' || p1 === 'examq') ? 'examq'
+    : (p0 === 'viva' && (p1 === 'exam' || p1 === 'examq')) || (p0 === 'scaletta' && p1 === 'eq') ? 'examq'
+    : p0 === 'scaletta' ? 'notebooks'
     : ['deck', 'card', 'study'].includes(p0) ? 'cards' : p0;
   $$('.nav a').forEach(a => {
     const onIt = a.dataset.nav === navKey || (a.dataset.nav === 'more' && MORE_KEYS.includes(navKey));
@@ -2234,6 +2235,7 @@ function route() {
     case 'scores': return viewScores();
     case 'print': return viewPrint(p1, p2);
     case 'viva': return viewViva(p1, p2);
+    case 'scaletta': return viewOutlineDrill(p1, p2, p3);
     case 'dquiz': return viewDiscQuiz(p1, p2);
     case 'graph': return viewGraph(p1);
     case 'formato': return viewFormat(p1);
@@ -4211,6 +4213,121 @@ function bindTagField(root, id) {
     b.remove();
   }));
 }
+/* ---------- v4.61: tag proposti dall’AI ----------
+   L’AI legge titolo, cartella e appunti (di una o più sezioni) e propone dei tag,
+   preferendo quelli che usi già. Tu scegli quali tenere: niente si salva da solo. */
+async function aiSuggestTags(secs, { md = null, title = null, signal } = {}) {
+  const list = Array.isArray(secs) ? secs : [secs];
+  const known = allTags().map(([t]) => t).slice(0, 150);
+  const have = [...new Set(list.flatMap(tagsOf))];
+  const per = Math.max(1200, Math.floor(12000 / list.length));
+  const body = list.map((s, i) => {
+    const t = i === 0 && title !== null ? title : s.title;
+    const text = aiText(i === 0 && md !== null ? md : (s.md || '')).trim();
+    const nb = nbById(s.notebookId);
+    return `### SEZIONE: ${t}\nNotebook: ${nb ? nb.name : ''}${groupPathText(s) ? ` › ${groupPathText(s)}` : ''}\n${text ? text.slice(0, per) : '(senza appunti: usa titolo e cartella)'}`;
+  }).join('\n\n');
+  const r = await AI.generate({
+    system: promptFor('tags'),
+    text: `${list.length > 1 ? `Sono ${list.length} sezioni: proponi tag adatti a TUTTE (comuni a tutte).\n\n` : ''}TAG GIÀ USATI: ${known.length ? known.join(', ') : 'nessuno'}\nTAG CHE ${list.length > 1 ? 'HANNO GIÀ' : 'HA GIÀ'}: ${have.length ? have.join(', ') : 'nessuno'}\n\n${body}`,
+    maxTokens: 1500, json: true, signal, timeoutMs: 60000
+  });
+  const m = String(r.text || '').match(/\{[\s\S]*\}|\[[\s\S]*\]/);
+  if (!m) throw new Error('L’AI non ha restituito tag leggibili: riprova.');
+  let j;
+  try { j = JSON.parse(m[0]); } catch { throw new Error('L’AI non ha restituito tag leggibili: riprova.'); }
+  const arr = Array.isArray(j) ? j : (j.tags || j.tag || []);
+  const out = [];
+  const seen = new Set(have);
+  arr.forEach(x => {
+    const raw = typeof x === 'string' ? x : (x && (x.tag || x.t || x.nome)) || '';
+    const t = normTag(raw);
+    if (!t || seen.has(t)) return;
+    seen.add(t);
+    out.push({ t, why: typeof x === 'object' && x ? String(x.perche || x.why || '').trim().slice(0, 80) : '', known: known.includes(t) });
+  });
+  if (!out.length) throw new Error(have.length ? 'L’AI non ha trovato tag nuovi da aggiungere a quelli che ci sono già.' : 'L’AI non ha proposto tag: riprova.');
+  return out.slice(0, 10);
+}
+// pulsante “✨ Proponi tag” vicino a un campo dei tag: le proposte compaiono come chip da scegliere
+function aiTagSuggestHtml(id) {
+  if (!AI.ready()) return '';
+  return `<div class="ai-tag-box" data-aitag="${id}">
+    <button type="button" class="btn sm" data-aitag-go>✨ Proponi tag con ${AI.name()}</button>
+    <div class="ai-tag-out" hidden></div>
+  </div>`;
+}
+function bindAiTagSuggest(root, id, getSecs, getCtx = () => ({})) {
+  const host = root.querySelector(`[data-aitag="${id}"]`);
+  const inp = root.querySelector('#' + id);
+  if (!host || !inp) return;
+  const btn = $('[data-aitag-go]', host), out = $('.ai-tag-out', host);
+  let ctl = null;
+  const label = btn.textContent;
+  btn.addEventListener('click', async () => {
+    if (ctl) { ctl.abort(); return; }
+    ctl = new AbortController();
+    btn.textContent = 'Penso ai tag… (tocca per annullare)';
+    out.hidden = false;
+    out.innerHTML = '<p class="hint">L’AI legge gli appunti e i tag che usi già…</p>';
+    try {
+      const sug = await aiSuggestTags(getSecs(), { ...getCtx(), signal: ctl.signal });
+      if (!host.isConnected) return;
+      const cur = new Set(parseTags(inp.value));
+      out.innerHTML = `<p class="hint">Tocca i tag da aggiungere (★ = lo usi già in altre sezioni):</p>
+        <div class="ai-tag-chips">${sug.map(x => `<button type="button" class="tag ai-tag${cur.has(x.t) ? ' on' : ''}" data-aitag-t="${esc(x.t)}" aria-pressed="${cur.has(x.t)}" title="${esc(x.why)}">${x.known ? '★ ' : ''}#${esc(x.t)}${x.why ? `<small>${esc(x.why)}</small>` : ''}</button>`).join('')}</div>
+        <div class="inline"><button type="button" class="btn sm ghost" data-aitag-all>Aggiungi tutti</button></div>`;
+    } catch (err) {
+      if (err.name !== 'AbortError' && host.isConnected) out.innerHTML = `<p class="hint warn-hint">${esc(err.message || 'Non riuscito: riprova tra poco.')}</p>`;
+      else out.hidden = true;
+    }
+    ctl = null;
+    if (btn.isConnected) btn.textContent = label;
+  });
+  const sync = () => {
+    const cur = new Set(parseTags(inp.value));
+    $$('[data-aitag-t]', out).forEach(b => { const onIt = cur.has(b.dataset.aitagT); b.classList.toggle('on', onIt); b.setAttribute('aria-pressed', String(onIt)); });
+  };
+  out.addEventListener('click', e => {
+    const all = e.target.closest('[data-aitag-all]');
+    const b = e.target.closest('[data-aitag-t]');
+    if (!all && !b) return;
+    let cur = parseTags(inp.value);
+    if (all) $$('[data-aitag-t]', out).forEach(x => { if (!cur.includes(x.dataset.aitagT)) cur.push(x.dataset.aitagT); });
+    else if (cur.includes(b.dataset.aitagT)) cur = cur.filter(t => t !== b.dataset.aitagT);
+    else cur.push(b.dataset.aitagT);
+    inp.value = cur.join(', ');
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+    inp.dispatchEvent(new Event('change', { bubbles: true }));
+    sync();
+  });
+  inp.addEventListener('input', sync);
+}
+// v4.61: i tag di una sezione, dalla sua pagina (senza passare da Modifica)
+function secTagsSheet(sec) {
+  return new Promise(resolve => {
+    const sh = openSheet(`
+      <h2>Tag della sezione</h2>
+      <p class="sheet-sub">${esc(sec.title)}</p>
+      ${tagFieldHtml('stTags', tagsOf(sec))}
+      ${aiTagSuggestHtml('stTags')}
+      <div class="modal-actions">
+        <button class="btn ghost" type="button" data-stt="no">Annulla</button>
+        <button class="btn primary" type="button" data-stt="ok">Salva</button>
+      </div>`, { label: 'Tag della sezione', onClose: v => resolve(!!v) });
+    bindTagField(sh.el, 'stTags');
+    bindAiTagSuggest(sh.el, 'stTags', () => [sec]);
+    sh.el.addEventListener('click', async e => {
+      const b = e.target.closest('[data-stt]');
+      if (!b) return;
+      if (b.dataset.stt === 'no') { sh.close(false); return; }
+      sec.tags = parseTags($('#stTags', sh.el).value);
+      await saveSection(sec);
+      toast(sec.tags.length ? `Tag salvati: ${sec.tags.map(t => `#${t}`).join(' ')}` : 'Tag tolti');
+      sh.close(true);
+    });
+  });
+}
 function viewTag(name) {
   const t = normTag(name || '');
   if (!t) {
@@ -4418,6 +4535,14 @@ const PROMPT_DEFAULTS = {
     '### Ricordato bene',
     '### Mancante (in ordine di importanza)',
     '### Errori (solo se ci sono affermazioni sbagliate)'
+  ].join('\n'),
+  tags: [
+    'Sei un assistente che organizza gli appunti di una studentessa di medicina.',
+    'Proponi da 3 a 8 tag per classificare la sezione che ricevi, utili per ritrovarla e collegarla ad argomenti di altre materie.',
+    '- Ogni tag: da 1 a 3 parole, in italiano, minuscolo, senza # (es. nefrologia, glomerulonefriti, sindrome nefrosica, terapia, diagnosi differenziale).',
+    '- Copri: la specialità o materia, l’organo o apparato, i concetti chiave trasversali e, se serve, il tipo di contenuto (fisiopatologia, terapia, diagnosi…).',
+    '- Se nell’elenco dei TAG GIÀ USATI c’è un tag adatto, usa quello con la stessa grafia invece di inventarne uno simile.',
+    '- Non ripetere il nome del notebook o il titolo intero della sezione, e non proporre tag che la sezione ha già.'
   ].join('\n')
 };
 const PROMPT_INFO = [
@@ -4425,7 +4550,8 @@ const PROMPT_INFO = [
   ['cards', 'Flashcard dagli appunti', 'Nella scheda Flashcard di una sezione, con “Genera con l’AI”. Il formato D:/R: si aggiunge da solo.'],
   ['questions', 'Domande per il richiamo', 'In Importa e nella scheda Domande. Il formato D:/R: si aggiunge da solo.'],
   ['front', 'Domanda di una flashcard', 'Quando l’AI propone il fronte a partire dalla risposta, anche in Trascina.'],
-  ['eval', 'Valutazione della pagina bianca', 'Quando l’AI confronta il tuo richiamo con gli appunti. La riga del punteggio serve per suggerire il voto.']
+  ['eval', 'Valutazione della pagina bianca', 'Quando l’AI confronta il tuo richiamo con gli appunti. La riga del punteggio serve per suggerire il voto.'],
+  ['tags', 'Tag proposti per le sezioni', 'Con “✨ Proponi tag”, in Modifica (Cartella e tag), nel pulsante # Tag della sezione e nella selezione multipla. Il formato JSON della risposta si aggiunge da solo.']
 ];
 const QA_FORMAT = 'Formato della risposta, senza altro testo prima o dopo:\nD: <domanda>\nR: <risposta>';
 const promptsRec = () => state.links.find(l => l.kind === 'prompts');
@@ -4448,6 +4574,7 @@ function promptFor(key, opts = {}) {
   if (key === 'cards' || key === 'questions') return `${base}\n\n${QA_FORMAT}`;
   if (key === 'front') return `${base}\nRispondi solo con la domanda, senza virgolette.`;
   if (key === 'eval') return /punteggio/i.test(base) ? base : `${base}\n\nInizia la risposta con la riga **Punteggio: X/100**.`;
+  if (key === 'tags') return `${base}\n\nRispondi SOLO con JSON valido, senza altro testo: {"tags": [{"tag": "...", "perche": "motivo in 3-8 parole"}]}`;
   return base;
 }
 function settingsPromptsHtml() {
@@ -5230,7 +5357,7 @@ const Nav = {
     const p = String(h || '').replace(/^#\/?/, '').split('/');
     if (p[0] === 'sec') { const s = secById(p[1]); return s ? `Torna a “${s.title}”` : 'Indietro'; }
     if (p[0] === 'nb') { const n = nbById(p[1]); const g = n && p[2] ? groupsOf(n).find(x => x.id === p[2]) : null; return g ? `Torna a ${g.name}` : n ? `Torna a ${n.name}` : 'Indietro'; }
-    const names = { quiz: 'Allenamento', pad: 'Blocco note', scores: 'Score clinici', viva: 'Interrogazione', papers: 'Articoli', raccolta: 'Raccolta', micro: 'Microbiologia', pharma: 'Farmacologia', anat: 'Atlante di anatomia', atlas: 'Atlante diagnostico', diary: 'Diario di tirocinio', examq: 'Domande d’esame', semei: 'Semeiotica', lab: 'Medicina di laboratorio', cases: 'Casi clinici', incomplete: 'Da completare', review: 'Ripasso', search: 'Cerca', calendar: 'Calendario', clinic: 'Note cliniche', glossary: 'Glossario', cards: 'Flashcard', pdfs: 'PDF', pdf: 'PDF', notebooks: 'Notebook', tag: p[1] ? `#${p[1]}` : 'Tag', exam: 'Simulazione' };
+    const names = { scaletta: 'Scaletta', quiz: 'Allenamento', pad: 'Blocco note', scores: 'Score clinici', viva: 'Interrogazione', papers: 'Articoli', raccolta: 'Raccolta', micro: 'Microbiologia', pharma: 'Farmacologia', anat: 'Atlante di anatomia', atlas: 'Atlante diagnostico', diary: 'Diario di tirocinio', examq: 'Domande d’esame', semei: 'Semeiotica', lab: 'Medicina di laboratorio', cases: 'Casi clinici', incomplete: 'Da completare', review: 'Ripasso', search: 'Cerca', calendar: 'Calendario', clinic: 'Note cliniche', glossary: 'Glossario', cards: 'Flashcard', pdfs: 'PDF', pdf: 'PDF', notebooks: 'Notebook', tag: p[1] ? `#${p[1]}` : 'Tag', exam: 'Simulazione' };
     return names[p[0]] ? `Torna a ${names[p[0]]}` : 'Indietro';
   },
   init() {

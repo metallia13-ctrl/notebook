@@ -173,6 +173,7 @@ function viewNotebook(id, folderId = '') {
             <button class="btn" data-act="new-sub-here">＋ Cartella</button>
             <button class="btn" data-act="html-here" title="Carica uno o più file HTML: ognuno diventa una sezione">＋ Mappa HTML</button>
             <a class="btn" href="#/import/${id}/${folder.id}">Importa</a>
+            ${fsecs.length ? '<button class="btn" type="button" data-act="sec-select" title="Scegli più sezioni per spostarle in un’altra cartella, dar loro un tag o eliminarle (anche: tieni premuta una sezione)">☑ Seleziona</button>' : ''}
           </div>
           <div class="nb-actgrp is-study">
             ${fsecs.length ? `<a class="btn" href="#/viva/grp/${folder.id}">Interrogami</a><a class="btn" href="#/dquiz/grp/${folder.id}" title="Quiz di discriminazione su tutte le sezioni della cartella">Quiz</a>` : ''}
@@ -207,6 +208,7 @@ function viewNotebook(id, folderId = '') {
           <button class="btn" data-act="new-sec">＋ Nuova sezione</button>
           <button class="btn" data-act="new-grp">＋ Cartella</button>
           <button class="btn" data-act="html-here" title="Carica uno o più file HTML: ognuno diventa una sezione">＋ Mappa HTML</button>
+          ${secs.length ? '<button class="btn" type="button" data-act="sec-select" title="Scegli più sezioni per spostarle in un’altra cartella, dar loro un tag o eliminarle (anche: tieni premuta una sezione). Con la ricerca puoi prenderle da cartelle diverse.">☑ Seleziona</button>' : ''}
         </div>
         <div class="nb-actgrp is-study">
           ${nbCards.length ? `<a class="btn" href="#/deck/${nb.id}">Flashcard</a>` : ''}
@@ -239,6 +241,7 @@ function viewNotebook(id, folderId = '') {
   `);
 
   const box = $('#nbBody');
+  bindSectionSelect(nb, $('[data-act="sec-select"]'));
   // cartelle: un tocco le apre (non sul pulsante delle opzioni)
   box.addEventListener('click', e => {
     const fc = e.target.closest('[data-open]');
@@ -298,6 +301,7 @@ function viewNotebook(id, folderId = '') {
       ...(secs.length >= 2 ? [{ key: 'merge', label: '🔀 Unisci sezioni (con AI o manuale)' }] : []),
       { key: 'exam', label: 'Simulazione d’esame su questa cartella' },
       { key: 'listen', label: 'Ascolta in sequenza' },
+      { key: 'olrep', label: '📋 Ripeti con le scalette, una sezione dopo l’altra' },
       { key: 'rename', label: 'Rinomina' },
       { key: 'move', label: 'Sposta in un’altra cartella' },
       { key: 'up', label: 'Sposta su', disabled: si <= 0 },
@@ -322,6 +326,12 @@ function viewNotebook(id, folderId = '') {
     if (choice === 'listen') {
       const ids = groupTreeIds(nb, g);
       return Playlist.start(nbReadingOrder(nb).filter(s => ids.has(s.groupId)), g.name);
+    }
+    if (choice === 'olrep') {
+      const ids = groupTreeIds(nb, g);
+      const first = nbReadingOrder(nb).find(s => ids.has(s.groupId) && ((typeof outlineOf === 'function' && outlineOf(s)) || /^#{1,4}\s/m.test(s.md || '')));
+      if (!first) { toast('In questa cartella non ci sono sezioni con titoli o una scaletta salvata'); return; }
+      return go(`#/scaletta/sec/${first.id}/${g.id}`);
     }
     if (choice === 'move') {
       // può andare in qualunque cartella che non sia lei stessa o una di quelle che contiene
@@ -463,6 +473,268 @@ function viewNotebook(id, folderId = '') {
       if (fc && !e.target.closest('[data-gmenu]')) go(`#/nb/${id}/${fc.dataset.open}`);
     });
   }
+}
+
+/* =====================================================================
+   v4.61: selezione multipla delle sezioni
+   Nel notebook e nelle cartelle: “☑ Seleziona” (o tieni premuta una sezione,
+   tasto destro sul PC), poi tocchi le sezioni; Maiusc + clic prende tutte
+   quelle in mezzo. Le scelte si spostano insieme in un’altra cartella o in
+   un altro notebook, ricevono un tag o si eliminano. Funziona anche sui
+   risultati della ricerca, così prendi sezioni da cartelle diverse.
+   ===================================================================== */
+function bindSectionSelect(nb, btn) {
+  const view = $('#view');
+  if (!btn || !view) return;
+  let on = false;
+  let picked = new Set();
+  let lastIdx = -1;
+  const bar = document.createElement('div');
+  bar.className = 'ink-bar cs-bar ss-bar';
+  bar.hidden = true;
+  bar.setAttribute('role', 'toolbar');
+  bar.setAttribute('aria-label', 'Sezioni selezionate');
+  bar.innerHTML = `
+    <b class="cs-n" aria-live="polite"></b>
+    <button type="button" class="btn sm ghost" data-ss="all">Tutte</button>
+    <button type="button" class="btn sm ghost" data-ss="none">Nessuna</button>
+    <button type="button" class="btn sm primary" data-ss="move">📁 Sposta in…</button>
+    <button type="button" class="btn sm ghost" data-ss="tag"># Tag…</button>
+    <button type="button" class="btn sm danger-solid" data-ss="del">Elimina</button>
+    <button type="button" class="btn sm ghost" data-ss="end">Fine</button>`;
+  document.body.append(bar);
+  // l’elenco visibile: i risultati della ricerca, se stai cercando, altrimenti la pagina
+  const visibleRows = () => {
+    const found = $('#nbFound');
+    const host = found && !found.hidden ? found : $('#nbBody');
+    return host ? $$('.sec-list li[data-id]', host) : [];
+  };
+  const allRows = () => $$('.sec-list li[data-id]', view);
+  const paint = () => {
+    allRows().forEach(li => {
+      li.classList.toggle('cs-on', on && picked.has(li.dataset.id));
+      const boxEl = $('.cs-box', li);
+      if (on && !boxEl) li.insertAdjacentHTML('afterbegin', '<span class="cs-box" aria-hidden="true"></span>');
+      if (!on && boxEl) boxEl.remove();
+    });
+    $$('.sec-list', view).forEach(l => l.classList.toggle('cs-mode', on));
+    document.body.classList.toggle('cs-on', on);
+    bar.hidden = !on;
+    $('.cs-n', bar).textContent = `${picked.size} ${picked.size === 1 ? 'selezionata' : 'selezionate'}`;
+    ['move', 'tag', 'del'].forEach(k => { $(`[data-ss="${k}"]`, bar).disabled = !picked.size; });
+    btn.textContent = on ? 'Fine selezione' : '☑ Seleziona';
+    btn.setAttribute('aria-pressed', String(on));
+  };
+  const set = v => { on = v; if (!on) { picked = new Set(); lastIdx = -1; } paint(); };
+  const toggleRow = (li, shift) => {
+    const rows = visibleRows();
+    const idx = rows.indexOf(li);
+    if (shift && lastIdx >= 0 && idx >= 0) {
+      const [a, b] = [Math.min(lastIdx, idx), Math.max(lastIdx, idx)];
+      rows.slice(a, b + 1).forEach(x => picked.add(x.dataset.id));
+    } else if (picked.has(li.dataset.id)) picked.delete(li.dataset.id);
+    else picked.add(li.dataset.id);
+    if (idx >= 0) lastIdx = idx;
+    paint();
+  };
+  btn.addEventListener('click', () => set(!on));
+  const onClick = e => {
+    if (!on) return;
+    const li = e.target.closest('.sec-list li[data-id]');
+    if (!li || !view.contains(li)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    toggleRow(li, e.shiftKey);
+  };
+  view.addEventListener('click', onClick, true);
+  // tieni premuta una sezione (o tasto destro): parte la selezione con quella già scelta
+  const onCtx = e => {
+    const li = e.target.closest('.sec-list li[data-id]');
+    if (!li || !view.contains(li)) return;
+    e.preventDefault();
+    if (!on) { on = true; picked = new Set(); }
+    if (!picked.has(li.dataset.id)) toggleRow(li, false); else paint();
+    if (navigator.vibrate) { try { navigator.vibrate(12); } catch { /* niente */ } }
+  };
+  view.addEventListener('contextmenu', onCtx);
+  // la ricerca ridisegna i risultati: rimetto i segni
+  const found = $('#nbFound');
+  const mo = found ? new MutationObserver(() => { if (on) paint(); }) : null;
+  if (mo) mo.observe(found, { childList: true });
+  const onEsc = e => { if (on && e.key === 'Escape' && !$('#modalRoot').children.length) set(false); };
+  document.addEventListener('keydown', onEsc);
+  addCleanup(() => {
+    view.removeEventListener('click', onClick, true);
+    view.removeEventListener('contextmenu', onCtx);
+    document.removeEventListener('keydown', onEsc);
+    if (mo) mo.disconnect();
+    bar.remove();
+    document.body.classList.remove('cs-on');
+  });
+  bar.addEventListener('click', async e => {
+    const b = e.target.closest('[data-ss]');
+    if (!b || b.disabled) return;
+    const k = b.dataset.ss;
+    if (k === 'end') { set(false); return; }
+    if (k === 'all') { visibleRows().forEach(li => picked.add(li.dataset.id)); paint(); return; }
+    if (k === 'none') { picked = new Set(); paint(); return; }
+    const list = [...picked].map(secById).filter(Boolean);
+    if (!list.length) return;
+    if (k === 'move') {
+      const done = await moveSectionsFlow(nb, list);
+      if (done) { set(false); route(); }
+      return;
+    }
+    if (k === 'tag') {
+      const done = await tagSectionsFlow(list);
+      if (done) { set(false); route(); }
+      return;
+    }
+    if (k === 'del') {
+      const nCards = list.reduce((a, s) => a + cardsOfSection(s.id).length, 0);
+      const ok = await modal({
+        title: `Eliminare ${list.length === 1 ? 'la sezione' : `${list.length} sezioni`}?`,
+        text: `${nCards ? `Verranno eliminate anche ${nCards === 1 ? 'la sua flashcard' : `${nCards} flashcard`}. ` : ''}Spariscono su tutti i tuoi dispositivi. L’operazione non si può annullare.`,
+        confirm: 'Elimina', danger: true
+      });
+      if (!ok) return;
+      for (const s of list) await deleteSection(s.id);
+      toast(list.length === 1 ? 'Sezione eliminata' : `${list.length} sezioni eliminate`);
+      set(false);
+      route();
+    }
+  });
+  paint();
+}
+
+// Dove spostare: una cartella di questo notebook (con la ricerca), la radice, una nuova cartella o un altro notebook
+function pickFolderSheet(nb, { title, sub = '', allowOtherNb = true, currentIds = new Set() } = {}) {
+  return new Promise(resolve => {
+    const groups = groupsOf(nb);
+    const pathName = g => [...groupAncestors(nb, g), g].map(y => y.name).join(' › ');
+    const all = groups.map(g => ({ g, path: pathName(g) })).sort((a, b) => a.path.localeCompare(b.path, 'it', { numeric: true }));
+    const others = allowOtherNb ? state.notebooks.filter(n => n.id !== nb.id && !n.kind) : [];
+    const sh = openSheet(`
+      <h2>${esc(title)}</h2>
+      ${sub ? `<p class="sheet-sub">${esc(sub)}</p>` : ''}
+      ${all.length > 6 ? '<input type="search" class="input search" id="pfQ" placeholder="Cerca una cartella…" aria-label="Cerca una cartella">' : ''}
+      <ul class="list pick-list" id="pfList"></ul>
+      <div class="modal-actions">
+        <button class="btn" type="button" data-pf="new">＋ Nuova cartella</button>
+        ${others.length ? '<button class="btn" type="button" data-pf="nb">In un altro notebook…</button>' : ''}
+        <button class="btn ghost" type="button" data-pf="no">Annulla</button>
+      </div>`, { label: title, onClose: v => resolve(v || null) });
+    const draw = () => {
+      const q = $('#pfQ', sh.el)?.value || '';
+      const rows = [
+        ...(!q ? [{ key: '__top', name: `Direttamente in ${nb.name}`, sub: 'Fuori dalle cartelle', cur: currentIds.has('__top') }] : []),
+        ...all.filter(x => matchTokens(x.path, q)).map(x => ({ key: x.g.id, name: x.g.name, sub: x.path !== x.g.name ? x.path : '', cur: currentIds.has(x.g.id) }))
+      ];
+      $('#pfList', sh.el).innerHTML = rows.slice(0, 150).map(r => `<li><button type="button" class="row" data-pfk="${r.key}"><span class="row-main"><span class="row-title">${r.key === '__top' ? '' : '📁 '}${esc(r.name)}</span>${r.sub || r.cur ? `<span class="row-sub">${esc([r.sub, r.cur ? 'ci sono già sezioni scelte' : ''].filter(Boolean).join(' · '))}</span>` : ''}</span></button></li>`).join('') || '<li class="hint">Nessuna cartella trovata.</li>';
+    };
+    draw();
+    $('#pfQ', sh.el)?.addEventListener('input', draw);
+    sh.el.addEventListener('click', e => {
+      const r = e.target.closest('[data-pfk]');
+      if (r) { sh.close({ nbId: nb.id, groupId: r.dataset.pfk === '__top' ? null : r.dataset.pfk }); return; }
+      const b = e.target.closest('[data-pf]');
+      if (!b) return;
+      if (b.dataset.pf === 'no') sh.close(null);
+      else sh.close({ action: b.dataset.pf });
+    });
+    setTimeout(() => $('#pfQ', sh.el)?.focus(), 40);
+  });
+}
+
+async function moveSectionsFlow(nb, list) {
+  const n = list.length;
+  const what = n === 1 ? `“${list[0].title}”` : `${n} sezioni`;
+  const curIds = new Set(list.map(s => s.groupId || '__top'));
+  let dest = await pickFolderSheet(nb, { title: `Sposta ${what} in…`, sub: 'Tocca la cartella di destinazione', currentIds: curIds });
+  if (!dest) return false;
+  if (dest.action === 'new') {
+    const parentId = await new Promise(res => {
+      const groups = groupsOf(nb);
+      if (!groups.length) { res('__top'); return; }
+      actionSheet('Dove creare la nuova cartella?', [
+        { key: '__top', label: `Direttamente in ${nb.name}` },
+        ...groups.map(g => ({ key: g.id, label: [...groupAncestors(nb, g), g].map(y => y.name).join(' › ') }))
+      ]).then(res);
+    });
+    if (!parentId) return false;
+    const g = await createGroupFlow(nb, parentId === '__top' ? null : parentId);
+    if (!g) return false;
+    dest = { nbId: nb.id, groupId: g.id };
+  } else if (dest.action === 'nb') {
+    const others = state.notebooks.filter(x => x.id !== nb.id && !x.kind);
+    const to = await actionSheet(`Sposta ${what} nel notebook…`, others.map(x => ({ key: x.id, label: x.name })));
+    if (!to) return false;
+    const tnb = nbById(to);
+    let gid = null;
+    if (groupsOf(tnb).length) {
+      const d2 = await pickFolderSheet(tnb, { title: `In quale cartella di ${tnb.name}?`, allowOtherNb: false });
+      if (!d2) return false;
+      if (d2.action === 'new') { const g = await createGroupFlow(tnb); if (!g) return false; gid = g.id; }
+      else gid = d2.groupId;
+    }
+    dest = { nbId: to, groupId: gid };
+  }
+  const tnb = nbById(dest.nbId);
+  const snap = list.map(s => ({ s, nbId: s.notebookId, groupId: s.groupId || null }));
+  const moveOne = async (s, nbId, groupId) => {
+    if (s.notebookId !== nbId) {
+      s.notebookId = nbId;
+      for (const p of pdfsOf(s.id)) { p.notebookId = nbId; await savePdfMeta(p); }
+      const cards = cardsOfSection(s.id);
+      cards.forEach(c => { c.notebookId = nbId; });
+      if (cards.length) await saveCards(cards);
+    }
+    s.groupId = groupId;
+    await saveSection(s);
+  };
+  for (const s of list) await moveOne(s, dest.nbId, dest.groupId);
+  const gName = dest.groupId ? groupsOf(tnb).find(g => g.id === dest.groupId)?.name : '';
+  toast(`${n === 1 ? 'Sezione spostata' : `${n} sezioni spostate`} in ${gName || tnb.name}`, '', {
+    label: 'Annulla',
+    fn: async () => { for (const x of snap) await moveOne(x.s, x.nbId, x.groupId); toast('Spostamento annullato'); route(); }
+  });
+  return true;
+}
+
+// Tag a più sezioni insieme: aggiungi (o togli) quelli che scrivi
+function tagSectionsFlow(list) {
+  return new Promise(resolve => {
+    const onAll = [...new Set(list.flatMap(tagsOf))].filter(t => list.every(s => tagsOf(s).includes(t)));
+    const sh = openSheet(`
+      <h2>Tag per ${list.length === 1 ? '1 sezione' : `${list.length} sezioni`}</h2>
+      ${tagFieldHtml('ssTags', [])}
+      ${aiTagSuggestHtml('ssTags')}
+      ${onAll.length ? `<p class="hint">Hanno già tutte: ${onAll.map(t => `<button type="button" class="tag" data-rmtag="${esc(t)}" title="Toglilo da tutte">#${esc(t)} ✕</button>`).join(' ')}</p>` : ''}
+      <p class="hint" id="ssMsg">I tag che scrivi si aggiungono a quelli che le sezioni hanno già.</p>
+      <div class="modal-actions">
+        <button class="btn ghost" type="button" data-sst="no">Annulla</button>
+        <button class="btn primary" type="button" data-sst="ok">Aggiungi i tag</button>
+      </div>`, { label: 'Tag alle sezioni', onClose: v => resolve(!!v) });
+    bindTagField(sh.el, 'ssTags');
+    bindAiTagSuggest(sh.el, 'ssTags', () => list.slice(0, 12));
+    const rm = new Set();
+    sh.el.addEventListener('click', async e => {
+      const r = e.target.closest('[data-rmtag]');
+      if (r) { rm.add(r.dataset.rmtag); r.remove(); $('#ssMsg', sh.el).textContent = `Da togliere: ${[...rm].map(t => `#${t}`).join(', ')}`; return; }
+      const b = e.target.closest('[data-sst]');
+      if (!b) return;
+      if (b.dataset.sst === 'no') { sh.close(false); return; }
+      const add = parseTags($('#ssTags', sh.el).value);
+      if (!add.length && !rm.size) { toast('Scrivi almeno un tag'); return; }
+      for (const s of list) {
+        s.tags = [...new Set([...tagsOf(s).filter(t => !rm.has(t)), ...add])];
+        await saveSection(s);
+      }
+      toast(`Tag aggiornati su ${list.length === 1 ? '1 sezione' : `${list.length} sezioni`}`);
+      sh.close(true);
+    });
+    setTimeout(() => $('#ssTags', sh.el)?.focus(), 40);
+  });
 }
 
 async function createGroupFlow(nb, parentId = null) {
@@ -642,11 +914,13 @@ function viewSection(id, mode) {
         ${caseSec ? '<button class="btn sm" type="button" data-act="case-meta">Dati del caso</button><button class="btn sm" type="button" data-act="case-photo">＋ Foto</button><button class="btn sm" type="button" data-act="case-pdf">＋ PDF</button>' : ''}
         ${semSec ? '<button class="btn sm" type="button" data-act="semei-meta">Dati della scheda</button><button class="btn sm" type="button" data-act="case-photo">＋ Foto</button>' : ''}
         ${spCfg ? `<button class="btn sm" type="button" data-act="sp-meta">${spCfg.kind === 'diary' ? 'Dati della giornata' : 'Dati della scheda'}</button><button class="btn sm" type="button" data-act="case-photo">＋ Foto</button>` : ''}
+        <button class="btn sm" type="button" data-act="sec-tags" title="Aggiungi o togli tag${AI.ready() ? ', anche proposti dall’AI' : ''}"># Tag${tagsOf(sec).length ? ` (${tagsOf(sec).length})` : ''}</button>
         <a class="btn sm" href="#/pdfs/${sec.id}">PDF${pdfsOf(sec.id).length + pdfRefsOf(sec).length ? ` (${pdfsOf(sec.id).length + pdfRefsOf(sec).length})` : ''}</a>
         ${clipsForSec(sec).length ? `<a class="btn sm" href="#/raccolta/sec/${sec.id}" title="Dalla Raccolta: elementi con un tag uguale al titolo o ai tag della sezione">📌 Raccolta (${clipsForSec(sec).length})</a>` : ''}
         <a class="btn sm" href="#/split" title="Apri di fianco un’altra sezione o un PDF">⇆ Affianca</a>
         ${sec.md.trim() ? `<a class="btn sm" href="#/print/sec/${sec.id}" title="Stampa la sezione o salvala in PDF">Stampa</a>` : ''}
         ${sec.md.trim().length > 150 ? `<a class="btn sm" href="#/viva/sec/${sec.id}" title="Il professore (l’AI) ti interroga su questa sezione">Interrogami</a>` : ''}
+        ${sec.md.trim() || (typeof outlineOf === 'function' && outlineOf(sec)) ? `<a class="btn sm" href="#/scaletta/sec/${sec.id}" title="Ripeti a voce seguendo solo la scaletta: la tua, oppure creata sul momento dai titoli o dall’AI">📋 Scaletta</a>` : ''}
         ${Focus.on() ? '' : '<button class="btn sm" type="button" data-act="focus" title="Un obiettivo e un timer: il menu sparisce finché non hai finito">🎯 Fuoco</button>'}
         ${nb && secsOf(nb.id).length >= 2 ? '<button class="btn sm" type="button" data-act="merge-sec" title="Unisci questa sezione con una o più sezioni doppie o correlate">🔀 Unisci</button>' : ''}
         ${(sec.studyhub || sec.srs?.due || (sec.srs?.history && sec.srs.history.length) || addReviewsOf(sec).length || sec.md.trim()) ? '<button class="btn sm" type="button" data-act="srs-manage" title="Gestisci il ripasso o crea un ripasso a parte per nuove aggiunte">↺ Ripasso</button>' : ''}
@@ -676,6 +950,7 @@ function viewSection(id, mode) {
       </nav>` : ''}
   `);
   on('[data-act="merge-sec"]', 'click', () => mergeSectionsFlow({ nb, primarySec: sec }));
+  on('[data-act="sec-tags"]', 'click', async () => { if (await secTagsSheet(sec)) route(); });
   on('[data-act="srs-manage"]', 'click', () => resetSectionReview(sec));
   on('[data-act="labels"]', 'click', () => startLabels(sec));
   on('[data-act="focus"]', 'click', () => Focus.start(sec.id));
@@ -3561,6 +3836,7 @@ function modeEdit(sec, body, opts = {}) {
           <label class="field"><span>Cartella</span>
             <select class="input" id="edGroup">${groupOptions(nbById(sec.notebookId), groupOf(sec)?.id || '')}</select></label>
           ${tagFieldHtml('edTags', curTags)}
+          ${aiTagSuggestHtml('edTags')}
         </div>
       </details>
     </div>
@@ -4069,6 +4345,7 @@ function modeEdit(sec, body, opts = {}) {
     setTimeout(() => wy.jump(jmp), 80);
   }
   bindTagField(body, 'edTags');
+  bindAiTagSuggest(body, 'edTags', () => [sec], () => ({ md: ta.value, title: $('#edTitle', body).value.trim() || sec.title }));
 
   // Evita che i pulsanti tolgano la selezione dal testo
   $$('.edit-tools button, #edHlPop button, #edBlkBar button', body).forEach(b => b.addEventListener('pointerdown', e => e.preventDefault()));
@@ -13080,8 +13357,106 @@ function wyList(list, pad) {
   });
   return out.join('\n');
 }
+// v4.61: dentro una cella di tabella gli elenchi e gli a capo restano. Il Markdown delle tabelle
+// tiene una riga sola per cella: le voci diventano righe “• voce” (“◦” e “▪” per i livelli sotto,
+// “1.” per gli elenchi numerati) separate da <br>, come quando incolli una tabella da NotebookLM.
+// Nell’anteprima modificabile tornano elenchi veri (vedi wyLiftCellLists).
+const WY_CELL_MARKS = ['•', '◦', '▪'];
+function wyCellMd(cell) {
+  const lines = [];
+  let cur = document.createElement('div');
+  const flush = () => {
+    const t = wyLine(wyInline(cur));
+    if (t) t.split('\n').forEach(l => { if (l.trim()) lines.push(l.trim()); });
+    cur = document.createElement('div');
+  };
+  const listLines = (list, depth) => {
+    const ordered = list.tagName === 'OL';
+    let n = +(list.getAttribute('start') || 1);
+    [...list.children].forEach(li => {
+      if (li.tagName === 'UL' || li.tagName === 'OL') { listLines(li, depth + 1); return; }
+      if (li.tagName !== 'LI') return;
+      const own = document.createElement('div');
+      const subs = [];
+      li.childNodes.forEach(c => {
+        if (c.nodeType === 1 && (c.tagName === 'UL' || c.tagName === 'OL')) subs.push(c);
+        else own.append(c.cloneNode(true));
+      });
+      const txt = wyLine(wyInline(own)).replace(/\n/g, ' ').trim();
+      const mark = ordered && depth === 0 ? `${n++}.` : WY_CELL_MARKS[Math.min(depth, WY_CELL_MARKS.length - 1)];
+      if (txt) lines.push(`${mark} ${txt}`);
+      subs.forEach(sub => listLines(sub, depth + 1));
+    });
+  };
+  const walk = node => {
+    node.childNodes.forEach(n => {
+      if (n.nodeType === 1 && (n.tagName === 'UL' || n.tagName === 'OL')) { flush(); listLines(n, 0); return; }
+      if (n.nodeType === 1 && /^(DIV|P)$/.test(n.tagName)) { flush(); if (n.querySelector('ul, ol')) walk(n); else cur.append(...[...n.childNodes].map(c => c.cloneNode(true))); flush(); return; }
+      cur.append(n.cloneNode(true));
+    });
+  };
+  walk(cell);
+  flush();
+  return lines.map(l => l.replace(/\|/g, '\\|')).join('<br>');
+}
+// nell’anteprima modificabile: le righe “• voce” di una cella tornano un elenco vero, così Invio
+// aggiunge una voce e i pulsanti dell’elenco e del rientro funzionano anche dentro la tabella
+function wyLiftCellLists(root) {
+  const markOf = seg => {
+    const first = seg.find(n => n.nodeType === 3 ? n.nodeValue.trim() : n.nodeType === 1);
+    if (!first) return null;
+    let tn = first;
+    while (tn && tn.nodeType === 1) tn = tn.firstChild;
+    if (!tn || tn.nodeType !== 3) return null;
+    const m = tn.nodeValue.match(/^\s*(?:([•◦▪])|(\d{1,3})[.)])\s+/);
+    if (!m) return null;
+    return { tn, len: m[0].length, depth: m[1] ? WY_CELL_MARKS.indexOf(m[1]) : 0, ordered: !m[1], start: m[2] ? +m[2] : 1 };
+  };
+  $$('td, th', root).forEach(cell => {
+    if (cell.querySelector('ul, ol')) return;
+    const segs = [[]];
+    [...cell.childNodes].forEach(n => { if (n.nodeType === 1 && n.tagName === 'BR') segs.push([]); else segs[segs.length - 1].push(n); });
+    const info = segs.map(markOf);
+    const nBul = info.filter(x => x && !x.ordered).length;
+    const nNum = info.filter(x => x && x.ordered).length;
+    if (!nBul && nNum < 2) return;
+    const frag = document.createDocumentFragment();
+    let stack = [];   // [{ list, depth, li }]
+    let needBr = false;
+    segs.forEach((seg, i) => {
+      const it = info[i];
+      if (!it) {
+        stack = [];
+        if (!seg.some(n => n.nodeType !== 3 || n.nodeValue.trim())) return;
+        if (needBr) frag.append(document.createElement('br'));
+        seg.forEach(n => frag.append(n));
+        needBr = true;
+        return;
+      }
+      it.tn.nodeValue = it.tn.nodeValue.slice(it.len);
+      const tag = it.ordered ? 'OL' : 'UL';
+      while (stack.length && (stack[stack.length - 1].depth > it.depth || (stack[stack.length - 1].depth === it.depth && stack[stack.length - 1].list.tagName !== tag))) stack.pop();
+      let top = stack[stack.length - 1];
+      if (!top || top.depth < it.depth) {
+        const list = document.createElement(tag);
+        if (it.ordered && it.start !== 1) list.setAttribute('start', String(it.start));
+        if (top && top.li) top.li.append(list); else frag.append(list);
+        top = { list, depth: it.depth, li: null };
+        stack.push(top);
+      }
+      const li = document.createElement('li');
+      seg.forEach(n => li.append(n));
+      top.list.append(li);
+      top.li = li;
+      needBr = false;
+    });
+    cell.textContent = '';
+    cell.append(frag);
+    cell.classList.add('wy-cell-list');
+  });
+}
 function wyTable(table) {
-  const rows = [...table.rows].map(r => [...r.cells].map(c => wyLine(wyInline(c)).replace(/\n/g, ' ').replace(/\|/g, '\\|')));
+  const rows = [...table.rows].map(r => [...r.cells].map(wyCellMd));
   if (!rows.length) return '';
   const w = Math.max(...rows.map(r => r.length));
   rows.forEach(r => { while (r.length < w) r.push(''); });
@@ -13230,6 +13605,7 @@ function setupWysiwyg(box, ta, tools, opts = {}) {
     }).join('');
     box.innerHTML = html || '<div class="wy-b wy-new" data-b="new" contenteditable="true" spellcheck="true"><p><br></p></div>';
     box.toggleAttribute('data-empty', !html);
+    $$('.wy-b:not(.wy-lock)', box).forEach(b => { if (b.querySelector('table')) wyLiftCellLists(b); });
     hydrateImages(box);
     hydrateHtmlBlocks(box);
     $$('.wy-ascii-ta', box).forEach(tEl => { tEl.style.height = 'auto'; tEl.style.height = `${Math.min(540, Math.max(72, tEl.scrollHeight + 4))}px`; });

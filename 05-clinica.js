@@ -3770,6 +3770,7 @@ function viewExamPrep(key) {
           <div class="prep-acts">
             <a class="btn sm" href="#/viva/examq/${o.x.id}" title="Il professore ti fa questa domanda">Interrogami</a>
             <button class="btn sm ${outlineOf(o.x) ? '' : 'ghost'}" type="button" data-prep-ol="${o.x.id}" title="La frase d’apertura e i punti nell’ordine in cui dirli">${outlineOf(o.x) ? 'Scaletta ✓' : 'Scaletta'}</button>
+            <a class="btn sm ghost" href="#/scaletta/eq/${o.x.id}" title="Ripeti a voce seguendo solo la scaletta">▶ Ripeti</a>
             <button class="btn sm ghost" type="button" data-prep-edit="${o.x.id}" aria-label="Modifica la domanda e le sezioni collegate">✎</button>
           </div>
         </li>`).join('')}</ol>
@@ -3950,7 +3951,7 @@ function planHtml(key, pl) {
       ${isToday ? `<label class="plan-chk"><input type="checkbox" data-plan-chk="${o.x.id}" ${it.done ? 'checked' : ''} aria-label="Fatto"></label>` : '<span class="plan-chk"></span>'}
       <div class="plan-tx"><span class="plan-kind">${PLAN_KIND[it.type]}</span> ${s ? `<a href="#/sec/${s.id}/read">${esc(o.x.q)}</a>` : esc(o.x.q)} <span class="eq-n" title="Volte che è uscita">${eqFreq(o.x)}×</span></div>
       <div class="plan-acts">
-        ${it.type === 'ol' || it.type === 'rev' ? `<button class="btn sm ${outlineOf(o.x) ? '' : 'ghost'}" type="button" data-prep-ol="${o.x.id}">Scaletta</button>` : ''}
+        ${it.type === 'ol' || it.type === 'rev' ? `<button class="btn sm ${outlineOf(o.x) ? '' : 'ghost'}" type="button" data-prep-ol="${o.x.id}">Scaletta</button><a class="btn sm ghost" href="#/scaletta/eq/${o.x.id}" title="Ripeti a voce seguendo solo la scaletta">▶ Ripeti</a>` : ''}
         ${it.type !== 'ol' ? `<a class="btn sm ghost" href="#/viva/examq/${o.x.id}">Interrogami</a>` : ''}
       </div></li>`;
   };
@@ -5862,6 +5863,238 @@ function bindOutlinePanel(root, owner, { onShow = () => {} } = {}) {
     fill();
   });
   fill();
+}
+
+/* =====================================================================
+   v4.61: Ripeti con la scaletta
+   Una pagina con SOLO la scaletta, grande, per ripetere a voce seguendola.
+   La scaletta può essere quella salvata (preimpostata) oppure creata sul
+   momento: dai titoli degli appunti (subito, senza AI), proposta dall’AI o
+   scritta da te. Un punto alla volta o tutta insieme; le parole chiave si
+   possono nascondere e sbirciare con un tocco. Alla fine segni il ripasso.
+   #/scaletta/sec/<sezione>[/<cartella>]  ·  #/scaletta/eq/<domanda d’esame>
+   ===================================================================== */
+let olDrill = null;
+let olDrillOff = null;
+// la scaletta “al volo” dai titoli: i paragrafi principali sono i punti, i sottotitoli
+// (o le parole in grassetto) le parole chiave; la frase d’apertura è l’inizio del testo, se è breve
+function outlineFromHeadings(md, topic = '') {
+  const src = String(md || '').replace(/\r\n?/g, '\n');
+  const { lines, list } = parseMdHeadings(src);
+  const norm = t => foldAccents(String(t || '').toLowerCase()).replace(/\s+/g, ' ').trim();
+  let heads = list.filter(h => !(h.level === 1 && norm(h.title) === norm(topic)));
+  if (!heads.length) return null;
+  let lvl = Math.min(...heads.map(h => h.level));
+  let top = heads.filter(h => h.level === lvl);
+  // un solo titolo grande che contiene tutto: i punti sono i suoi sottotitoli
+  if (top.length === 1 && heads.some(h => h.level > lvl)) { lvl = Math.min(...heads.filter(h => h.level > lvl).map(h => h.level)); top = heads.filter(h => h.level === lvl); }
+  const clean = t => stripMarks(stripCloze(String(t || ''))).replace(/\*\*|__|`|\[\[|\]\]/g, '').replace(/\s+/g, ' ').trim();
+  const points = top.map(h => {
+    const end = h.endLine;
+    const kids = heads.filter(x => x.level === lvl + 1 && x.line > h.line && x.line < end).map(x => clean(x.title));
+    let kw = kids;
+    if (!kw.length) {
+      const body = lines.slice(h.line + 1, end).join('\n');
+      kw = [...body.matchAll(/\*\*([^*\n]{2,60}?)\*\*/g)].map(m => clean(m[1])).filter(Boolean);
+      if (!kw.length) kw = [...body.matchAll(/==([^=\n]{2,60}?)(?:::[^=\n]*)?==/g)].map(m => clean(m[1])).filter(Boolean);
+    }
+    kw = [...new Set(kw)].slice(0, 8);
+    return `${clean(h.title)}${kw.length ? `: ${kw.join(', ')}` : ''}`;
+  }).filter(Boolean).slice(0, 14);
+  if (!points.length) return null;
+  const firstHead = list.length ? list[0].line : lines.length;
+  const intro = clean(lines.slice(0, firstHead).filter(l => l.trim() && !/^\s*(?:[-*+]|\d+[.)]|\||>|!\[)/.test(l)).join(' '));
+  const open = intro && intro.split(/\s+/).length <= 40 ? intro : '';
+  return { open, points };
+}
+function olDrillOwner(kind, id) {
+  if (kind === 'eq') {
+    const x = examQs().find(r => r.id === id);
+    if (!x) return null;
+    const ctx = typeof eqCtx === 'function' ? eqCtx(x) : { md: '', secIds: [] };
+    const sec = ctx.secIds && ctx.secIds[0] ? secById(ctx.secIds[0]) : null;
+    return { owner: x, topic: x.q, md: sec ? sec.md : ctx.md, sec, back: `#/examq/prep/${encodeURIComponent(eqSubjKey(x))}`, backLabel: 'Preparazione all’esame' };
+  }
+  const sec = secById(id);
+  if (!sec) return null;
+  return { owner: sec, topic: sec.title, md: sec.md || '', sec, back: `#/sec/${sec.id}/read`, backLabel: sec.title };
+}
+function viewOutlineDrill(kind, id, scopeId) {
+  // ridisegnando la pagina tolgo gli ascoltatori della volta prima
+  if (olDrillOff) olDrillOff();
+  const offs = [];
+  const off = () => { offs.splice(0).forEach(fn => { try { fn(); } catch { /* niente */ } }); if (olDrillOff === off) olDrillOff = null; };
+  olDrillOff = off;
+  addCleanup(off);
+  const o = olDrillOwner(kind, id);
+  if (!o) return notFound('Questo argomento');
+  const key = `${kind}/${id}`;
+  const saved = outlineOf(o.owner);
+  const heads = outlineFromHeadings(o.md, o.topic);
+  if (!olDrill || olDrill.key !== key) {
+    olDrill = { key, src: saved ? 'saved' : heads ? 'heads' : '', ol: null, step: 0, mode: (olDrill && olDrill.mode) || 'step', hideKw: !!(olDrill && olDrill.hideKw), t0: Date.now(), peek: new Set() };
+  }
+  const st = olDrill;
+  if (st.src === 'saved') st.ol = saved;
+  else if (st.src === 'heads') st.ol = heads;
+  if (st.src === 'saved' && !saved) { st.src = heads ? 'heads' : ''; st.ol = heads; }
+  const ol = st.ol;
+  const pts = ol ? ol.points || [] : [];
+  const hasOpen = !!(ol && String(ol.open || '').trim());
+  const total = pts.length + (hasOpen ? 1 : 0);
+  if (st.mode === 'all') st.step = total;
+  st.step = Math.max(0, Math.min(st.step, total));
+  // le sezioni vicine, per ripetere una scaletta dopo l’altra
+  let prevS = null, nextS = null;
+  if (kind === 'sec' && o.sec) {
+    const nb = nbById(o.sec.notebookId);
+    let order = nb ? nbReadingOrder(nb) : [];
+    const g = scopeId && nb ? groupsOf(nb).find(x => x.id === scopeId) : null;
+    if (g) { const tree = groupTreeIds(nb, g); order = order.filter(s => tree.has(s.groupId)); }
+    order = order.filter(s => s.id === o.sec.id || outlineOf(s) || /^#{1,4}\s/m.test(s.md || ''));
+    const at = order.findIndex(s => s.id === o.sec.id);
+    if (at > 0) prevS = order[at - 1];
+    if (at >= 0 && at < order.length - 1) nextS = order[at + 1];
+  }
+  const scopeTail = scopeId ? `/${scopeId}` : '';
+  const ptHtml = (p, i) => {
+    const k = p.indexOf(':');
+    const has = k > 0 && k < 80;
+    const ttl = has ? p.slice(0, k).trim() : p;
+    const kw = has ? p.slice(k + 1).trim() : '';
+    const showKw = kw && (!st.hideKw || st.peek.has(i));
+    return `<li class="old-pt${i + (hasOpen ? 1 : 0) === st.step - 1 ? ' is-new' : ''}" data-olp-i="${i}">
+      <span class="old-ttl">${esc(ttl)}</span>
+      ${kw ? (showKw ? `<span class="old-kw">${esc(kw)}</span>` : '<button type="button" class="old-peek" data-old-peek>sbircia le parole chiave</button>') : ''}
+    </li>`;
+  };
+  const shownPts = Math.max(0, st.step - (hasOpen ? 1 : 0));
+  const done = ol && st.step >= total;
+  const srcBtn = (k, label, ok = true) => `<button type="button" class="seg-b${st.src === k ? ' on' : ''}" data-old-src="${k}" ${ok ? '' : 'disabled'} aria-pressed="${st.src === k}">${label}</button>`;
+  setView(`
+    <div class="back-row"><a class="back" href="${o.back}">${esc(o.backLabel)}</a></div>
+    <header class="page-head">
+      <div><h1>Ripeti con la scaletta</h1><p class="lede">${esc(o.topic)}</p></div>
+    </header>
+    <div class="old-src" role="group" aria-label="Quale scaletta">
+      ${srcBtn('saved', saved ? '📋 La mia scaletta' : '📋 La mia (non c’è)', !!saved)}
+      ${srcBtn('heads', '§ Dai titoli degli appunti', !!heads)}
+      ${AI.ready() ? srcBtn('ai', `✨ ${st.src === 'ai' && ol ? 'Un’altra con l’AI' : 'Creala con l’AI'}`) : ''}
+      <button type="button" class="seg-b" data-old-act="write">✎ ${saved ? 'Modifica la mia' : 'Scrivila ora'}</button>
+    </div>
+    <p class="hint" id="oldMsg">${!ol ? (heads || saved || AI.ready() ? 'Scegli da dove prendere la scaletta.' : 'Questa sezione non ha titoli da cui ricavarla: scrivila tu con “Scrivila ora”.')
+      : st.src === 'heads' ? 'Scaletta creata sul momento dai titoli (e dai sottotitoli o dalle parole in grassetto) dei tuoi appunti.'
+      : st.src === 'ai' ? 'Scaletta proposta dall’AI adesso: controllala. Se ti piace, salvala come tua.'
+      : 'La tua scaletta salvata.'}</p>
+    ${ol ? `
+      <div class="old-bar">
+        <span class="seg" role="group" aria-label="Come mostrarla">
+          <button type="button" class="seg-b${st.mode === 'step' ? ' on' : ''}" data-old-mode="step">Un punto alla volta</button>
+          <button type="button" class="seg-b${st.mode === 'all' ? ' on' : ''}" data-old-mode="all">Tutta</button>
+        </span>
+        <label class="check old-hide"><input type="checkbox" data-old-hide ${st.hideKw ? 'checked' : ''}><span>Nascondi le parole chiave</span></label>
+        <span class="old-time" id="oldTime" aria-label="Tempo">0:00</span>
+        ${o.sec ? '<button type="button" class="btn sm ghost" data-old-act="notes" title="Apri gli appunti accanto per controllare">⇆ Appunti accanto</button>' : ''}
+        ${st.src !== 'saved' ? '<button type="button" class="btn sm" data-old-act="save" title="Diventa la tua scaletta di questo argomento">Salva come mia</button>' : ''}
+      </div>
+      <article class="old-card" id="oldCard" tabindex="0" aria-live="polite">
+        ${hasOpen ? (st.step >= 1 ? `<p class="old-open"><span class="ol-k">Apri con</span>“${esc(ol.open.trim())}”</p>` : '<p class="old-open old-wait"><span class="ol-k">Apri con</span>La tua frase d’apertura… dilla, poi tocca Avanti</p>') : ''}
+        <ol class="old-pts">${pts.slice(0, shownPts).map(ptHtml).join('')}</ol>
+        ${!done ? `<p class="old-left">${total - st.step === 1 ? 'Manca 1 punto' : `Mancano ${total - st.step} ${hasOpen && st.step === 0 ? 'passi' : 'punti'}`}</p>` : ''}
+      </article>
+      ${st.mode === 'step' ? `<div class="old-nav">
+        <button type="button" class="btn" data-old-act="back" ${st.step ? '' : 'disabled'}>◂ Indietro</button>
+        ${done ? '<button type="button" class="btn" data-old-act="restart">↺ Da capo</button>' : `<button type="button" class="btn primary big" data-old-act="next">${st.step === 0 ? (hasOpen ? 'Inizia: frase d’apertura' : 'Primo punto') : 'Avanti ▸'}</button>`}
+      </div>
+      <p class="hint old-tip">Di’ a voce quello che sai su ogni punto, poi vai avanti (anche con la barra spaziatrice o la freccia →).</p>` : ''}
+      ${done && o.sec && kind === 'sec' ? '<div id="oldGrade" class="old-grade"></div>' : ''}
+    ` : ''}
+    ${prevS || nextS ? `<nav class="sec-pager" aria-label="Scalette vicine">
+      ${prevS ? `<a class="pg pg-prev" href="#/scaletta/sec/${prevS.id}${scopeTail}"><span class="pg-k">‹ Scaletta precedente</span><span class="pg-t">${esc(prevS.title)}</span></a>` : '<span></span>'}
+      ${nextS ? `<a class="pg pg-next" href="#/scaletta/sec/${nextS.id}${scopeTail}"><span class="pg-k">Scaletta successiva ›</span><span class="pg-t">${esc(nextS.title)}</span></a>` : '<span></span>'}
+    </nav>` : ''}`);
+  const msg = $('#oldMsg');
+  const rerender = () => viewOutlineDrill(kind, id, scopeId);
+  // il tempo da quando hai iniziato questo argomento
+  const timeEl = $('#oldTime');
+  if (timeEl) {
+    const tick = () => { const s2 = Math.floor((Date.now() - st.t0) / 1000); timeEl.textContent = `${Math.floor(s2 / 60)}:${String(s2 % 60).padStart(2, '0')}`; };
+    tick();
+    const ti = setInterval(tick, 1000);
+    offs.push(() => clearInterval(ti));
+  }
+  const step = d => { st.step = Math.max(0, Math.min(total, st.step + d)); rerender(); $('#oldCard')?.focus({ preventScroll: true }); $('.old-pt.is-new')?.scrollIntoView({ block: 'nearest' }); };
+  const onKey = e => {
+    if (!ol || st.mode !== 'step' || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable || $('#modalRoot').children.length) return;
+    if (e.key === ' ' || e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); if (st.step < total) step(1); }
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); step(-1); }
+  };
+  document.addEventListener('keydown', onKey);
+  offs.push(() => document.removeEventListener('keydown', onKey));
+  if (done && o.sec && kind === 'sec' && $('#oldGrade')) {
+    const slot = $('#oldGrade');
+    slot.innerHTML = '<div id="oldGradeIn"></div>';
+    gradeBar(o.sec, $('#oldGradeIn'), { mode: 'oral' });
+  }
+  const view = $('#view');
+  const onClick = async e => {
+    const pk = e.target.closest('[data-old-peek]');
+    if (pk) { const li = pk.closest('[data-olp-i]'); st.peek.add(+li.dataset.olpI); rerender(); return; }
+    const m = e.target.closest('[data-old-mode]');
+    if (m) { st.mode = m.dataset.oldMode; if (st.mode === 'step') st.step = 0; rerender(); return; }
+    const sb = e.target.closest('[data-old-src]');
+    if (sb && !sb.disabled) {
+      const k = sb.dataset.oldSrc;
+      if (k === 'ai') {
+        sb.disabled = true;
+        sb.textContent = 'Preparo la scaletta…';
+        if (msg) msg.textContent = 'L’AI prepara la scaletta dai tuoi appunti…';
+        try {
+          const r = await outlineAi(o.owner);
+          if (olDrill !== st || !location.hash.startsWith('#/scaletta/')) return;
+          st.src = 'ai'; st.ol = { open: r.open, points: r.points }; st.step = st.mode === 'all' ? Infinity : 0; st.peek = new Set(); st.t0 = Date.now();
+          rerender();
+        } catch (err) { if (msg && msg.isConnected) msg.textContent = `${err.message || 'Non riuscito'} Puoi riprovare o usare i titoli.`; if (sb.isConnected) { sb.disabled = false; sb.textContent = '✨ Creala con l’AI'; } }
+        return;
+      }
+      st.src = k; st.step = 0; st.peek = new Set(); st.t0 = Date.now();
+      rerender();
+      return;
+    }
+    const b = e.target.closest('[data-old-act]');
+    if (!b) return;
+    const a = b.dataset.oldAct;
+    if (a === 'next') step(1);
+    else if (a === 'back') step(-1);
+    else if (a === 'restart') { st.step = 0; st.peek = new Set(); st.t0 = Date.now(); rerender(); }
+    else if (a === 'notes' && o.sec) Split.show({ kind: 'sec', id: o.sec.id });
+    else if (a === 'write') {
+      if (!saved && ol) o.owner.outline = { open: ol.open || '', points: ol.points.slice(), t: Date.now() };
+      const wasDraft = !saved && ol;
+      const ok = await outlineSheet(o.owner);
+      if (!ok && wasDraft) delete o.owner.outline;
+      if (ok && outlineOf(o.owner)) { st.src = 'saved'; st.step = 0; st.t0 = Date.now(); }
+      rerender();
+    } else if (a === 'save' && ol) {
+      if (saved && !(await modal({ title: 'Sostituire la tua scaletta?', text: 'Hai già una scaletta salvata per questo argomento: questa prende il suo posto.', confirm: 'Sostituisci' }))) return;
+      o.owner.outline = { open: String(ol.open || '').trim(), points: ol.points.slice(0, 12), t: Date.now() };
+      await outlineSave(o.owner);
+      st.src = 'saved';
+      toast('Salvata come la tua scaletta: la ritrovi anche in Orale e nell’Interrogazione');
+      rerender();
+    }
+  };
+  view.addEventListener('click', onClick);
+  offs.push(() => view.removeEventListener('click', onClick));
+  const onChange = e => {
+    const hd = e.target.closest('[data-old-hide]');
+    if (!hd) return;
+    st.hideKw = hd.checked;
+    st.peek = new Set();
+    rerender();
+  };
+  view.addEventListener('change', onChange);
+  offs.push(() => view.removeEventListener('change', onChange));
 }
 
 const vivaState = { setup: { n: 3, follow: 1, voice: true, asr: '' }, s: null };

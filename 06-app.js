@@ -1328,7 +1328,7 @@ function initEmbed() {
       glossary: 'Glossario', papers: 'Articoli', raccolta: 'Raccolta', pad: 'Blocco note',
       calendar: 'Calendario', search: 'Cerca', viva: 'Interrogazione', dquiz: 'Quiz discriminazione',
       exam: 'Simulazione', scores: 'Score clinici', incomplete: 'Da completare', ask: 'Chiedi alle fonti',
-      graph: 'Mappa collegamenti', inbox: 'Da sistemare'
+      graph: 'Mappa collegamenti', inbox: 'Da sistemare', scaletta: 'Scaletta'
     };
     return { kind: 'Affianca', title: labels[p0] || 'Notebook' };
   };
@@ -1609,6 +1609,13 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.61", title: "Selezione multipla delle sezioni, blocco note a tutto schermo, elenchi nelle tabelle, tag dall’AI e Ripeti con la scaletta", html: `      <ul>
+        <li><strong>☑ Seleziona più sezioni</strong>: nel notebook e nelle cartelle tocca <em>☑ Seleziona</em> (oppure tieni premuta una sezione, tasto destro sul PC), scegli le sezioni e usa <strong>📁 Sposta in…</strong> per metterle insieme in un’altra cartella, in una cartella nuova o in un altro notebook (con <em>Annulla</em>). Ci sono anche <strong># Tag…</strong> ed <strong>Elimina</strong>. Funziona anche sui risultati della ricerca, così prendi sezioni da cartelle diverse.</li>
+        <li><strong>Blocco note a tutto schermo</strong>: il pulsante con i quattro angoli nell’intestazione del blocco note lo allarga a tutto lo schermo (e nasconde anche le barre del tablet); ritoccalo per tornare accanto o sotto la pagina. L’app ricorda la scelta.</li>
+        <li><strong>Elenchi dentro le tabelle</strong>: gli elenchi puntati e numerati (e gli a capo) scritti in una cella ora restano dopo il salvataggio. Nel codice diventano righe “• voce” separate da <code>&lt;br&gt;</code>; nell’anteprima tornano elenchi veri, con Invio per una nuova voce.</li>
+        <li><strong>✨ Tag proposti dall’AI</strong>: nel nuovo pulsante <strong># Tag</strong> di ogni sezione, in <em>Modifica → Cartella e tag</em> e nella selezione multipla. L’AI legge gli appunti e preferisce i tag che usi già (★); tu tocchi quelli da tenere. Il prompt si cambia in <em>Impostazioni → Prompt per l’AI</em>.</li>
+        <li><strong>📋 Ripeti con la scaletta</strong>: dal pulsante <em>📋 Scaletta</em> della sezione (o <em>▶ Ripeti</em> in Preparazione all’esame) vedi solo la scaletta, grande, e la ripeti a voce un punto alla volta o tutta insieme. Puoi usare la tua scaletta salvata oppure crearne una sul momento dai titoli degli appunti, con l’AI o scrivendola. Le parole chiave si possono nascondere e sbirciare; alla fine segni il ripasso. Dal menu ⋯ di una cartella: <em>Ripeti con le scalette</em>, una sezione dopo l’altra.</li>
+      </ul>` },
   { v: "4.60", title: "Schemi da riordinare in ogni sezione e in Allenamento", html: `      <ul>
         <li><strong>🧩 Schemi in ogni sezione</strong>: pulsante dedicato in cima a ogni sezione (accanto a <em>Etichette</em>) che estrae automaticamente gruppi e sottopunti dal testo o da un singolo paragrafo, pulendo cloze ed evidenziature.</li>
         <li><strong>Togli tutte le scritte e riordina a memoria</strong>: scegli se svuotare anche i titoli numerati o solo i sottopunti, riponi le tessere con tocco (S Pen/tablet) o drag &amp; drop, verifica gli errori, usa <strong>? Non so</strong> e ripeti solo le sbagliate.</li>
@@ -4227,7 +4234,7 @@ const Pad = {
           <button type="button" class="pad-b" data-pa="add" aria-label="Nuova pagina" title="Nuova pagina">＋</button>
           <button type="button" class="pad-b" data-pa="archive" aria-label="Tutte le pagine scritte" title="Archivio di tutte le pagine scritte divise per cartelle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
           <button type="button" class="sh-ic" data-pa="pos"></button>
-          <button type="button" class="sh-ic" data-pa="fs" data-fs-btn></button>
+          <button type="button" class="sh-ic pad-full-btn" data-pa="full"></button>
           <button type="button" class="sh-ic" data-pa="size"></button>
           <button type="button" class="sh-ic" data-pa="close" aria-label="Chiudi il blocco note" title="Chiudi">${SH_ICONS.close}</button>
         </div>
@@ -4421,6 +4428,29 @@ const Pad = {
     }
   },
   savePos() { if (this.side()) this.setPrefs({ w: this._w }); else this.setPrefs({ h: +(this._h / this.maxH()).toFixed(3) }); },
+  // v4.61: il blocco note a tutto schermo: copre tutta l’app (e, se il browser lo permette, nasconde anche le barre del tablet)
+  fsByPad: false,
+  isFull() { return document.body.classList.contains('pad-full'); },
+  setFull(v, { gesture = false } = {}) {
+    document.body.classList.toggle('pad-full', !!v && this.isOpen());
+    this.setPrefs({ full: !!v });
+    const b = this.el && $('[data-pa="full"]', this.el);
+    if (b) {
+      b.innerHTML = v ? FullScreen.ICON_OFF : FullScreen.ICON_ON;
+      b.setAttribute('aria-pressed', String(!!v));
+      b.title = v ? 'Esci dal tutto schermo (torna accanto o sotto la pagina)' : 'Blocco note a tutto schermo';
+      b.setAttribute('aria-label', b.title);
+    }
+    if (gesture) {
+      if (v && FullScreen.supported() && !FullScreen.isOn()) {
+        FullScreen.enter().then(ok => { this.fsByPad = !!ok; FullScreen.paint(); });
+      } else if (!v && this.fsByPad) {
+        this.fsByPad = false;
+        if (FullScreen.isOn()) FullScreen.exit().then(() => FullScreen.paint());
+      }
+    }
+    if (this.data) requestAnimationFrame(() => this.layout());
+  },
   async open() {
     this.build();
     if (ShDock.isOpen()) ShDock.close();
@@ -4434,6 +4464,7 @@ const Pad = {
     this.applyPos();
     this.apply();
     this.paintTools();
+    this.setFull(!!p.full);
     this.setPrefs({ open: true });
     await this.load();
     this.refreshBtn();
@@ -4442,7 +4473,9 @@ const Pad = {
     if (!this.el) return;
     this.flush();
     this.el.hidden = true;
-    document.body.classList.remove('pad-open', 'pad-side', 'pad-bottom');
+    if (this.fsByPad && FullScreen.isOn()) FullScreen.exit();
+    this.fsByPad = false;
+    document.body.classList.remove('pad-open', 'pad-side', 'pad-bottom', 'pad-full');
     this.setPrefs({ open: false });
     this.refreshBtn();
   },
@@ -5115,6 +5148,7 @@ const Pad = {
   async act(a) {
     if (!this.data) return;
     if (a === 'fs') { FullScreen.toggle(); return; }
+    if (a === 'full') { this.setFull(!this.isFull(), { gesture: true }); return; }
     if (a === 'archive') { this.flush(); this.forcedCtx = null; if (!this.wide()) this.close(); go('#/pad'); return; }
     if (a === 'pos') {
       const side = !this.side();
@@ -5935,7 +5969,7 @@ const HELP = {
   diary: { t: 'Diario di tirocinio', b: `Una pagina per ogni giornata: data, reparto, tutor e le <b>procedure</b> (eseguite, assistite, osservate, quante volte). Scrivi casi e cose imparate sotto i titoli pronti. La scheda <b>Procedure</b> fa il totale, con i reparti e l’ultima volta.` },
   examq: { t: 'Domande d’esame', b: `La banca delle domande uscite agli esami. Ogni domanda ha materia, argomenti collegati, risposta o traccia, e le volte in cui è uscita (docente, anno, data, fonte): quando esce di nuovo si somma, così l’elenco “Le più frequenti” ti dice cosa chiedono di più.<br><br><b>Importa da Excel</b>: un foglio .xlsx (anche scaricato da Google Fogli) o un CSV, una domanda per riga. Scegli quali colonne sono domanda, risposta, materia, argomento, docente, anno, data, fonte e tag; “Scarica il modello” ti dà un foglio già pronto. Le domande uguali si sommano e gli argomenti si collegano da soli quando il titolo di una sezione compare nella domanda.<br><br><b>Allenati</b> sulle domande filtrate: le più frequenti, quelle di un docente o di un anno, quelle che sbagli. In ogni sezione, in fondo a Leggi, trovi le domande uscite su quell’argomento.` },
   splitView: { t: 'Affianca', b: `Apre di fianco una <b>sezione</b>, un <b>PDF</b> o una <b>mappa</b>, mentre nella pagina principale resta quello che stai guardando.<br><br>Il PDF ha il lettore completo (evidenziatori, penna, segnalibri, figure). Una sezione ha <b>✎ Scrivi</b> per scriverci gli appunti lì; una mappa si crea e modifica nel pannello, e dal PDF ci mandi il testo con <b>Alla mappa</b>. Da <b>Cambia</b> puoi anche creare una <b>nuova sezione</b>.<br><br>Sulla barretta tra le due finestre: <b>⇆ Scambia</b> le porta dall’altra parte, la <b>maniglia</b> le allarga, l’altro pulsante le mette <b>una sopra l’altra</b> o <b>una accanto all’altra</b>. <b>Apri qui</b> porta il contenuto nella pagina principale.` },
-  pad: { t: 'Blocco note', b: `Un foglio per scrivere a mano mentre ripeti, accanto a qualunque pagina: a destra sul computer, in basso sul telefono. Trascina il bordo per allargarlo o stringerlo.<br><br>Ogni sezione ha il suo blocco, con più pagine (＋); le altre pagine dell’app condividono un blocco per tipo. Resta su questo dispositivo.<br><br><b>Penna</b>, <b>gomma</b> (passa sui tratti da togliere), <b>mano</b> per scorrere, colori e spessori. Quando scrivi con la penna il palmo non lascia segni e con le dita scorri il foglio; <b>✍︎ Solo penna</b> lo attiva da subito.<br><br><b>Gomma della penna</b>: tieni premuto il pulsante laterale (S Pen) o gira la penna dalla parte della gomma (Staedtler Noris digital, Wacom, Surface). <b>Tocco con due dita</b>: annulla l’ultimo tratto (comodo con Apple Pencil, che non ha la gomma).<br><br><b>Zoom</b>: allarga due dita (spostandole scorri il foglio), oppure − / % / + tra gli strumenti, o Ctrl+rotellina. <b>Evidenziatore</b> trasparente; <b>tieni ferma la penna</b> alla fine di un tratto per farlo diventare una linea dritta; <b>Ripeti</b> accanto ad Annulla. Tocca due volte la gomma per passare da “per tratto” a “per area”. Con il <b>lazo</b>: trascina, ridimensiona dal quadratino nell’angolo, tocca un colore o uno spessore per cambiarli, Duplica.<br><br><b>Forme e mappe</b>: lo strumento Forme apre una riga con rettangoli, ellissi, rombi, linee e frecce. Un tocco mette un nodo, trascinando lo disegni della misura che vuoi. Una freccia che parte o arriva dentro un nodo si aggancia e lo segue quando lo sposti. Tocca un nodo: <b>＋ Ramo</b> aggiunge un nodo collegato e ci scrivi subito dentro, <b>Aa</b> scrive nel nodo, ◐ lo riempie. Spostando un nodo si sposta anche quello che c’è scritto dentro, a mano o con la tastiera. Disegnando a mano una forma chiusa e tenendo ferma la penna alla fine, diventa una forma pulita.<br><br><b>Testo</b>: tocca il foglio e scrivi con la tastiera.<br><br><b>Tela infinita</b>: da ＋ (nuova pagina) scegli la tela infinita, che si allarga in ogni direzione mentre scorri; ⤢ la mostra tutta. Lo zoom arriva fino al 25%.<br><br><b>Accanto o sotto</b>: il pulsante con il riquadro diviso, in alto, sposta il blocco note accanto alla pagina (divisione verticale) o sotto. Trascini il bordo per allargarlo o alzarlo. Nel lettore PDF lo apri con ✎ Blocco note.` },
+  pad: { t: 'Blocco note', b: `Un foglio per scrivere a mano mentre ripeti, accanto a qualunque pagina: a destra sul computer, in basso sul telefono. Trascina il bordo per allargarlo o stringerlo; il pulsante con i quattro angoli lo mette a tutto schermo.<br><br>Ogni sezione ha il suo blocco, con più pagine (＋); le altre pagine dell’app condividono un blocco per tipo. Resta su questo dispositivo.<br><br><b>Penna</b>, <b>gomma</b> (passa sui tratti da togliere), <b>mano</b> per scorrere, colori e spessori. Quando scrivi con la penna il palmo non lascia segni e con le dita scorri il foglio; <b>✍︎ Solo penna</b> lo attiva da subito.<br><br><b>Gomma della penna</b>: tieni premuto il pulsante laterale (S Pen) o gira la penna dalla parte della gomma (Staedtler Noris digital, Wacom, Surface). <b>Tocco con due dita</b>: annulla l’ultimo tratto (comodo con Apple Pencil, che non ha la gomma).<br><br><b>Zoom</b>: allarga due dita (spostandole scorri il foglio), oppure − / % / + tra gli strumenti, o Ctrl+rotellina. <b>Evidenziatore</b> trasparente; <b>tieni ferma la penna</b> alla fine di un tratto per farlo diventare una linea dritta; <b>Ripeti</b> accanto ad Annulla. Tocca due volte la gomma per passare da “per tratto” a “per area”. Con il <b>lazo</b>: trascina, ridimensiona dal quadratino nell’angolo, tocca un colore o uno spessore per cambiarli, Duplica.<br><br><b>Forme e mappe</b>: lo strumento Forme apre una riga con rettangoli, ellissi, rombi, linee e frecce. Un tocco mette un nodo, trascinando lo disegni della misura che vuoi. Una freccia che parte o arriva dentro un nodo si aggancia e lo segue quando lo sposti. Tocca un nodo: <b>＋ Ramo</b> aggiunge un nodo collegato e ci scrivi subito dentro, <b>Aa</b> scrive nel nodo, ◐ lo riempie. Spostando un nodo si sposta anche quello che c’è scritto dentro, a mano o con la tastiera. Disegnando a mano una forma chiusa e tenendo ferma la penna alla fine, diventa una forma pulita.<br><br><b>Testo</b>: tocca il foglio e scrivi con la tastiera.<br><br><b>Tela infinita</b>: da ＋ (nuova pagina) scegli la tela infinita, che si allarga in ogni direzione mentre scorri; ⤢ la mostra tutta. Lo zoom arriva fino al 25%.<br><br><b>Accanto o sotto</b>: il pulsante con il riquadro diviso, in alto, sposta il blocco note accanto alla pagina (divisione verticale) o sotto. Trascini il bordo per allargarlo o alzarlo. Nel lettore PDF lo apri con ✎ Blocco note.` },
   semei: { t: 'Semeiotica', b: `Una scheda per ogni <b>manovra</b>, <b>segno</b> o <b>punto di repere</b>, divise tra semeiotica <b>clinica</b> e <b>chirurgica</b> e per distretto (che scegli tu, per esempio Addome o Torace).<br><br>Ogni scheda è una sezione: descrivi i passaggi, aggiungi foto con <b>＋ Foto</b> (poi puoi farne etichette da rimettere al posto giusto o un’image occlusion) e video nella scheda Video.<br><br><b>Esercitati</b> apre una scheda a caso tra quelle filtrate in modalità Orale: descrivi la manovra a voce e confronta.` },
   labRef: { t: 'Leggi un referto', b: `Scrivi esame e valore (anche la sigla): l’app usa i range delle tue schede e segna in giallo i valori bassi o alti e in rosso quelli critici. Indica il sesso per i range diversi.<br><br>È un esercizio di lettura: in un referto vero vale sempre il range stampato dal laboratorio.` },
   labCalc: { t: 'Calcoli di laboratorio', b: `Gap anionico (anche corretto per l’albumina), calcio corretto, eGFR con la CKD-EPI 2021, LDL di Friedewald, osmolalità calcolata e gap osmolare, sodio corretto per la glicemia. Sotto ogni calcolo c’è la formula.<br><br>Le unità sono quelle convenzionali (mg/dL, mEq/L) dei referti italiani.` },

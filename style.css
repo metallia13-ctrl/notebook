@@ -7315,3 +7315,55 @@ body.print-page .img-mv-btn { display: none; }
 .sch-bank-list { overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .sch-tile { text-align: left; padding: 9px 12px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg); color: var(--text); cursor: grab; font: inherit; font-size: .92rem; line-height: 1.35; }
 .sch-tile.sel { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); }
+
+/* v4.61: blocco note a tutto schermo */
+body.pad-open.pad-full .pad-dock {
+  top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important;
+  width: auto !important; height: auto !important; max-height: none !important;
+  border-width: 0 !important; border-radius: 0 !important; box-shadow: none !important;
+  z-index: 50;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+html.kb-open body.pad-full .pad-dock { display: flex; }
+body.pad-full .pad-dock .pad-grip, body.pad-full .pad-dock [data-pa="size"], body.pad-full .pad-dock [data-pa="pos"] { display: none !important; }
+body.pad-full .pad-head { padding-top: 8px; }
+.pad-full-btn[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+/* v4.61: elenchi dentro le celle delle tabelle (anteprima modificabile) */
+.wy-cell-list ul, .wy-cell-list ol, td > ul, td > ol, th > ul, th > ol { margin: 0.15em 0; padding-left: 1.2em; }
+.wy-cell-list li, td > ul > li, td > ol > li { margin: 0.1em 0; }
+/* v4.61: tag proposti dall’AI */
+.ai-tag-box { margin: 6px 0 4px; }
+.ai-tag-out { margin-top: 8px; }
+.ai-tag-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.ai-tag { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 1px; cursor: pointer; border: 1.5px dashed var(--line); }
+.ai-tag small { font-size: 0.72rem; color: var(--muted); font-weight: 400; }
+.ai-tag.on { border-style: solid; border-color: var(--accent); background: var(--accent-soft); }
+/* v4.61: Ripeti con la scaletta */
+.old-src { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
+.seg-b { border: 1px solid var(--line); background: var(--surface); color: var(--text); font: inherit; font-size: 0.9rem; font-weight: 600; padding: 7px 12px; border-radius: 999px; cursor: pointer; }
+.seg-b.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.seg-b:disabled { opacity: 0.45; cursor: default; }
+.seg { display: inline-flex; gap: 4px; }
+.old-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0; }
+.old-hide { margin: 0; }
+.old-time { font-variant-numeric: tabular-nums; color: var(--muted); font-weight: 700; min-width: 3.5em; }
+.old-card { padding: 22px 24px; border: 1px solid var(--line); border-radius: var(--r-lg, 16px); background: var(--surface); box-shadow: var(--shadow); font-size: 1.22rem; line-height: 1.45; outline: none; }
+.old-open { margin: 0 0 14px; font-weight: 650; font-size: 1.25rem; }
+.old-open.old-wait { color: var(--muted); font-weight: 500; font-style: italic; }
+.old-pts { margin: 0; padding-left: 1.6em; display: grid; gap: 12px; }
+.old-pts li::marker { font-weight: 800; color: var(--accent); }
+.old-pt.is-new { animation: oldIn .25s ease-out; }
+@keyframes oldIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.old-ttl { display: block; font-weight: 750; }
+.old-kw { display: block; color: var(--muted); font-size: 1.02rem; }
+.old-peek { margin-top: 2px; padding: 2px 10px; border: 1px dashed var(--line); border-radius: 999px; background: none; color: var(--muted); font: inherit; font-size: 0.82rem; cursor: pointer; }
+.old-left { margin: 14px 0 0; color: var(--muted); font-size: 0.9rem; }
+.old-nav { display: flex; justify-content: space-between; gap: 10px; margin: 14px 0 4px; }
+.old-nav .big { flex: 1; max-width: 420px; margin-left: auto; }
+.old-tip { margin-top: 4px; }
+.old-grade { margin-top: 18px; }
+@media (max-width: 600px) { .old-card { padding: 16px; font-size: 1.1rem; } }
+/* v4.61: con la barra della selezione aperta i messaggi stanno sopra, non la coprono */
+body.cs-on .toasts { bottom: calc(196px + env(safe-area-inset-bottom, 0px)); }
+@media (min-width: 900px) { body.cs-on .toasts { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); } }
