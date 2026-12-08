@@ -1328,7 +1328,7 @@ function initEmbed() {
       glossary: 'Glossario', papers: 'Articoli', raccolta: 'Raccolta', pad: 'Blocco note',
       calendar: 'Calendario', search: 'Cerca', viva: 'Interrogazione', dquiz: 'Quiz discriminazione',
       exam: 'Simulazione', scores: 'Score clinici', incomplete: 'Da completare', ask: 'Chiedi alle fonti',
-      graph: 'Mappa collegamenti', inbox: 'Da sistemare', scaletta: 'Scaletta'
+      graph: 'Mappa collegamenti', inbox: 'Da sistemare', scaletta: 'Scaletta', presenta: 'Presentazione'
     };
     return { kind: 'Affianca', title: labels[p0] || 'Notebook' };
   };
@@ -1609,6 +1609,18 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.64", title: "▶ Presenta: le sezioni come diapositive, una alla volta", html: `      <ul>
+        <li><strong>▶ Presenta</strong> (in cima a ogni sezione): ogni titolo diventa una diapositiva grande, a tutto schermo, con le sue immagini e tabelle. I punti compaiono uno alla volta: tocca la diapositiva, usa la barra spaziatrice o la freccia →, oppure scorri col dito. Gli elenchi troppo lunghi si dividono su più diapositive (“continua”). Un titolo che ha solo sottotitoli ne elenca le parti.</li>
+        <li><strong>Spiega prima</strong>: vedi solo il titolo, lo spieghi a voce come all’esame, poi tocchi <em>Controlla</em> e dici com’è andata (✓ Lo sapevo, ≈ In parte, ✗ Non lo sapevo; al computer anche 1, 2, 3). Quelle non sapute restano segnate “da rivedere” anche la volta dopo, e alla fine puoi ripassare solo quelle.</li>
+        <li><strong>Niente conto alla rovescia</strong>: per non bloccarti l’app non mostra quante diapositive mancano. Se lo vuoi, ☰ → <em>Mostra quante ne mancano</em>; da ☰ c’è anche l’indice per saltare a una diapositiva. La stessa scelta vale ora per <em>Ripeti con la scaletta</em>, che non dice più “mancano N punti”.</li>
+        <li>Anche per una <strong>cartella intera</strong> (menu ⋯ della cartella → <em>Presenta la cartella</em>) e per le <strong>mappe</strong>, XMind comprese (pulsante ▶ Presenta nella scheda Mappe): ogni ramo con dei sottorami diventa una diapositiva, come in XMind.</li>
+        <li>Il blocco note resta a disposizione accanto alle diapositive, per scrivere a mano mentre ripeti. Se esci e poi rientri, riprendi dalla diapositiva dov’eri.</li>
+      </ul>` },
+  { v: "4.63", title: "Scrivere sulle immagini delle sezioni; ritagli dal PDF con o senza annotazioni", html: `      <ul>
+        <li><strong>✏️ Scrivi sull’immagine</strong>: tocca un’immagine di una sezione e scegli <em>Scrivi sull’immagine</em>. Hai penna, evidenziatore, gomma (anche col tasto della S Pen), testo, freccia, riquadro e cerchio, con colori, tre spessori, annulla/ripeti e zoom. Quando usi la S Pen, il dito sposta l’immagine e due dita ingrandiscono.</li>
+        <li>Le scritte compaiono ovunque c’è quell’immagine (Leggi, Cloze, flashcard, etichette). L’originale pulito resta da parte: con <em>Modifica le scritte</em> le ritrovi una per una e con <em>Togli tutte le scritte</em> l’immagine torna com’era. Si sincronizza su tutti i dispositivi.</li>
+        <li><strong>Ritagli dal PDF con le annotazioni</strong>: se nel riquadro che ritagli ci sono evidenziazioni, sottolineature, tratti di penna, forme o testo, l’app ti chiede se vuoi l’immagine con le annotazioni o senza. Vale per Ritaglia, per la galleria delle figure e per “Ritaglia di nuovo dal PDF”. Se nel riquadro non ci sono annotazioni non chiede niente.</li>
+      </ul>` },
   { v: "4.62", title: "“＋ Altra parte” di nuovo affidabile con la S Pen", html: `      <ul>
         <li><strong>Più parti per il cloze con la S Pen</strong>: toccando <em>＋ Altra parte</em> con la penna (o col dito) la selezione spariva un attimo prima del tocco, così la parte non veniva tenuta da parte e il cloze finiva solo sull’ultima. Ora l’app usa l’ultima selezione che ha visto: il numero tra parentesi sale e alla fine il cloze (o il colore, la sottolineatura, la flashcard) vale per tutte le parti. Vale in Leggi, nel Cloze e nel lettore PDF.</li>
         <li>Sul tablet una nuova selezione non butta più via le parti già tenute da parte, anche se la penna si presenta all’app come un mouse: per lasciarle perdere c’è <em>✕ N parti</em>.</li>

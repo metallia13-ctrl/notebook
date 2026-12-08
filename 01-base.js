@@ -10,7 +10,7 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '4.62';
+const APP_VERSION = '4.64';
 
 // v4.01: Safari (iPad e iPhone) non sa ancora leggere un ReadableStream con “for await”.
 // Il lettore PDF lo usa per prendere il testo delle pagine: senza questo, su iPad il testo
@@ -1141,7 +1141,7 @@ async function deleteSection(id) {
   const sec = secById(id);
   if (!sec) return;
   const cards = cardsOfSection(id);
-  const refs = [...imageRefs(sec.md), ...htmlsOf(sec).map(h => h.id), ...cards.flatMap(cardImageRefs)];
+  const refs = [...imageRefs(sec.md), ...htmlsOf(sec).map(h => h.id), ...cards.flatMap(cardImageRefs), ...Object.values(sec.imgInk || {}).map(r => r && r.orig).filter(Boolean)];
   await removeRecords([{ store: 'sections', rec: sec }, ...cards.map(c => ({ store: 'cards', rec: c }))]);
   for (const p of pdfsOf(id)) await deletePdf(p.id);
   delete drafts[id];
@@ -2193,7 +2193,7 @@ function route() {
     : p0 === 'pdf' || p0 === 'pdfs' ? 'pdfs'
     : p0 === 'tag' || p0 === 'exam' || p0 === 'graph' ? 'notebooks'
     : (p0 === 'viva' && (p1 === 'exam' || p1 === 'examq')) || (p0 === 'scaletta' && p1 === 'eq') ? 'examq'
-    : p0 === 'scaletta' ? 'notebooks'
+    : p0 === 'scaletta' || p0 === 'presenta' ? 'notebooks'
     : ['deck', 'card', 'study'].includes(p0) ? 'cards' : p0;
   $$('.nav a').forEach(a => {
     const onIt = a.dataset.nav === navKey || (a.dataset.nav === 'more' && MORE_KEYS.includes(navKey));
@@ -2236,6 +2236,7 @@ function route() {
     case 'print': return viewPrint(p1, p2);
     case 'viva': return viewViva(p1, p2);
     case 'scaletta': return viewOutlineDrill(p1, p2, p3);
+    case 'presenta': return viewPresent(p1, p2, p3);
     case 'dquiz': return viewDiscQuiz(p1, p2);
     case 'graph': return viewGraph(p1);
     case 'formato': return viewFormat(p1);
@@ -3141,7 +3142,13 @@ const imageRefs = text => { const out = []; let m; const re = new RegExp(IMG_REF
 const cardImageRefs = c => [...imageRefs(c.front), ...imageRefs(c.back), ...(c.io ? [c.io.imageId] : [])];
 function referencedImages() {
   const set = new Set();
-  state.sections.forEach(s => { imageRefs(s.md).forEach(id => set.add(id)); htmlsOf(s).forEach(h => set.add(h.id)); });
+  state.sections.forEach(s => {
+    const refs = imageRefs(s.md);
+    refs.forEach(id => set.add(id));
+    htmlsOf(s).forEach(h => set.add(h.id));
+    // v4.63: l’originale pulito delle immagini con le scritte, finché l’immagine è nella sezione
+    if (s.imgInk) Object.entries(s.imgInk).forEach(([id, r]) => { if (r && r.orig && refs.includes(id)) set.add(r.orig); });
+  });
   state.cards.forEach(c => cardImageRefs(c).forEach(id => set.add(id)));
   // v3.69: le foto delle note cliniche
   state.links.forEach(l => (l.images || []).forEach(im => set.add(im.id)));
@@ -3336,6 +3343,7 @@ function openLightbox(imageId) {
       <div class="lb-actions">
         ${ctx ? '<button class="btn" data-lb="io">Crea image occlusion</button>' : ''}
         ${ctx && ctx.sectionId && typeof moveImageFlow === 'function' ? '<button class="btn" data-lb="move" title="Sposta questa immagine in un altro paragrafo o sezione">↕ Sposta</button>' : ''}
+        ${ctx && ctx.sectionId && typeof openImageInkEditor === 'function' ? `<button class="btn" data-lb="ink">✏️ ${imgInkOf(secById(ctx.sectionId))[imageId] ? 'Modifica le scritte' : 'Scrivi sull’immagine'}</button>` : ''}
         ${ctx && ctx.sectionId ? `<button class="btn" data-lb="labels">${(labelSets(secById(ctx.sectionId) || {})[imageId]?.masks || []).length ? 'Rimetti le etichette' : 'Ritaglia le etichette'}</button>` : ''}
         ${typeof imageSourceOf === 'function' && imageSourceOf(imageId) ? '<button class="btn" data-lb="recrop">✂ Ritaglia di nuovo dal PDF</button>' : ''}
         <button class="btn primary" data-lb="close">Chiudi</button>
@@ -3351,6 +3359,12 @@ function openLightbox(imageId) {
   if (rc) rc.onclick = async () => { close(); if (await recropImage(imageId)) { rehydrateMissing(); hydrateImages(document.body); if (location.hash.startsWith('#/sec/')) route(); } };
   const lb = $('[data-lb="labels"]', root);
   if (lb) lb.onclick = () => { const sec = secById(ctx.sectionId); close(); if (sec) startLabels(sec, imageId); };
+  const ik = $('[data-lb="ink"]', root);
+  if (ik) ik.onclick = async () => {
+    const sec = secById(ctx.sectionId);
+    close();
+    if (sec && await openImageInkEditor(sec, imageId)) { rehydrateMissing(); $$(`img[data-img="${imageId}"]`).forEach(x => { x.dataset.state = ''; }); hydrateImages(document.body); }
+  };
   const mv = $('[data-lb="move"]', root);
   if (mv) mv.onclick = () => { const sec = secById(ctx.sectionId); close(); if (sec && typeof moveImageFlow === 'function') moveImageFlow(sec, imageId, 0); };
 }
@@ -5357,7 +5371,7 @@ const Nav = {
     const p = String(h || '').replace(/^#\/?/, '').split('/');
     if (p[0] === 'sec') { const s = secById(p[1]); return s ? `Torna a “${s.title}”` : 'Indietro'; }
     if (p[0] === 'nb') { const n = nbById(p[1]); const g = n && p[2] ? groupsOf(n).find(x => x.id === p[2]) : null; return g ? `Torna a ${g.name}` : n ? `Torna a ${n.name}` : 'Indietro'; }
-    const names = { scaletta: 'Scaletta', quiz: 'Allenamento', pad: 'Blocco note', scores: 'Score clinici', viva: 'Interrogazione', papers: 'Articoli', raccolta: 'Raccolta', micro: 'Microbiologia', pharma: 'Farmacologia', anat: 'Atlante di anatomia', atlas: 'Atlante diagnostico', diary: 'Diario di tirocinio', examq: 'Domande d’esame', semei: 'Semeiotica', lab: 'Medicina di laboratorio', cases: 'Casi clinici', incomplete: 'Da completare', review: 'Ripasso', search: 'Cerca', calendar: 'Calendario', clinic: 'Note cliniche', glossary: 'Glossario', cards: 'Flashcard', pdfs: 'PDF', pdf: 'PDF', notebooks: 'Notebook', tag: p[1] ? `#${p[1]}` : 'Tag', exam: 'Simulazione' };
+    const names = { presenta: 'Presentazione', scaletta: 'Scaletta', quiz: 'Allenamento', pad: 'Blocco note', scores: 'Score clinici', viva: 'Interrogazione', papers: 'Articoli', raccolta: 'Raccolta', micro: 'Microbiologia', pharma: 'Farmacologia', anat: 'Atlante di anatomia', atlas: 'Atlante diagnostico', diary: 'Diario di tirocinio', examq: 'Domande d’esame', semei: 'Semeiotica', lab: 'Medicina di laboratorio', cases: 'Casi clinici', incomplete: 'Da completare', review: 'Ripasso', search: 'Cerca', calendar: 'Calendario', clinic: 'Note cliniche', glossary: 'Glossario', cards: 'Flashcard', pdfs: 'PDF', pdf: 'PDF', notebooks: 'Notebook', tag: p[1] ? `#${p[1]}` : 'Tag', exam: 'Simulazione' };
     return names[p[0]] ? `Torna a ${names[p[0]]}` : 'Indietro';
   },
   init() {

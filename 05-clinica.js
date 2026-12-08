@@ -6000,7 +6000,7 @@ function viewOutlineDrill(kind, id, scopeId) {
       <article class="old-card" id="oldCard" tabindex="0" aria-live="polite">
         ${hasOpen ? (st.step >= 1 ? `<p class="old-open"><span class="ol-k">Apri con</span>“${esc(ol.open.trim())}”</p>` : '<p class="old-open old-wait"><span class="ol-k">Apri con</span>La tua frase d’apertura… dilla, poi tocca Avanti</p>') : ''}
         <ol class="old-pts">${pts.slice(0, shownPts).map(ptHtml).join('')}</ol>
-        ${!done ? `<p class="old-left">${total - st.step === 1 ? 'Manca 1 punto' : `Mancano ${total - st.step} ${hasOpen && st.step === 0 ? 'passi' : 'punti'}`}</p>` : ''}
+        ${!done && showLeftPref() ? `<p class="old-left">${total - st.step === 1 ? 'Manca 1 punto' : `Mancano ${total - st.step} ${hasOpen && st.step === 0 ? 'passi' : 'punti'}`}</p>` : ''}
       </article>
       ${st.mode === 'step' ? `<div class="old-nav">
         <button type="button" class="btn" data-old-act="back" ${st.step ? '' : 'disabled'}>◂ Indietro</button>
@@ -6095,6 +6095,310 @@ function viewOutlineDrill(kind, id, scopeId) {
   };
   view.addEventListener('change', onChange);
   offs.push(() => view.removeEventListener('change', onChange));
+}
+
+/* =====================================================================
+   v4.64: Presenta — le sezioni come diapositive (come la presentazione di XMind)
+   Ogni titolo diventa una diapositiva grande, con i suoi punti che compaiono
+   uno alla volta. “Spiega prima”: vedi solo il titolo, lo spieghi a voce,
+   poi scopri i punti e dici com’è andata. Per non bloccarti non mostra
+   quante diapositive mancano (si può attivare). Funziona per una sezione,
+   per una cartella intera e per le mappe (XMind comprese).
+   #/presenta/sec/<id> · #/presenta/grp/<nb>/<cartella> · #/presenta/map/<sezione>/<mappa>
+   ===================================================================== */
+const PRES_MAX_STEPS = 7;
+const presPlain = h => { const d = document.createElement('div'); d.innerHTML = h; return d.textContent.trim(); };
+let presRerender = false;
+const showLeftPref = () => { try { return localStorage.getItem('nb-show-left') === '1'; } catch { return false; } };
+const presInline = t => renderMd(String(t || '')).trim().replace(/^<p>([\s\S]*)<\/p>$/, '$1');
+// i pezzi che compaiono uno alla volta: ogni voce di elenco (con i suoi sottopunti), paragrafo, tabella, immagine…
+function presStepsOf(tokens) {
+  const out = [];
+  tokens.forEach(t => {
+    if (t.type === 'space' || t.type === 'hr') return;
+    if (t.type === 'list') { t.items.forEach(it => { const raw = String(it.raw || '').replace(/\s+$/, ''); if (raw.trim()) out.push(renderMd(raw)); }); return; }
+    const raw = String(t.raw || '').trim();
+    if (raw) out.push(renderMd(raw));
+  });
+  return out;
+}
+function presChunk(slide) {
+  if (slide.steps.length <= PRES_MAX_STEPS) return [slide];
+  const parts = [];
+  for (let i = 0; i < slide.steps.length; i += PRES_MAX_STEPS) parts.push({ ...slide, key: `${slide.key}#${i}`, more: i > 0, steps: slide.steps.slice(i, i + PRES_MAX_STEPS) });
+  return parts;
+}
+function presSlidesFromSec(sec, { withSecCrumb = false } = {}) {
+  let toks;
+  try { toks = marked.lexer(String(sec.md || '')); } catch { toks = []; }
+  const base = withSecCrumb ? [sec.title] : [];
+  const slides = [];
+  const stack = []; // titoli aperti: [{ depth, text }]
+  let cur = { key: `${sec.id}|intro`, secId: sec.id, crumbs: base, title: presInline(sec.title), toks: [] };
+  const heads = [];
+  const flush = () => { if (cur) { cur.steps = presStepsOf(cur.toks); delete cur.toks; slides.push(cur); } };
+  toks.forEach(t => {
+    if (t.type === 'heading') {
+      flush();
+      while (stack.length && stack[stack.length - 1].depth >= t.depth) stack.pop();
+      const crumbs = [...base, ...stack.map(x => x.plain)];
+      const plain = stripMarks(stripCloze(t.text)).replace(/\*\*|__|`/g, '').trim();
+      heads.push({ depth: t.depth, plain, idx: slides.length });
+      stack.push({ depth: t.depth, plain });
+      cur = { key: `${sec.id}|${crumbs.join('›')}›${plain}`, secId: sec.id, crumbs, title: presInline(t.text), depth: t.depth, toks: [] };
+      return;
+    }
+    cur.toks.push(t);
+  });
+  flush();
+  // un titolo senza testo suo ma con più sottotitoli: la diapositiva elenca le parti (“di cosa parlerai”)
+  slides.forEach((s, i) => {
+    if (s.steps.length || !s.depth) return;
+    const kids = [];
+    for (let j = i + 1; j < slides.length && (slides[j].depth || 0) > s.depth; j++) if (slides[j].depth === s.depth + 1) kids.push(slides[j].title);
+    if (kids.length >= 2) { s.steps = kids.map(k => `<ul><li>${k}</li></ul>`); s.overview = true; }
+  });
+  // l’introduzione vuota non serve, a meno che la sezione non abbia nient’altro
+  const out = slides.filter((s, i) => s.steps.length || (i > 0 && s.depth) || slides.length === 1);
+  return out.flatMap(presChunk);
+}
+function presSlidesFromMap(sec, map) {
+  const slides = [];
+  const txt = n => `${esc(n.t || '')}${n.n ? `<small class="pres-note">${esc(n.n)}</small>` : ''}`;
+  const walk = (node, crumbs) => {
+    const kids = node.c || [];
+    if (!kids.length) return;
+    slides.push({ key: `${map.id}|${[...crumbs, node.t].join('›')}`, secId: sec.id, crumbs, title: esc(node.t || ''), steps: kids.map(k => `<ul><li>${txt(k)}${(k.c || []).length ? ` <span class="pres-more">＋${k.c.length}</span>` : ''}</li></ul>`) });
+    kids.forEach(k => walk(k, [...crumbs, node.t]));
+  };
+  (map.sheets || []).forEach((sh, i) => walk(sh.root, (map.sheets || []).length > 1 ? [sh.title || `Foglio ${i + 1}`] : []));
+  return slides.flatMap(presChunk);
+}
+function presSource(kind, a, b) {
+  if (kind === 'sec') {
+    const sec = secById(a);
+    if (!sec) return null;
+    return { title: sec.title, back: `#/sec/${sec.id}/read`, backLabel: sec.title, secs: [sec], slides: presSlidesFromSec(sec), gradeSec: sec };
+  }
+  if (kind === 'grp') {
+    const nb = nbById(a);
+    const g = nb && groupsOf(nb).find(x => x.id === b);
+    if (!g) return null;
+    const ids = groupTreeIds(nb, g);
+    const secs = nbReadingOrder(nb).filter(s => ids.has(s.groupId) && String(s.md || '').trim());
+    const slides = [];
+    secs.forEach(s => { const sl = presSlidesFromSec(s, { withSecCrumb: true }); if (sl.length) { sl[0].newSec = s.title; slides.push(...sl); } });
+    return { title: g.name, back: `#/nb/${nb.id}/${g.id}`, backLabel: g.name, secs, slides };
+  }
+  if (kind === 'map') {
+    const sec = secById(a);
+    const map = sec && mapsOf(sec).find(m => m.id === b);
+    if (!map) return null;
+    return { title: map.name || sec.title, back: `#/sec/${sec.id}/map`, backLabel: sec.title, secs: [sec], slides: presSlidesFromMap(sec, map), gradeSec: sec };
+  }
+  return null;
+}
+// le diapositive da rivedere restano nella sezione (si sincronizzano)
+const presWeakOf = sec => (sec && sec.presWeak && typeof sec.presWeak === 'object' ? sec.presWeak : {});
+let presState = null;
+let presOff = null;
+function viewPresent(kind, a, b) {
+  if (presOff) presOff();
+  const offs = [];
+  const off = () => { offs.splice(0).forEach(fn => { try { fn(); } catch { /* niente */ } }); if (presOff === off) presOff = null; };
+  presOff = off;
+  addCleanup(off);
+  const key = `${kind}/${a}/${b || ''}`;
+  const again = presRerender;
+  presRerender = false;
+  if (!again || !presState || presState.key !== key) {
+    // entrando (anche tornando dopo aver modificato gli appunti) rifaccio le diapositive;
+    // se era la stessa presentazione, riprendo dalla diapositiva dov’eri
+    const src = presSource(kind, a, b);
+    if (!src) return notFound('Questa presentazione');
+    let mode = 'show';
+    try { mode = localStorage.getItem('nb-pres-mode') || 'show'; } catch { /* niente */ }
+    const old = presState && presState.key === key && !presState.done && !presState.onlyWeak ? presState : null;
+    const at = old ? Math.max(0, src.slides.findIndex(x => x.key === (old.list[old.i] || {}).key)) : 0;
+    presState = { key, src, all: src.slides, list: src.slides, i: at, step: 0, mode, phase: 'ask', rated: old ? old.rated : {}, done: false, onlyWeak: false };
+  }
+  const P = presState;
+  const src = P.src;
+  document.body.classList.add('pres-on');
+  offs.push(() => document.body.classList.remove('pres-on'));
+  const weakKeys = new Set(src.secs.flatMap(s => Object.keys(presWeakOf(s))));
+  const weakInList = src.slides.filter(s => weakKeys.has(s.key));
+  if (!src.slides.length) {
+    setView(`<div class="back-row"><a class="back" href="${src.back}">${esc(src.backLabel)}</a></div>
+      <div class="empty"><p>Non c’è niente da presentare: ${kind === 'map' ? 'la mappa ha solo il nodo centrale' : 'scrivi prima qualche appunto, meglio se diviso con dei titoli (##)'}.</p></div>`);
+    document.body.classList.remove('pres-on');
+    return;
+  }
+  const s = P.list[P.i];
+  const showLeft = showLeftPref();
+  const explain = P.mode === 'explain';
+  const shownSteps = P.done ? 0 : explain ? (P.phase === 'check' ? s.steps.length : 0) : Math.min(P.step, s.steps.length);
+  const slideHtml = P.done ? (() => {
+    const bad = P.list.filter(x => P.rated[x.key] === 'r');
+    const mid = P.list.filter(x => P.rated[x.key] === 'y');
+    return `<div class="pres-end">
+      <h2>Fatto!</h2>
+      <p class="pres-end-sub">${P.list.length === 1 ? 'Hai ripassato 1 diapositiva' : `Hai ripassato ${P.list.length} diapositive`}${explain && Object.keys(P.rated).length ? `: ${P.list.filter(x => P.rated[x.key] === 'g').length} sapute${mid.length ? `, ${mid.length} in parte` : ''}${bad.length ? `, ${bad.length} da rivedere` : ''}` : ''}.</p>
+      ${bad.length || mid.length ? `<ul class="pres-bad">${[...bad, ...mid].map(x => `<li><span class="pres-dot ${P.rated[x.key]}"></span>${x.title}</li>`).join('')}</ul>
+        <button type="button" class="btn primary" data-pr="redo-bad">Ripassa solo queste (${bad.length + mid.length})</button>` : ''}
+      <div class="inline pres-end-acts">
+        <button type="button" class="btn" data-pr="restart">↺ Da capo</button>
+        <a class="btn ghost" href="${src.back}">Torna a ${esc(src.backLabel)}</a>
+      </div>
+      ${src.gradeSec && !P.onlyWeak ? '<div id="presGrade" class="pres-grade"></div>' : ''}
+    </div>`;
+  })() : `
+    ${s.newSec && P.i > 0 ? `<span class="pres-newsec">Nuova sezione</span>` : ''}
+    ${s.crumbs.length ? `<p class="pres-crumbs">${s.crumbs.map(c => esc(c)).join(' › ')}</p>` : ''}
+    <h2 class="pres-title">${s.title}${s.more ? ' <small>(continua)</small>' : ''}</h2>
+    ${weakKeys.has(s.key) && !P.onlyWeak ? '<span class="pres-flag" title="L’ultima volta non lo sapevi">da rivedere</span>' : ''}
+    ${explain && P.phase === 'ask' ? `<p class="pres-ask">${s.overview ? 'Quali sono le parti? Dille a voce…' : s.steps.length ? 'Spiegalo a voce come all’esame…' : 'Di’ quello che sai…'}</p>` : ''}
+    <div class="pres-steps notes">${s.steps.slice(0, shownSteps).map((h, k) => `<div class="pres-step${!explain && k === shownSteps - 1 ? ' is-new' : ''}">${h}</div>`).join('')}</div>`;
+  const nextLabel = P.done ? '' : explain
+    ? (P.phase === 'ask' ? 'Controlla' : '')
+    : (P.step < s.steps.length ? (P.step === 0 && s.steps.length ? 'Mostra' : 'Avanti') : (P.i < P.list.length - 1 ? 'Prossima diapositiva' : 'Fine'));
+  setView(`
+    <div class="pres" id="pres">
+      <div class="pres-top">
+        <a class="pres-x" href="${src.back}" aria-label="Esci dalla presentazione" title="Esci (Esc)">✕</a>
+        <span class="pres-name">${esc(src.title)}${P.onlyWeak ? ' · da rivedere' : ''}</span>
+        ${showLeft && !P.done ? `<span class="pres-left">${P.i + 1} / ${P.list.length}</span>` : ''}
+        <span class="pres-sp"></span>
+        <span class="seg sm" role="group" aria-label="Modo">
+          <button type="button" data-pr-mode="show" aria-pressed="${!explain}" title="I punti compaiono uno alla volta">Presenta</button>
+          <button type="button" data-pr-mode="explain" aria-pressed="${explain}" title="Vedi solo il titolo, spieghi a voce, poi controlli">Spiega prima</button>
+        </span>
+        <button type="button" class="btn sm ghost" data-pr="menu" aria-label="Altre opzioni" title="Indice e opzioni">☰</button>
+        ${typeof FullScreen !== 'undefined' && FullScreen.supported() ? '<button type="button" class="btn sm ghost" data-pr="fs" aria-label="Schermo intero" title="Schermo intero">⛶</button>' : ''}
+      </div>
+      <article class="pres-card${P.done ? ' is-end' : ''}" id="presCard" tabindex="0" aria-live="polite">${slideHtml}</article>
+      ${P.done ? '' : `<div class="pres-nav">
+        <button type="button" class="btn" data-pr="prev" ${P.i === 0 && (explain || P.step === 0) ? 'disabled' : ''} aria-label="Indietro">◂</button>
+        ${explain && P.phase === 'check'
+          ? `<div class="pres-rate" role="group" aria-label="Com’è andata">
+              <button type="button" class="btn pr-g" data-pr-rate="g">✓ Lo sapevo</button>
+              <button type="button" class="btn pr-y" data-pr-rate="y">≈ In parte</button>
+              <button type="button" class="btn pr-r" data-pr-rate="r">✗ Non lo sapevo</button>
+            </div>`
+          : `<button type="button" class="btn primary pres-next" data-pr="next">${nextLabel} ▸</button>`}
+      </div>`}
+    </div>`);
+  hydrateImages($('#presCard'));
+  $('.pres-step.is-new')?.scrollIntoView({ block: 'nearest' });
+  if (P.done && src.gradeSec && $('#presGrade')) gradeBar(src.gradeSec, $('#presGrade'), { mode: 'oral' });
+  const rerender = () => { presRerender = true; viewPresent(kind, a, b); const c = $('#presCard'); if (c) c.focus({ preventScroll: true }); };
+  const goSlide = i => { P.i = Math.max(0, Math.min(P.list.length - 1, i)); P.step = 0; P.phase = 'ask'; $('#presCard') && ($('#presCard').scrollTop = 0); rerender(); };
+  const finish = () => { P.done = true; rerender(); };
+  const next = () => {
+    if (P.done) return;
+    const cs = P.list[P.i];
+    if (explain) {
+      if (P.phase === 'ask') { P.phase = 'check'; rerender(); }
+      return; // nel controllo si va avanti dicendo com’è andata
+    }
+    if (P.step < cs.steps.length) { P.step++; rerender(); return; }
+    if (P.i < P.list.length - 1) goSlide(P.i + 1); else finish();
+  };
+  const prev = () => {
+    if (P.done) return;
+    if (!explain && P.step > 0) { P.step--; rerender(); return; }
+    if (explain && P.phase === 'check') { P.phase = 'ask'; rerender(); return; }
+    if (P.i > 0) { goSlide(P.i - 1); if (!explain) { P.step = P.list[P.i].steps.length; rerender(); } }
+  };
+  const rate = async r => {
+    const cs = P.list[P.i];
+    P.rated[cs.key] = r;
+    const sec = secById(cs.secId);
+    if (sec) {
+      const w = { ...presWeakOf(sec) };
+      if (r === 'g') delete w[cs.key]; else w[cs.key] = { r, t: Date.now() };
+      const changed = JSON.stringify(w) !== JSON.stringify(presWeakOf(sec));
+      if (changed) { sec.presWeak = w; saveSection(sec); }
+    }
+    if (P.i < P.list.length - 1) goSlide(P.i + 1); else finish();
+  };
+  const card = $('#presCard');
+  // un tocco sulla diapositiva va avanti (non su link, pulsanti e immagini)
+  card.addEventListener('click', e => {
+    if (P.done || e.target.closest('a, button, input, img, .cz, mark, summary, .html-embed') || String(getSelection() || '').trim()) return;
+    if (explain && P.phase === 'check') return;
+    next();
+  });
+  // scorrere col dito: a sinistra avanti, a destra indietro
+  let sw = null;
+  card.addEventListener('pointerdown', e => { if (e.pointerType === 'touch') sw = { x: e.clientX, y: e.clientY, t: Date.now() }; });
+  card.addEventListener('pointerup', e => {
+    if (!sw || e.pointerType !== 'touch') return;
+    const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
+    const fast = Date.now() - sw.t < 600;
+    sw = null;
+    if (fast && Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      if (dx < 0) { if (explain && P.phase === 'ask') next(); else if (!explain) next(); }
+      else prev();
+    }
+  });
+  const onKey = e => {
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable || $('#modalRoot').children.length) return;
+    if (e.key === ' ' || e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === 'Enter') {
+      e.preventDefault();
+      if (explain && P.phase === 'check') return;
+      next();
+    } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); prev(); }
+    else if (e.key === 'Escape') { e.preventDefault(); go(src.back); }
+    else if (explain && P.phase === 'check' && ['1', '2', '3'].includes(e.key)) rate(['g', 'y', 'r'][+e.key - 1]);
+  };
+  document.addEventListener('keydown', onKey);
+  offs.push(() => document.removeEventListener('keydown', onKey));
+  const pres = $('#pres');
+  pres.addEventListener('click', async e => {
+    const m = e.target.closest('[data-pr-mode]');
+    if (m) {
+      P.mode = m.dataset.prMode;
+      try { localStorage.setItem('nb-pres-mode', P.mode); } catch { /* niente */ }
+      P.step = 0; P.phase = 'ask';
+      rerender();
+      return;
+    }
+    const r = e.target.closest('[data-pr-rate]');
+    if (r) { rate(r.dataset.prRate); return; }
+    const b = e.target.closest('[data-pr]');
+    if (!b || b.disabled) return;
+    const k = b.dataset.pr;
+    if (k === 'next') next();
+    else if (k === 'prev') prev();
+    else if (k === 'fs') FullScreen.toggle();
+    else if (k === 'restart') { P.list = P.all; P.onlyWeak = false; P.rated = {}; P.done = false; goSlide(0); }
+    else if (k === 'redo-bad') {
+      const again = P.list.filter(x => P.rated[x.key] === 'r' || P.rated[x.key] === 'y');
+      if (!again.length) return;
+      P.list = again; P.onlyWeak = true; P.rated = {}; P.done = false; P.mode = 'explain'; goSlide(0);
+    } else if (k === 'menu') {
+      const opts = [
+        { key: 'toc', label: '☰ Vai a una diapositiva…' },
+        ...(weakInList.length && !P.onlyWeak ? [{ key: 'weak', label: `Solo quelle da rivedere (${weakInList.length})` }] : []),
+        ...(P.onlyWeak ? [{ key: 'all', label: 'Torna a tutte le diapositive' }] : []),
+        { key: 'left', label: showLeft ? 'Nascondi quante ne mancano' : 'Mostra quante ne mancano' },
+        ...(src.secs.length === 1 ? [{ key: 'notes', label: '⇆ Apri gli appunti accanto' }] : []),
+        { key: 'restart', label: '↺ Ricomincia da capo' }
+      ];
+      const ch = await actionSheet('Presentazione', opts);
+      if (!ch) return;
+      if (ch === 'toc') {
+        const to = await actionSheet('Vai a…', P.list.map((x, i) => ({ key: String(i), label: `${x.crumbs.length ? `${x.crumbs[x.crumbs.length - 1]} › ` : ''}${presPlain(x.title)}${x.more ? ' (continua)' : ''}` })));
+        if (to !== null && to !== undefined && to !== '') { P.done = false; goSlide(+to); }
+      } else if (ch === 'weak') { P.list = weakInList; P.onlyWeak = true; P.rated = {}; P.done = false; P.mode = 'explain'; goSlide(0); }
+      else if (ch === 'all') { P.list = P.all; P.onlyWeak = false; P.done = false; goSlide(0); }
+      else if (ch === 'left') { try { localStorage.setItem('nb-show-left', showLeft ? '0' : '1'); } catch { /* niente */ } rerender(); }
+      else if (ch === 'notes') Split.show({ kind: 'sec', id: src.secs[0].id });
+      else if (ch === 'restart') { P.list = P.all; P.onlyWeak = false; P.rated = {}; P.done = false; goSlide(0); }
+    }
+  });
+  setTimeout(() => $('#presCard')?.focus({ preventScroll: true }), 30);
 }
 
 const vivaState = { setup: { n: 3, follow: 1, voice: true, asr: '' }, s: null };

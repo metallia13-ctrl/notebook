@@ -52,6 +52,78 @@ const PEN_INKS = [
 ];
 const pdfCol = (k, i = 1) => (PDF_COLORS.find(c => c[0] === k) || PDF_COLORS[0])[i];
 const pdfById = id => state.pdfs.find(p => p.id === id);
+
+/* ---------- v4.63: le annotazioni dentro i ritagli ----------
+   Il disegno delle annotazioni (evidenziazioni, sottolineature, penna, forme, testo) come
+   SVG: lo usa la pagina del lettore e, quando ritagli una figura, anche l’immagine. */
+const pdfUlH = sz => Math.max(1.6, +((sz?.width || 595) / 360).toFixed(2));
+function pdfAnnMarkup(anns, sz) {
+  const ulH = pdfUlH(sz);
+  return anns.map(a => {
+    if (a.type === 'hl') return `<g class="ann-hl${PDF_PASTEL_KEYS.has(a.color) ? ' pastel' : ''}" data-id="${a.id}">${a.rects.map(r => `<rect x="${r[0]}" y="${r[1]}" width="${r[2]}" height="${r[3]}" rx="1.5" fill="${pdfCol(a.color)}"/>`).join('')}</g>`;
+    if (a.type === 'ul') return `<g class="ann-ul" data-id="${a.id}">${a.rects.map(r => `<rect x="${r[0]}" y="${(r[1] + r[3] - ulH).toFixed(2)}" width="${r[2]}" height="${ulH}" rx="${(ulH * 0.4).toFixed(2)}" fill="${pdfCol(a.color, 2)}"/>`).join('')}</g>`;
+    if (a.type === 'ink') return `<path class="ann-ink ${inkIsMarker(a) ? `marker${PDF_PASTEL_INKS.has((a.color || '').toLowerCase()) ? ' pastel' : ''}` : ''}" data-id="${a.id}" d="${inkPath(a.pts)}" stroke="${esc(a.color)}" stroke-width="${a.w}"/>`;
+    if (a.type === 'st') return `<g class="ann-ul" data-id="${a.id}">${a.rects.map(r => `<rect x="${r[0]}" y="${(r[1] + r[3] * 0.52 - ulH / 2).toFixed(2)}" width="${r[2]}" height="${ulH}" rx="${(ulH * 0.4).toFixed(2)}" fill="${pdfCol(a.color, 2)}"/>`).join('')}</g>`;
+    if (a.type === 'shape') return shapeSvg(a);
+    if (a.type === 'text') return `<g class="ann-text" data-id="${a.id}">${String(a.text).split('\n').map((l, k) => `<text x="${a.x}" y="${(a.y + (k + 1) * a.fs * 1.25).toFixed(2)}" font-size="${a.fs}" fill="${esc(a.color)}">${esc(l)}</text>`).join('')}</g>`;
+    return '';
+  }).join('');
+}
+const PDF_DRAWN_TYPES = new Set(['hl', 'ul', 'ink', 'st', 'shape', 'text']);
+// il riquadro occupato da un’annotazione, in unità della pagina
+function pdfAnnBox(a) {
+  if (a.rects && a.rects.length) {
+    const xs = a.rects.flatMap(r => [r[0], r[0] + r[2]]), ys = a.rects.flatMap(r => [r[1], r[1] + r[3]]);
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  }
+  if (a.pts && a.pts.length) {
+    const xs = a.pts.map(p => p[0]), ys = a.pts.map(p => p[1]);
+    const w = (a.w || 2) / 2;
+    return [Math.min(...xs) - w, Math.min(...ys) - w, Math.max(...xs) + w, Math.max(...ys) + w];
+  }
+  if (a.box) { const [x1, y1, x2, y2] = a.box; return [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)]; }
+  if (a.type === 'text') {
+    const lines = String(a.text || '').split('\n');
+    const long = Math.max(1, ...lines.map(l => l.length));
+    return [a.x, a.y, a.x + long * a.fs * 0.6, a.y + lines.length * a.fs * 1.25];
+  }
+  return null;
+}
+// le annotazioni disegnate che cadono dentro (anche in parte) il riquadro relativo { x, y, w, h }
+function pdfAnnsIn(meta, page, box, sz) {
+  if (!meta || !Array.isArray(meta.annots)) return [];
+  const bx = [box.x * sz.width, box.y * sz.height, (box.x + box.w) * sz.width, (box.y + box.h) * sz.height];
+  return meta.annots.filter(a => {
+    if (a.page !== page || !PDF_DRAWN_TYPES.has(a.type)) return false;
+    const b = pdfAnnBox(a);
+    return b && b[0] < bx[2] && b[2] > bx[0] && b[1] < bx[3] && b[3] > bx[1];
+  });
+}
+// disegna le annotazioni della pagina sulla tela della pagina intera (stessa resa del lettore)
+async function paintPdfAnns(ctx, anns, sz, W, H) {
+  if (!anns.length) return;
+  const css = '.ann-hl rect{opacity:.55}.ann-hl.pastel rect{opacity:.78}.ann-ink{fill:none;stroke-linecap:round;stroke-linejoin:round}.ann-ink.marker{opacity:.4;stroke-linecap:square}.ann-ink.marker.pastel{opacity:.68}.ann-text text{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-weight:600}';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${sz.width} ${sz.height}" preserveAspectRatio="none"><style>${css}</style>${pdfAnnMarkup(anns, sz)}</svg>`;
+  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.drawImage(img, 0, 0, W, H);
+    ctx.restore();
+  } finally { URL.revokeObjectURL(url); }
+}
+// con o senza annotazioni? Lo chiede solo se nel riquadro ce ne sono. null = annullato
+async function askCropAnnots(meta, page, box, sz) {
+  const n = pdfAnnsIn(meta, page, box, sz).length;
+  if (!n) return false;
+  const k = await actionSheet(`Nel riquadro ${n === 1 ? 'c’è 1 tua annotazione' : `ci sono ${n} tue annotazioni`}`, [
+    { key: 'with', label: '🖍 Con le annotazioni (evidenziazioni, penna, forme, testo)' },
+    { key: 'without', label: 'Senza annotazioni (la pagina pulita)' }
+  ]);
+  if (!k) return null;
+  return k === 'with';
+}
 const pdfsOf = secId => state.pdfs.filter(p => p.sectionId === secId).sort((a, b) => a.created - b.created);
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const ICON_BM = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg>';
@@ -366,16 +438,7 @@ function viewPdf(id, pageParam, modeParam = '') {
     }
     svg.setAttribute('viewBox', `0 0 ${sz.width} ${sz.height}`);
     const anns = meta.annots.filter(a => a.page === n);
-    svg.innerHTML = anns.map(a => {
-      if (a.type === 'hl') return `<g class="ann-hl${PDF_PASTEL_KEYS.has(a.color) ? ' pastel' : ''}" data-id="${a.id}">${a.rects.map(r => `<rect x="${r[0]}" y="${r[1]}" width="${r[2]}" height="${r[3]}" rx="1.5" fill="${pdfCol(a.color)}"/>`).join('')}</g>`;
-      const ulH = ulHOf(sz);
-      if (a.type === 'ul') return `<g class="ann-ul" data-id="${a.id}">${a.rects.map(r => `<rect x="${r[0]}" y="${(r[1] + r[3] - ulH).toFixed(2)}" width="${r[2]}" height="${ulH}" rx="${(ulH * 0.4).toFixed(2)}" fill="${pdfCol(a.color, 2)}"/>`).join('')}</g>`;
-      if (a.type === 'ink') return `<path class="ann-ink ${inkIsMarker(a) ? `marker${PDF_PASTEL_INKS.has((a.color || '').toLowerCase()) ? ' pastel' : ''}` : ''}" data-id="${a.id}" d="${inkPath(a.pts)}" stroke="${esc(a.color)}" stroke-width="${a.w}"/>`;
-      if (a.type === 'st') return `<g class="ann-ul" data-id="${a.id}">${a.rects.map(r => `<rect x="${r[0]}" y="${(r[1] + r[3] * 0.52 - ulH / 2).toFixed(2)}" width="${r[2]}" height="${ulH}" rx="${(ulH * 0.4).toFixed(2)}" fill="${pdfCol(a.color, 2)}"/>`).join('')}</g>`;
-      if (a.type === 'shape') return shapeSvg(a);
-      if (a.type === 'text') return `<g class="ann-text" data-id="${a.id}">${String(a.text).split('\n').map((l, k) => `<text x="${a.x}" y="${(a.y + (k + 1) * a.fs * 1.25).toFixed(2)}" font-size="${a.fs}" fill="${esc(a.color)}">${esc(l)}</text>`).join('')}</g>`;
-      return '';
-    }).join('');
+    svg.innerHTML = pdfAnnMarkup(anns, sz);
     let occ = el.querySelector('svg.pdf-occ');
     if (!occ) {
       occ = document.createElementNS(SVG_NS, 'svg');
@@ -1661,7 +1724,9 @@ function viewPdf(id, pageParam, modeParam = '') {
       const fixed = await cropEditor({ doc: R.doc, page: f.page, box: f.box, title: `${meta.name}, pagina ${f.page}`, autoLabels: true });
       if (!fixed) return;
       f.box = fixed;
-      const cv = await figCanvas(f, 1600);
+      const withAnns = await askCropAnnots(meta, f.page, f.box, sizeOf(f.page));
+      if (withAnns === null) return;
+      const cv = await figCanvas(f, 1600, withAnns);
       if (!cv) { toast('Non riesco a ritagliare questa figura', 'err'); return; }
       if (choice === 'save') { cv.toBlob(b => downloadBlob(b, `${meta.name} p${f.page}.jpg`), 'image/jpeg', 0.9); return; }
       if (choice === 'anat' || choice === 'atlas') { await saveCropToAtlas(choice, cv, `${meta.name}, p. ${f.page}`, { pdf: meta.id, page: f.page, box: f.box }); return; }
@@ -1670,7 +1735,7 @@ function viewPdf(id, pageParam, modeParam = '') {
       const target = await pickParagraphForImage(sec, { defaultHeading: 'Figure dal PDF' });
       if (!target) return;
       const im = await saveImage(await canvasToImage(cv, 0.9), sec.notebookId);
-      await setImageSource(im, meta.id, f.page, f.box);
+      await setImageSource(im, meta.id, f.page, f.box, withAnns);
       const place = await insertImagesAtParagraph(sec, target, [imageMd(im.id, `${meta.name}, pagina ${f.page}`)]);
       if (choice === 'labels') openLabelEditor(sec, im.id);
       else toast(`Figura aggiunta a “${sec.title}”${place ? ` › ${place}` : ''}`, '', { label: 'Apri', fn: () => go(`#/sec/${sec.id}/read`) });
@@ -1691,10 +1756,10 @@ function viewPdf(id, pageParam, modeParam = '') {
     const sec = secById(m[1]);
     return sec ? { sec, mode: m[2] || 'read', peerWin } : null;
   };
-  const sendCropToPeer = async (peer, cv, page, fbox, src) => {
+  const sendCropToPeer = async (peer, cv, page, fbox, src, withAnns = false) => {
     if (peer.mode === 'edit' && peer.peerWin) {
       const im = await saveImage(await canvasToImage(cv, 0.9), peer.sec.notebookId);
-      await setImageSource(im, meta.id, page, fbox);
+      await setImageSource(im, meta.id, page, fbox, withAnns);
       try {
         peer.peerWin.postMessage({ nbEmbed: 'insert-img', secId: peer.sec.id, imgId: im.id, caption: src }, location.origin);
         toast(`Immagine inviata nell’editor di “${peer.sec.title}”`);
@@ -1704,7 +1769,7 @@ function viewPdf(id, pageParam, modeParam = '') {
     const target = await pickParagraphForImage(peer.sec, { defaultHeading: 'Figure dal PDF' });
     if (!target) return;
     const im = await saveImage(await canvasToImage(cv, 0.9), peer.sec.notebookId);
-    await setImageSource(im, meta.id, page, fbox);
+    await setImageSource(im, meta.id, page, fbox, withAnns);
     const place = await insertImagesAtParagraph(peer.sec, target, [imageMd(im.id, src)]);
     toast(`Ritaglio inserito in “${peer.sec.title}”${place ? ` › ${place}` : ''}`);
   };
@@ -1720,11 +1785,13 @@ function viewPdf(id, pageParam, modeParam = '') {
     const sendPeerDirect = !!fbox._sendPeer;
     delete fbox._sendPeer;
     const f = { page, box: fbox };
-    const cv = await figCanvas(f, 1800);
+    const withAnns = await askCropAnnots(meta, page, fbox, sizeOf(page));
+    if (withAnns === null) return;
+    const cv = await figCanvas(f, 1800, withAnns);
     if (!cv) { toast('Non riesco a ritagliare questa parte della pagina', 'err'); return; }
     const src = `${meta.name}, p. ${page}`;
     if (sendPeerDirect && peer) {
-      await sendCropToPeer(peer, cv, page, fbox, src);
+      await sendCropToPeer(peer, cv, page, fbox, src, withAnns);
       return;
     }
     const choice = await actionSheet(`Ritaglio di pagina ${page}`, [
@@ -1736,7 +1803,7 @@ function viewPdf(id, pageParam, modeParam = '') {
       { key: 'save', label: 'Scarica l’immagine' }
     ]);
     if (!choice) return;
-    if (choice === 'peer' && peer) { await sendCropToPeer(peer, cv, page, fbox, src); return; }
+    if (choice === 'peer' && peer) { await sendCropToPeer(peer, cv, page, fbox, src, withAnns); return; }
     if (choice === 'save') { cv.toBlob(b => downloadBlob(b, `${meta.name} p${page}.jpg`), 'image/jpeg', 0.9); return; }
     if (choice === 'anat' || choice === 'atlas') { await saveCropToAtlas(choice, cv, src, { pdf: meta.id, page, box: fbox }); return; }
     const sec = await pickSectionSheet('Aggiungi il ritaglio a…', meta.sectionId);
@@ -1744,13 +1811,13 @@ function viewPdf(id, pageParam, modeParam = '') {
     const target = await pickParagraphForImage(sec, { defaultHeading: 'Figure dal PDF' });
     if (!target) return;
     const im = await saveImage(await canvasToImage(cv, 0.9), sec.notebookId);
-    await setImageSource(im, meta.id, page, fbox);
+    await setImageSource(im, meta.id, page, fbox, withAnns);
     const place = await insertImagesAtParagraph(sec, target, [imageMd(im.id, src)]);
     if (choice === 'labels') openLabelEditor(sec, im.id);
     else toast(`Ritaglio aggiunto a “${sec.title}”${place ? ` › ${place}` : ''}`, '', { label: 'Apri', fn: () => go(`#/sec/${sec.id}/read`) });
   }
   // ritaglio di una figura dalla sua pagina, alla larghezza voluta
-  async function figCanvas(f, width) {
+  async function figCanvas(f, width, withAnns = false) {
     try {
       const page = await R.doc.getPage(f.page);
       const base = page.getViewport({ scale: 1 });
@@ -1763,6 +1830,7 @@ function viewPdf(id, pageParam, modeParam = '') {
       ctx.fillStyle = '#fff';
       ctx.fillRect(0, 0, full.width, full.height);
       await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      if (withAnns) await paintPdfAnns(ctx, meta.annots.filter(a => a.page === f.page && PDF_DRAWN_TYPES.has(a.type)), { width: base.width, height: base.height }, full.width, full.height);
       const sx = Math.round(f.box.x * full.width), sy = Math.round(f.box.y * full.height);
       const sw = Math.max(1, Math.round(f.box.w * full.width)), sh = Math.max(1, Math.round(f.box.h * full.height));
       const out = document.createElement('canvas');
@@ -2541,7 +2609,7 @@ async function pdfDocFor(meta) {
   return window.pdfjsLib.getDocument({ data: new Uint8Array(await rec.blob.arrayBuffer()) }).promise;
 }
 // una parte della pagina come immagine, alla larghezza voluta
-async function renderPdfCrop(doc, pageNo, box, width) {
+async function renderPdfCrop(doc, pageNo, box, width, annMeta = null) {
   const page = await doc.getPage(pageNo);
   const base = page.getViewport({ scale: 1 });
   const scale = Math.min(4, Math.max(0.2, width / Math.max(1, box.w * base.width)));
@@ -2553,6 +2621,7 @@ async function renderPdfCrop(doc, pageNo, box, width) {
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, full.width, full.height);
   await page.render({ canvasContext: ctx, viewport: vp }).promise;
+  if (annMeta) await paintPdfAnns(ctx, (annMeta.annots || []).filter(a => a.page === pageNo && PDF_DRAWN_TYPES.has(a.type)), { width: base.width, height: base.height }, full.width, full.height);
   const sx = Math.round(box.x * full.width), sy = Math.round(box.y * full.height);
   const sw = Math.max(1, Math.round(box.w * full.width)), sh = Math.max(1, Math.round(box.h * full.height));
   const out = document.createElement('canvas');
@@ -2674,15 +2743,15 @@ function cropEditor({ doc, page, box, title = '', autoLabels = false, peerSec = 
   });
 }
 // da dove viene un’immagine: il PDF, la pagina e il riquadro (per ritagliarla di nuovo)
-async function setImageSource(im, pdfId, page, box) {
+async function setImageSource(im, pdfId, page, box, ann = false) {
   if (!im) return;
-  im.src = { pdf: pdfId, page, box: { x: +box.x.toFixed(4), y: +box.y.toFixed(4), w: +box.w.toFixed(4), h: +box.h.toFixed(4) } };
+  im.src = { pdf: pdfId, page, box: { x: +box.x.toFixed(4), y: +box.y.toFixed(4), w: +box.w.toFixed(4), h: +box.h.toFixed(4) }, ...(ann ? { ann: true } : {}) };
   im.updated = Date.now();
   await DB.put('images', im);
 }
 function imageSourceOf(imageId) {
   const im = imageById(imageId);
-  if (im && im.src && pdfById(im.src.pdf)) return { meta: pdfById(im.src.pdf), page: im.src.page, box: im.src.box };
+  if (im && im.src && pdfById(im.src.pdf)) return { meta: pdfById(im.src.pdf), page: im.src.page, box: im.src.box, ann: !!im.src.ann };
   // immagini salvate prima: la didascalia dice “Nome del PDF, p. 12”
   const re = new RegExp(`!\\[([^\\]]*)\\]\\(img:${imageId}\\)`);
   for (const s of state.sections) {
@@ -2710,15 +2779,31 @@ async function recropImage(imageId) {
       if (big && big.w * big.h > 0.02) start = big;
     } catch { /* niente */ }
   }
+  const inked = state.sections.filter(s => s.imgInk && s.imgInk[imageId]);
+  if (inked.length && !(await modal({ title: 'Ritagliare di nuovo?', text: 'Su questa immagine hai scritto: ritagliandola di nuovo le scritte si tolgono, perché il riquadro cambia.', confirm: 'Ritaglia' }))) { doc.destroy(); return false; }
   const box = await cropEditor({ doc, page: src.page, box: start || { x: 0.05, y: 0.05, w: 0.9, h: 0.9 }, title: `${src.meta.name}, pagina ${src.page}`, autoLabels: !src.box && !!start });
   if (!box) { doc.destroy(); return false; }
-  const cv = await renderPdfCrop(doc, src.page, box, 1800);
+  let withAnns = false;
+  try {
+    const base = (await doc.getPage(src.page)).getViewport({ scale: 1 });
+    withAnns = await askCropAnnots(src.meta, src.page, box, { width: base.width, height: base.height });
+  } catch { withAnns = !!src.ann; }
+  if (withAnns === null) { doc.destroy(); return false; }
+  const cv = await renderPdfCrop(doc, src.page, box, 1800, withAnns ? src.meta : null);
   doc.destroy();
   const img = await canvasToImage(cv, 0.9);
   // stessa immagine, contenuto nuovo: si aggiorna ovunque sia usata
   Object.assign(im, { blob: img.blob, w: img.w, h: img.h, size: img.blob.size, mime: img.blob.type });
-  await setImageSource(im, src.meta.id, src.page, box);
+  await setImageSource(im, src.meta.id, src.page, box, withAnns);
   forgetImageUrl(im.id);
+  for (const s of inked) {
+    const r = s.imgInk[imageId];
+    const next = { ...s.imgInk };
+    delete next[imageId];
+    s.imgInk = next;
+    await saveSection(s);
+    if (r && r.orig) await removeOrphanImages([r.orig]);
+  }
   scheduleSync();
   const hadLabels = state.sections.some(s => (labelSets(s)[im.id]?.masks || []).length);
   toast(hadLabels ? 'Immagine ritagliata di nuovo. Controlla le etichette: il riquadro è cambiato' : 'Immagine ritagliata di nuovo');

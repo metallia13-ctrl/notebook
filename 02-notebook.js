@@ -301,6 +301,7 @@ function viewNotebook(id, folderId = '') {
       ...(secs.length >= 2 ? [{ key: 'merge', label: '🔀 Unisci sezioni (con AI o manuale)' }] : []),
       { key: 'exam', label: 'Simulazione d’esame su questa cartella' },
       { key: 'listen', label: 'Ascolta in sequenza' },
+      { key: 'pres', label: '▶ Presenta la cartella (le sezioni come diapositive)' },
       { key: 'olrep', label: '📋 Ripeti con le scalette, una sezione dopo l’altra' },
       { key: 'rename', label: 'Rinomina' },
       { key: 'move', label: 'Sposta in un’altra cartella' },
@@ -327,6 +328,7 @@ function viewNotebook(id, folderId = '') {
       const ids = groupTreeIds(nb, g);
       return Playlist.start(nbReadingOrder(nb).filter(s => ids.has(s.groupId)), g.name);
     }
+    if (choice === 'pres') return go(`#/presenta/grp/${nb.id}/${g.id}`);
     if (choice === 'olrep') {
       const ids = groupTreeIds(nb, g);
       const first = nbReadingOrder(nb).find(s => ids.has(s.groupId) && ((typeof outlineOf === 'function' && outlineOf(s)) || /^#{1,4}\s/m.test(s.md || '')));
@@ -737,6 +739,306 @@ function tagSectionsFlow(list) {
   });
 }
 
+/* =====================================================================
+   v4.63: scrivere sulle immagini delle sezioni, come nei PDF
+   Penna, evidenziatore, gomma (anche il tasto della S Pen), testo, frecce
+   e riquadri. Le scritte si “stampano” sull’immagine, così compaiono
+   ovunque (Leggi, Cloze, flashcard, etichette); l’originale pulito resta
+   da parte (un’altra immagine) e i tratti restano nella sezione, quindi
+   puoi tornare a modificarli o toglierli tutti. Tutto si sincronizza.
+   ===================================================================== */
+const imgInkOf = sec => (sec && sec.imgInk && typeof sec.imgInk === 'object' ? sec.imgInk : {});
+const IMG_INK_COLORS = [['#111111', 'Nero'], ['#1d4ed8', 'Blu'], ['#dc2626', 'Rosso'], ['#15803d', 'Verde'], ['#ffffff', 'Bianco']];
+const IMG_INK_SIZES = { pen: [2, 3.5, 6], marker: [12, 18, 26], shape: [2, 3.5, 6], text: [16, 22, 32] };
+function imgInkSvg(strokes, W, H, { forImage = false } = {}) {
+  const r = n => +(+n).toFixed(1);
+  const body = strokes.map(s => {
+    if (s.t === 'ink') {
+      const d = s.pts.length === 1 ? `M${r(s.pts[0][0])} ${r(s.pts[0][1])} l0.01 0` : inkPath(s.pts);
+      return `<path d="${d}" fill="none" stroke="${esc(s.c)}" stroke-width="${r(s.w)}" stroke-linecap="${s.m ? 'square' : 'round'}" stroke-linejoin="round"${s.m ? ` opacity="${HL_PASTEL_HEX.has((s.c || '').toLowerCase()) ? 0.62 : 0.4}"` : ''}/>`;
+    }
+    if (s.t === 'shape') {
+      const [x1, y1, x2, y2] = s.box;
+      const st = `stroke="${esc(s.c)}" stroke-width="${r(s.w)}" fill="none" stroke-linecap="round" stroke-linejoin="round"`;
+      if (s.k === 'ellipse') return `<ellipse cx="${r((x1 + x2) / 2)}" cy="${r((y1 + y2) / 2)}" rx="${r(Math.abs(x2 - x1) / 2)}" ry="${r(Math.abs(y2 - y1) / 2)}" ${st}/>`;
+      if (s.k === 'rect') return `<rect x="${r(Math.min(x1, x2))}" y="${r(Math.min(y1, y2))}" width="${r(Math.abs(x2 - x1))}" height="${r(Math.abs(y2 - y1))}" rx="3" ${st}/>`;
+      const ang = Math.atan2(y2 - y1, x2 - x1);
+      const L = 8 + s.w * 3;
+      const p = k => `${r(x2 - L * Math.cos(ang + k))} ${r(y2 - L * Math.sin(ang + k))}`;
+      return `<path d="M${r(x1)} ${r(y1)} L${r(x2)} ${r(y2)}${s.k === 'arrow' ? ` M${p(0.45)} L${r(x2)} ${r(y2)} L${p(-0.45)}` : ''}" ${st}/>`;
+    }
+    if (s.t === 'text') {
+      const halo = (s.c || '').toLowerCase() === '#ffffff' ? '#111111' : '#ffffff';
+      return `<text x="${r(s.x)}" y="${r(s.y)}" font-size="${r(s.fs)}" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-weight="700" fill="${esc(s.c)}" stroke="${halo}" stroke-width="${r(s.fs / 7)}" paint-order="stroke" stroke-linejoin="round">${String(s.s).split('\n').map((l, k) => `<tspan x="${r(s.x)}" dy="${k ? r(s.fs * 1.2) : 0}">${esc(l)}</tspan>`).join('')}</text>`;
+    }
+    return '';
+  }).join('');
+  return forImage
+    ? `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${body}</svg>`
+    : body;
+}
+// immagine pulita + tratti = nuova immagine
+async function imgInkComposite(baseBlob, strokes, W, H) {
+  const load = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Non riesco a leggere l’immagine')); i.src = src; });
+  const bu = URL.createObjectURL(baseBlob);
+  const su = URL.createObjectURL(new Blob([imgInkSvg(strokes, W, H, { forImage: true })], { type: 'image/svg+xml' }));
+  try {
+    const [bi, si] = await Promise.all([load(bu), load(su)]);
+    const cv = document.createElement('canvas');
+    cv.width = W;
+    cv.height = H;
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, W, H);
+    ctx.drawImage(bi, 0, 0, W, H);
+    ctx.drawImage(si, 0, 0, W, H);
+    return await canvasToImage(cv, 0.92);
+  } finally { URL.revokeObjectURL(bu); URL.revokeObjectURL(su); }
+}
+function openImageInkEditor(sec, imageId) {
+  return new Promise(resolve => {
+    const im = imageById(imageId);
+    if (!sec || !im || !im.blob) { toast('Immagine non disponibile su questo dispositivo', 'err'); resolve(false); return; }
+    const rec = imgInkOf(sec)[imageId];
+    const orig = rec && imageById(rec.orig) && imageById(rec.orig).blob ? imageById(rec.orig) : null;
+    // se l’originale pulito non è (ancora) su questo dispositivo, si scrive sopra all’immagine com’è adesso
+    const baseIm = orig || im;
+    const W = baseIm.w || im.w, H = baseIm.h || im.h;
+    let strokes = orig ? JSON.parse(JSON.stringify(rec.strokes || [])) : [];
+    const startJson = JSON.stringify(strokes);
+    const undo = [], redo = [];
+    const prefs = (() => { try { return JSON.parse(localStorage.getItem('nb-imgink') || '{}'); } catch { return {}; } })();
+    let tool = prefs.tool || 'pen';
+    let color = prefs.color || '#dc2626';
+    let mcolor = prefs.mcolor || HL_PASTEL_COLORS[0].hex;
+    let size = prefs.size ?? 1;
+    let penSeen = false, lastType = 'mouse';
+    const savePrefs = () => { try { localStorage.setItem('nb-imgink', JSON.stringify({ tool: tool === 'hand' ? 'pen' : tool, color, mcolor, size })); } catch { /* niente */ } };
+    const host = document.createElement('div');
+    host.className = 'overlay full ink-img-ov';
+    host.innerHTML = `
+      <div class="io-editor ink-img" role="dialog" aria-modal="true" aria-label="Scrivi sull’immagine">
+        <header class="io-head">
+          <h2>Scrivi sull’immagine</h2>
+          <div class="ii-tools" role="toolbar" aria-label="Strumenti">
+            ${[['pen', '✏️', 'Penna'], ['marker', '🖍', 'Evidenziatore'], ['eraser', '⌫', 'Gomma (o il tasto della S Pen)'], ['text', 'T', 'Testo: tocca dove scriverlo'], ['arrow', '↗', 'Freccia'], ['rect', '▭', 'Riquadro'], ['ellipse', '◯', 'Cerchio'], ['hand', '✋', 'Sposta e ingrandisci']].map(([k, ic, t]) => `<button type="button" class="ii-b" data-ii-tool="${k}" title="${t}" aria-label="${t}">${ic}</button>`).join('')}
+            <span class="ii-sep"></span>
+            <span class="ii-cols" id="iiCols"></span>
+            <span class="ii-sep"></span>
+            ${[0, 1, 2].map(i => `<button type="button" class="ii-b ii-sz" data-ii-size="${i}" title="${['Sottile', 'Medio', 'Spesso'][i]}" aria-label="${['Sottile', 'Medio', 'Spesso'][i]}"><i style="--d:${[4, 8, 13][i]}px"></i></button>`).join('')}
+            <span class="ii-sep"></span>
+            <button type="button" class="ii-b" data-ii="undo" title="Annulla" aria-label="Annulla">↶</button>
+            <button type="button" class="ii-b" data-ii="redo" title="Ripeti" aria-label="Ripeti">↷</button>
+            <span class="io-zoom" role="group" aria-label="Zoom">
+              <button type="button" class="btn sm ghost" data-ioz="out" aria-label="Riduci zoom">−</button>
+              <button type="button" class="btn sm ghost io-zval" data-ioz="reset" title="Ripristina 100%">100%</button>
+              <button type="button" class="btn sm ghost" data-ioz="in" aria-label="Ingrandisci">＋</button>
+            </span>
+          </div>
+          <p class="hint ii-hint">${orig || !rec ? 'Con la S Pen il dito sposta l’immagine e due dita ingrandiscono.' : 'L’originale pulito non è ancora su questo dispositivo: scrivi sopra all’immagine com’è ora.'}</p>
+        </header>
+        <div class="io-body" id="iiBody">
+          <div class="io io-stage ii-stage" id="iiStage" style="aspect-ratio:${W}/${H}">
+            <img class="nb-img" data-img="${baseIm.id}" alt="" draggable="false">
+            <svg class="ii-svg" id="iiSvg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"></svg>
+          </div>
+        </div>
+        <footer class="io-foot">
+          ${rec ? '<button class="btn ghost danger" data-ii="clear" type="button">Togli tutte le scritte</button>' : '<span></span>'}
+          <span class="hint" id="iiCount"></span>
+          <button class="btn ghost" data-ii="cancel" type="button">Annulla</button>
+          <button class="btn primary" data-ii="save" type="button">Salva</button>
+        </footer>
+      </div>`;
+    document.body.append(host);
+    hydrateImages(host);
+    const body = $('#iiBody', host), stage = $('#iiStage', host), svg = $('#iiSvg', host);
+    const vp = attachIoViewport(body, stage, {
+      canPan: () => tool === 'hand' || (penSeen && lastType === 'touch'),
+      zOut: $('[data-ioz="out"]', host), zIn: $('[data-ioz="in"]', host), zReset: $('[data-ioz="reset"]', host)
+    });
+    let live = null;
+    const draw = () => {
+      svg.innerHTML = imgInkSvg(live ? [...strokes, live] : strokes, W, H);
+      $('#iiCount', host).textContent = strokes.length ? `${strokes.length} ${strokes.length === 1 ? 'segno' : 'segni'}` : '';
+      $('[data-ii="undo"]', host).disabled = !undo.length;
+      $('[data-ii="redo"]', host).disabled = !redo.length;
+    };
+    const paintTools = () => {
+      $$('[data-ii-tool]', host).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.iiTool === tool)));
+      $$('[data-ii-size]', host).forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.iiSize === size)));
+      const isM = tool === 'marker';
+      const list = isM ? HL_PASTEL_COLORS.map(c => [c.hex, c.name]) : IMG_INK_COLORS;
+      const cur = isM ? mcolor : color;
+      $('#iiCols', host).innerHTML = list.map(([hx, n]) => `<button type="button" class="ii-col" data-ii-col="${hx}" style="--c:${hx}" title="${n}" aria-label="${n}" aria-pressed="${hx === cur}"></button>`).join('');
+      stage.classList.toggle('drawing', tool !== 'hand');
+      stage.dataset.tool = tool;
+    };
+    paintTools();
+    draw();
+    const push = () => { undo.push(JSON.stringify(strokes)); if (undo.length > 80) undo.shift(); redo.length = 0; };
+    // da schermo a coordinate dell’immagine (pixel dell’originale)
+    const toImg = e => { const r = stage.getBoundingClientRect(); return [Math.max(0, Math.min(W, (e.clientX - r.left) / r.width * W)), Math.max(0, Math.min(H, (e.clientY - r.top) / r.height * H))]; };
+    const scale = () => W / Math.max(1, stage.getBoundingClientRect().width); // pixel dell’immagine per pixel di schermo
+    const sizeFor = t => IMG_INK_SIZES[t][size] * scale();
+    const eraseAt = p => {
+      const rad = 10 * scale();
+      const near = s => {
+        if (s.t === 'ink') return s.pts.some((q, i) => { const a = s.pts[i - 1] || q; return segDist(p, a, q) <= rad + s.w / 2; });
+        if (s.t === 'shape') { const [x1, y1, x2, y2] = s.box; return p[0] >= Math.min(x1, x2) - rad && p[0] <= Math.max(x1, x2) + rad && p[1] >= Math.min(y1, y2) - rad && p[1] <= Math.max(y1, y2) + rad; }
+        if (s.t === 'text') { const lines = String(s.s).split('\n'); const w = Math.max(...lines.map(l => l.length)) * s.fs * 0.6; return p[0] >= s.x - rad && p[0] <= s.x + w + rad && p[1] >= s.y - s.fs - rad && p[1] <= s.y + (lines.length - 1) * s.fs * 1.2 + rad; }
+        return false;
+      };
+      const before = strokes.length;
+      strokes = strokes.filter(s => !near(s));
+      return strokes.length !== before;
+    };
+    const segDist = (p, a, b) => {
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const L = dx * dx + dy * dy;
+      const t = L ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L)) : 0;
+      return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
+    };
+    let cur = null; // { id, mode, erased }
+    stage.addEventListener('io-cancel-draw', () => { if (cur) { cur = null; live = null; if (undo.length && undo[undo.length - 1] === JSON.stringify(strokes)) undo.pop(); draw(); } });
+    stage.addEventListener('pointerdown', e => {
+      lastType = e.pointerType || 'mouse';
+      if (e.pointerType === 'pen') penSeen = true;
+      if (tool === 'hand' || (penSeen && e.pointerType === 'touch') || !e.isPrimary) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.preventDefault();
+      const p = toImg(e);
+      const mode = penErases(e) ? 'eraser' : tool;
+      if (mode === 'text') {
+        cur = null;
+        (async () => {
+          const s = await modal({ title: 'Testo sull’immagine', input: true, multiline: true, placeholder: 'Es. arteria renale', confirm: 'Aggiungi' });
+          if (!s) return;
+          push();
+          strokes.push({ t: 'text', c: color, fs: +sizeFor('text').toFixed(1), x: p[0], y: p[1] + sizeFor('text') * 0.8, s: s.slice(0, 400) });
+          draw();
+        })();
+        return;
+      }
+      try { stage.setPointerCapture(e.pointerId); } catch { /* niente */ }
+      push();
+      cur = { id: e.pointerId, mode, erased: false };
+      if (mode === 'eraser') { cur.erased = eraseAt(p); live = null; draw(); return; }
+      if (mode === 'pen' || mode === 'marker') live = { t: 'ink', c: mode === 'marker' ? mcolor : color, w: +sizeFor(mode === 'marker' ? 'marker' : 'pen').toFixed(2), m: mode === 'marker', pts: [p.map(v => +v.toFixed(1))] };
+      else live = { t: 'shape', k: mode, c: color, w: +sizeFor('shape').toFixed(2), box: [p[0], p[1], p[0], p[1]] };
+      draw();
+    });
+    stage.addEventListener('pointermove', e => {
+      if (!cur || e.pointerId !== cur.id) return;
+      e.preventDefault();
+      const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+      if (cur.mode === 'eraser') { let ch = false; (evs.length ? evs : [e]).forEach(x => { if (eraseAt(toImg(x))) ch = true; }); if (ch) { cur.erased = true; draw(); } return; }
+      if (!live) return;
+      if (live.t === 'ink') {
+        (evs.length ? evs : [e]).forEach(x => {
+          const p = toImg(x).map(v => +v.toFixed(1));
+          const last = live.pts[live.pts.length - 1];
+          if (Math.hypot(p[0] - last[0], p[1] - last[1]) >= 0.6 * scale()) live.pts.push(p);
+        });
+      } else {
+        const p = toImg(e);
+        live.box[2] = p[0];
+        live.box[3] = p[1];
+      }
+      draw();
+    });
+    const end = e => {
+      if (!cur || e.pointerId !== cur.id) return;
+      const c = cur;
+      cur = null;
+      if (c.mode === 'eraser') { if (!c.erased) undo.pop(); draw(); return; }
+      const s = live;
+      live = null;
+      const tiny = s && s.t === 'shape' && Math.hypot(s.box[2] - s.box[0], s.box[3] - s.box[1]) < 6 * scale();
+      if (s && !tiny) strokes.push(s); else undo.pop();
+      draw();
+    };
+    stage.addEventListener('pointerup', end);
+    stage.addEventListener('pointercancel', end);
+    const close = v => {
+      document.removeEventListener('keydown', onKey, true);
+      host.remove();
+      resolve(v);
+    };
+    const save = async () => {
+      if (JSON.stringify(strokes) === startJson && !(rec && !orig)) { close(false); return; }
+      const btn = $('[data-ii="save"]', host);
+      btn.disabled = true;
+      btn.textContent = 'Salvo…';
+      try {
+        if (!strokes.length) { await clearAll(); return; }
+        let origIm = orig;
+        if (!origIm) {
+          // la prima volta: l’immagine pulita resta da parte, per poter cambiare o togliere le scritte
+          origIm = await saveImage({ blob: im.blob, w: im.w, h: im.h }, im.notebookId);
+          if (rec && rec.orig) await removeOrphanImages([rec.orig]);
+        }
+        const out = await imgInkComposite(origIm.blob, strokes, W, H);
+        Object.assign(im, { blob: out.blob, w: W, h: H, size: out.blob.size, mime: out.blob.type, updated: Date.now() });
+        await DB.put('images', im);
+        forgetImageUrl(im.id);
+        sec.imgInk = { ...imgInkOf(sec), [imageId]: { orig: origIm.id, strokes, t: Date.now() } };
+        await saveSection(sec);
+        scheduleSync();
+        toast('Scritte salvate sull’immagine');
+        close(true);
+      } catch (err) {
+        toast(err.message || 'Non riesco a salvare le scritte', 'err');
+        btn.disabled = false;
+        btn.textContent = 'Salva';
+      }
+    };
+    const clearAll = async () => {
+      const r = imgInkOf(sec)[imageId];
+      const o = r && imageById(r.orig);
+      if (o && o.blob) {
+        Object.assign(im, { blob: o.blob, w: o.w, h: o.h, size: o.blob.size, mime: o.blob.type, updated: Date.now() });
+        await DB.put('images', im);
+        forgetImageUrl(im.id);
+      }
+      const next = { ...imgInkOf(sec) };
+      delete next[imageId];
+      sec.imgInk = next;
+      await saveSection(sec);
+      if (r && r.orig) await removeOrphanImages([r.orig]);
+      scheduleSync();
+      toast(o && o.blob ? 'Scritte tolte: l’immagine è tornata com’era' : 'Scritte tolte');
+      close(true);
+    };
+    const onKey = e => {
+      if ($('#modalRoot').children.length) return;
+      if (e.key === 'Escape') { e.stopPropagation(); host.querySelector('[data-ii="cancel"]').click(); }
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); host.querySelector(e.shiftKey ? '[data-ii="redo"]' : '[data-ii="undo"]').click(); }
+    };
+    document.addEventListener('keydown', onKey, true);
+    host.addEventListener('click', async e => {
+      const t = e.target.closest('[data-ii-tool]');
+      if (t) { tool = t.dataset.iiTool; paintTools(); savePrefs(); return; }
+      const c = e.target.closest('[data-ii-col]');
+      if (c) { if (tool === 'marker') mcolor = c.dataset.iiCol; else { color = c.dataset.iiCol; if (['eraser', 'hand'].includes(tool)) tool = 'pen'; } paintTools(); savePrefs(); return; }
+      const z = e.target.closest('[data-ii-size]');
+      if (z) { size = +z.dataset.iiSize; paintTools(); savePrefs(); return; }
+      const b = e.target.closest('[data-ii]');
+      if (!b || b.disabled) return;
+      const a = b.dataset.ii;
+      if (a === 'undo' && undo.length) { redo.push(JSON.stringify(strokes)); strokes = JSON.parse(undo.pop()); draw(); }
+      else if (a === 'redo' && redo.length) { undo.push(JSON.stringify(strokes)); strokes = JSON.parse(redo.pop()); draw(); }
+      else if (a === 'save') save();
+      else if (a === 'clear') { if (await modal({ title: 'Togliere tutte le scritte?', text: 'L’immagine torna com’era prima.', confirm: 'Togli', danger: true })) clearAll(); }
+      else if (a === 'cancel') {
+        if (JSON.stringify(strokes) !== startJson && !(await modal({ title: 'Uscire senza salvare?', text: 'Le scritte nuove andranno perse.', confirm: 'Esci', danger: true }))) return;
+        close(false);
+      }
+    });
+    void vp;
+  });
+}
+
 async function createGroupFlow(nb, parentId = null) {
   const parent = parentId ? groupsOf(nb).find(x => x.id === parentId) : null;
   const name = await modal(parent ? {
@@ -920,6 +1222,7 @@ function viewSection(id, mode) {
         <a class="btn sm" href="#/split" title="Apri di fianco un’altra sezione o un PDF">⇆ Affianca</a>
         ${sec.md.trim() ? `<a class="btn sm" href="#/print/sec/${sec.id}" title="Stampa la sezione o salvala in PDF">Stampa</a>` : ''}
         ${sec.md.trim().length > 150 ? `<a class="btn sm" href="#/viva/sec/${sec.id}" title="Il professore (l’AI) ti interroga su questa sezione">Interrogami</a>` : ''}
+        ${sec.md.trim() ? `<a class="btn sm" href="#/presenta/sec/${sec.id}" title="La sezione come diapositive, un titolo alla volta: i punti compaiono uno per volta, oppure “Spiega prima” per allenare l’orale">▶ Presenta</a>` : ''}
         ${sec.md.trim() || (typeof outlineOf === 'function' && outlineOf(sec)) ? `<a class="btn sm" href="#/scaletta/sec/${sec.id}" title="Ripeti a voce seguendo solo la scaletta: la tua, oppure creata sul momento dai titoli o dall’AI">📋 Scaletta</a>` : ''}
         ${Focus.on() ? '' : '<button class="btn sm" type="button" data-act="focus" title="Un obiettivo e un timer: il menu sparisce finché non hai finito">🎯 Fuoco</button>'}
         ${nb && secsOf(nb.id).length >= 2 ? '<button class="btn sm" type="button" data-act="merge-sec" title="Unisci questa sezione con una o più sezioni doppie o correlate">🔀 Unisci</button>' : ''}
@@ -8745,6 +9048,7 @@ function modeMap(sec, body) {
           <button class="btn sm ${quiz ? 'primary' : ''}" data-act="map-quiz" aria-pressed="${quiz}">${quiz ? `Fine ripasso (${shown.size}/${total})` : 'Ripassa'}</button>
           ${!quiz && total >= 2 ? '<button class="btn sm" data-act="map-rebuild" title="Togli i rami e ricostruisci la mappa a memoria (ottimo per vie nervose e sequenze)">🧩 Ricostruisci</button>' : ''}
           ${quiz ? '<button class="btn sm ghost" data-act="map-reveal">Scopri tutto</button>' : ''}
+          ${!quiz && total >= 2 ? `<a class="btn sm" href="#/presenta/map/${sec.id}/${m.id}" title="La mappa come diapositive: un ramo alla volta, come la presentazione di XMind">▶ Presenta</a>` : ''}
           <button class="btn sm ghost" data-act="map-more">Altro</button>`}
       </div>
       ${edit ? `<div class="map-etools" role="toolbar" aria-label="Modifica la mappa">
