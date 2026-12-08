@@ -1609,6 +1609,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.65", title: "Presenta: dividi e unisci le diapositive; più strumenti per scrivere sulle immagini", html: `      <ul>
+        <li><strong>✂️ Dividi nelle presentazioni</strong>: le diapositive delle sezioni ora sono fatte come i blocchi della Prima passata (voci, paragrafi, tabelle) e di base sono più piccole. Con <em>✂️ Dividi</em> in alto vedi tutte le parti della diapositiva: <em>✂️ Dividi qui</em> la spezza in due, <em>🔗 Unisci con la precedente / successiva</em> la riunisce. Per tutta la sezione ci sono <em>Per titoli</em>, <em>Standard</em> e <em>Ogni voce</em>. La divisione si salva nella sezione (e si sincronizza); se non l’hai mai cambiata parte da quella della Prima passata.</li>
+        <li><strong>Scrivere sulle immagini, come nel PDF</strong>: nuovi strumenti <em>Evidenzia</em> e <em>Sottolinea</em> con linee dritte (quasi orizzontali o verticali si raddrizzano da sole), con tutti i 15 colori dell’evidenziatore; l’evidenziatore a mano libera resta. Penna, forme e testo hanno 10 colori. Tra le forme c’è anche la linea dritta.</li>
+        <li><strong>Legenda dei colori anche sulle immagini</strong>: è la stessa dei PDF (🏷 Legenda, es. giallo = arterie, azzurro = vene). I colori con un significato compaiono in una riga sopra l’immagine: un tocco e evidenzi subito con quel colore.</li>
+      </ul>` },
   { v: "4.64", title: "▶ Presenta: le sezioni come diapositive, una alla volta", html: `      <ul>
         <li><strong>▶ Presenta</strong> (in cima a ogni sezione): ogni titolo diventa una diapositiva grande, a tutto schermo, con le sue immagini e tabelle. I punti compaiono uno alla volta: tocca la diapositiva, usa la barra spaziatrice o la freccia →, oppure scorri col dito. Gli elenchi troppo lunghi si dividono su più diapositive (“continua”). Un titolo che ha solo sottotitoli ne elenca le parti.</li>
         <li><strong>Spiega prima</strong>: vedi solo il titolo, lo spieghi a voce come all’esame, poi tocchi <em>Controlla</em> e dici com’è andata (✓ Lo sapevo, ≈ In parte, ✗ Non lo sapevo; al computer anche 1, 2, 3). Quelle non sapute restano segnate “da rivedere” anche la volta dopo, e alla fine puoi ripassare solo quelle.</li>

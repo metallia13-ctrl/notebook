@@ -741,21 +741,40 @@ function tagSectionsFlow(list) {
 
 /* =====================================================================
    v4.63: scrivere sulle immagini delle sezioni, come nei PDF
-   Penna, evidenziatore, gomma (anche il tasto della S Pen), testo, frecce
-   e riquadri. Le scritte si “stampano” sull’immagine, così compaiono
-   ovunque (Leggi, Cloze, flashcard, etichette); l’originale pulito resta
-   da parte (un’altra immagine) e i tratti restano nella sezione, quindi
-   puoi tornare a modificarli o toglierli tutti. Tutto si sincronizza.
+   v4.65: gli strumenti del lettore PDF — evidenzia e sottolinea con linee
+   dritte, tutti i colori dell’evidenziatore con la loro legenda (lo stesso
+   significato dei PDF), più colori per penna, forme e testo, linea dritta.
+   Le scritte si “stampano” sull’immagine, così compaiono ovunque; l’originale
+   pulito resta da parte e i tratti restano nella sezione (si sincronizzano).
    ===================================================================== */
 const imgInkOf = sec => (sec && sec.imgInk && typeof sec.imgInk === 'object' ? sec.imgInk : {});
-const IMG_INK_COLORS = [['#111111', 'Nero'], ['#1d4ed8', 'Blu'], ['#dc2626', 'Rosso'], ['#15803d', 'Verde'], ['#ffffff', 'Bianco']];
-const IMG_INK_SIZES = { pen: [2, 3.5, 6], marker: [12, 18, 26], shape: [2, 3.5, 6], text: [16, 22, 32] };
+const IMG_INK_COLORS = [['#111111', 'Nero'], ['#1d4ed8', 'Blu'], ['#dc2626', 'Rosso'], ['#15803d', 'Verde'], ['#7c3aed', 'Viola'], ['#c2410c', 'Arancio'], ['#0f766e', 'Turchese'], ['#be185d', 'Fucsia'], ['#78350f', 'Marrone'], ['#ffffff', 'Bianco']];
+const IMG_INK_SIZES = { pen: [2, 3.5, 6], marker: [12, 18, 26], hl: [12, 18, 26], ul: [2.5, 4, 6], shape: [2, 3.5, 6], text: [16, 22, 32] };
+const IMG_TOOLS = [
+  ['pen', '✏️', 'Penna', 'Scrivi e disegna a mano'],
+  ['hl', '▬', 'Evidenzia', 'Evidenzia con una linea dritta: trascina sopra la struttura (quasi orizzontale diventa dritta)'],
+  ['ul', '⎯', 'Sottolinea', 'Sottolinea con una linea dritta'],
+  ['marker', '🖍', 'A mano', 'Evidenziatore a mano libera'],
+  ['shape', '◇', 'Forme', 'Rettangoli, cerchi, frecce e linee'],
+  ['text', 'T', 'Testo', 'Tocca dove scriverlo'],
+  ['eraser', '⌫', 'Gomma', 'Cancella un segno (anche col tasto della S Pen)'],
+  ['hand', '✋', 'Sposta', 'Sposta e ingrandisci']
+];
+const imgHlHex = k => (HL_COLORS.find(c => c.key === k) || HL_COLORS[0]).hex;
+const imgHlDark = k => (HL_COLORS.find(c => c.key === k) || HL_COLORS[0]).dark;
+const imgHlLabel = k => (typeof pdfColLabel === 'function' ? pdfColLabel(k) : (HL_COLORS.find(c => c.key === k) || HL_COLORS[0]).name);
+const imgHlMeaning = k => (typeof pdfColMeaning === 'function' ? pdfColMeaning(k) : '');
 function imgInkSvg(strokes, W, H, { forImage = false } = {}) {
   const r = n => +(+n).toFixed(1);
   const body = strokes.map(s => {
     if (s.t === 'ink') {
       const d = s.pts.length === 1 ? `M${r(s.pts[0][0])} ${r(s.pts[0][1])} l0.01 0` : inkPath(s.pts);
-      return `<path d="${d}" fill="none" stroke="${esc(s.c)}" stroke-width="${r(s.w)}" stroke-linecap="${s.m ? 'square' : 'round'}" stroke-linejoin="round"${s.m ? ` opacity="${HL_PASTEL_HEX.has((s.c || '').toLowerCase()) ? 0.62 : 0.4}"` : ''}/>`;
+      return `<path d="${d}" fill="none" stroke="${esc(s.c)}" stroke-width="${r(s.w)}" stroke-linecap="${s.m ? 'square' : 'round'}" stroke-linejoin="round"${s.m ? ` opacity="${HL_PASTEL_HEX.has((s.c || '').toLowerCase()) ? 0.62 : 0.45}"` : ''}/>`;
+    }
+    if (s.t === 'line') {
+      const [[x1, y1], [x2, y2]] = s.pts;
+      if (s.k === 'hl') return `<path d="M${r(x1)} ${r(y1)} L${r(x2)} ${r(y2)}" fill="none" stroke="${esc(s.c)}" stroke-width="${r(s.w)}" stroke-linecap="butt" opacity="${HL_PASTEL_HEX.has((s.c || '').toLowerCase()) ? 0.62 : 0.48}"/>`;
+      return `<path d="M${r(x1)} ${r(y1)} L${r(x2)} ${r(y2)}" fill="none" stroke="${esc(s.c)}" stroke-width="${r(s.w)}" stroke-linecap="round"/>`;
     }
     if (s.t === 'shape') {
       const [x1, y1, x2, y2] = s.box;
@@ -808,12 +827,14 @@ function openImageInkEditor(sec, imageId) {
     const startJson = JSON.stringify(strokes);
     const undo = [], redo = [];
     const prefs = (() => { try { return JSON.parse(localStorage.getItem('nb-imgink') || '{}'); } catch { return {}; } })();
-    let tool = prefs.tool || 'pen';
+    let tool = IMG_TOOLS.some(t => t[0] === prefs.tool) ? prefs.tool : 'pen';
     let color = prefs.color || '#dc2626';
-    let mcolor = prefs.mcolor || HL_PASTEL_COLORS[0].hex;
+    let hlKey = HL_COLORS.some(c => c.key === prefs.hlKey) ? prefs.hlKey : 'c';
+    let shapeKind = ['rect', 'ellipse', 'arrow', 'line'].includes(prefs.shape) ? prefs.shape : 'arrow';
     let size = prefs.size ?? 1;
     let penSeen = false, lastType = 'mouse';
-    const savePrefs = () => { try { localStorage.setItem('nb-imgink', JSON.stringify({ tool: tool === 'hand' ? 'pen' : tool, color, mcolor, size })); } catch { /* niente */ } };
+    const usesHl = () => ['hl', 'ul', 'marker'].includes(tool);
+    const savePrefs = () => { try { localStorage.setItem('nb-imgink', JSON.stringify({ tool: tool === 'hand' ? 'pen' : tool, color, hlKey, shape: shapeKind, size })); } catch { /* niente */ } };
     const host = document.createElement('div');
     host.className = 'overlay full ink-img-ov';
     host.innerHTML = `
@@ -821,13 +842,16 @@ function openImageInkEditor(sec, imageId) {
         <header class="io-head">
           <h2>Scrivi sull’immagine</h2>
           <div class="ii-tools" role="toolbar" aria-label="Strumenti">
-            ${[['pen', '✏️', 'Penna'], ['marker', '🖍', 'Evidenziatore'], ['eraser', '⌫', 'Gomma (o il tasto della S Pen)'], ['text', 'T', 'Testo: tocca dove scriverlo'], ['arrow', '↗', 'Freccia'], ['rect', '▭', 'Riquadro'], ['ellipse', '◯', 'Cerchio'], ['hand', '✋', 'Sposta e ingrandisci']].map(([k, ic, t]) => `<button type="button" class="ii-b" data-ii-tool="${k}" title="${t}" aria-label="${t}">${ic}</button>`).join('')}
-            <span class="ii-sep"></span>
+            ${IMG_TOOLS.map(([k, ic, n, t]) => `<button type="button" class="ii-b ii-tool" data-ii-tool="${k}" title="${esc(t)}" aria-label="${esc(n)}"><span class="ii-ic">${ic}</span><span class="ii-lb">${n}</span></button>`).join('')}
+          </div>
+          <div class="ii-tools ii-opts" role="toolbar" aria-label="Colore e spessore">
+            <span class="ii-shapes" id="iiShapes">${[['rect', '▭', 'Rettangolo'], ['ellipse', '◯', 'Cerchio'], ['arrow', '➝', 'Freccia'], ['line', '╱', 'Linea']].map(([k, s, n]) => `<button type="button" class="ii-b" data-ii-shape="${k}" title="${n}" aria-label="${n}">${s}</button>`).join('')}<span class="ii-sep"></span></span>
             <span class="ii-cols" id="iiCols"></span>
+            <button type="button" class="btn sm ghost ii-leg-btn" id="iiLegBtn" data-ii="legend" title="Dai un significato a ogni colore (lo stesso dei PDF): es. giallo = arterie">🏷 Legenda</button>
             <span class="ii-sep"></span>
             ${[0, 1, 2].map(i => `<button type="button" class="ii-b ii-sz" data-ii-size="${i}" title="${['Sottile', 'Medio', 'Spesso'][i]}" aria-label="${['Sottile', 'Medio', 'Spesso'][i]}"><i style="--d:${[4, 8, 13][i]}px"></i></button>`).join('')}
             <span class="ii-sep"></span>
-            <button type="button" class="ii-b" data-ii="undo" title="Annulla" aria-label="Annulla">↶</button>
+            <button type="button" class="ii-b" data-ii="undo" title="Annulla (Ctrl+Z)" aria-label="Annulla">↶</button>
             <button type="button" class="ii-b" data-ii="redo" title="Ripeti" aria-label="Ripeti">↷</button>
             <span class="io-zoom" role="group" aria-label="Zoom">
               <button type="button" class="btn sm ghost" data-ioz="out" aria-label="Riduci zoom">−</button>
@@ -835,6 +859,7 @@ function openImageInkEditor(sec, imageId) {
               <button type="button" class="btn sm ghost" data-ioz="in" aria-label="Ingrandisci">＋</button>
             </span>
           </div>
+          <div class="ii-legend" id="iiLegend" hidden></div>
           <p class="hint ii-hint">${orig || !rec ? 'Con la S Pen il dito sposta l’immagine e due dita ingrandiscono.' : 'L’originale pulito non è ancora su questo dispositivo: scrivi sopra all’immagine com’è ora.'}</p>
         </header>
         <div class="io-body" id="iiBody">
@@ -853,7 +878,7 @@ function openImageInkEditor(sec, imageId) {
     document.body.append(host);
     hydrateImages(host);
     const body = $('#iiBody', host), stage = $('#iiStage', host), svg = $('#iiSvg', host);
-    const vp = attachIoViewport(body, stage, {
+    attachIoViewport(body, stage, {
       canPan: () => tool === 'hand' || (penSeen && lastType === 'touch'),
       zOut: $('[data-ioz="out"]', host), zIn: $('[data-ioz="in"]', host), zReset: $('[data-ioz="reset"]', host)
     });
@@ -864,15 +889,25 @@ function openImageInkEditor(sec, imageId) {
       $('[data-ii="undo"]', host).disabled = !undo.length;
       $('[data-ii="redo"]', host).disabled = !redo.length;
     };
+    const paintLegend = () => {
+      const el = $('#iiLegend', host);
+      const used = HL_COLORS.filter(c => imgHlMeaning(c.key));
+      el.hidden = !used.length;
+      el.innerHTML = used.map(c => `<button type="button" class="ii-leg${c.key === hlKey ? ' on' : ''}" data-ii-hl="${c.key}"><i style="--c:${c.hex}"></i>${esc(imgHlMeaning(c.key))}</button>`).join('');
+    };
     const paintTools = () => {
       $$('[data-ii-tool]', host).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.iiTool === tool)));
       $$('[data-ii-size]', host).forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.iiSize === size)));
-      const isM = tool === 'marker';
-      const list = isM ? HL_PASTEL_COLORS.map(c => [c.hex, c.name]) : IMG_INK_COLORS;
-      const cur = isM ? mcolor : color;
-      $('#iiCols', host).innerHTML = list.map(([hx, n]) => `<button type="button" class="ii-col" data-ii-col="${hx}" style="--c:${hx}" title="${n}" aria-label="${n}" aria-pressed="${hx === cur}"></button>`).join('');
+      $$('[data-ii-shape]', host).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.iiShape === shapeKind)));
+      $('#iiShapes', host).hidden = tool !== 'shape';
+      $('#iiLegBtn', host).hidden = !usesHl();
+      const noCol = tool === 'eraser' || tool === 'hand';
+      $('#iiCols', host).innerHTML = noCol ? '' : usesHl()
+        ? HL_COLORS.map(c => `<button type="button" class="ii-col${c.pastel ? '' : ' classic'}" data-ii-hl="${c.key}" style="--c:${tool === 'ul' ? c.dark : c.hex}" title="${esc(imgHlLabel(c.key))}" aria-label="${esc(imgHlLabel(c.key))}" aria-pressed="${c.key === hlKey}">${imgHlMeaning(c.key) ? '<b>•</b>' : ''}</button>`).join('')
+        : IMG_INK_COLORS.map(([hx, n]) => `<button type="button" class="ii-col" data-ii-col="${hx}" style="--c:${hx}" title="${n}" aria-label="${n}" aria-pressed="${hx === color}"></button>`).join('');
       stage.classList.toggle('drawing', tool !== 'hand');
       stage.dataset.tool = tool;
+      paintLegend();
     };
     paintTools();
     draw();
@@ -881,11 +916,22 @@ function openImageInkEditor(sec, imageId) {
     const toImg = e => { const r = stage.getBoundingClientRect(); return [Math.max(0, Math.min(W, (e.clientX - r.left) / r.width * W)), Math.max(0, Math.min(H, (e.clientY - r.top) / r.height * H))]; };
     const scale = () => W / Math.max(1, stage.getBoundingClientRect().width); // pixel dell’immagine per pixel di schermo
     const sizeFor = t => IMG_INK_SIZES[t][size] * scale();
+    const segDist = (p, a, b) => {
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const L = dx * dx + dy * dy;
+      const t = L ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L)) : 0;
+      return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
+    };
     const eraseAt = p => {
       const rad = 10 * scale();
       const near = s => {
         if (s.t === 'ink') return s.pts.some((q, i) => { const a = s.pts[i - 1] || q; return segDist(p, a, q) <= rad + s.w / 2; });
-        if (s.t === 'shape') { const [x1, y1, x2, y2] = s.box; return p[0] >= Math.min(x1, x2) - rad && p[0] <= Math.max(x1, x2) + rad && p[1] >= Math.min(y1, y2) - rad && p[1] <= Math.max(y1, y2) + rad; }
+        if (s.t === 'line') return segDist(p, s.pts[0], s.pts[1]) <= rad + s.w / 2;
+        if (s.t === 'shape') {
+          const [x1, y1, x2, y2] = s.box;
+          if (s.k === 'line' || s.k === 'arrow') return segDist(p, [x1, y1], [x2, y2]) <= rad + s.w;
+          return p[0] >= Math.min(x1, x2) - rad && p[0] <= Math.max(x1, x2) + rad && p[1] >= Math.min(y1, y2) - rad && p[1] <= Math.max(y1, y2) + rad;
+        }
         if (s.t === 'text') { const lines = String(s.s).split('\n'); const w = Math.max(...lines.map(l => l.length)) * s.fs * 0.6; return p[0] >= s.x - rad && p[0] <= s.x + w + rad && p[1] >= s.y - s.fs - rad && p[1] <= s.y + (lines.length - 1) * s.fs * 1.2 + rad; }
         return false;
       };
@@ -893,11 +939,13 @@ function openImageInkEditor(sec, imageId) {
       strokes = strokes.filter(s => !near(s));
       return strokes.length !== before;
     };
-    const segDist = (p, a, b) => {
+    // le linee dritte quasi orizzontali (o verticali) si raddrizzano, come le evidenziazioni del PDF
+    const straighten = (a, b) => {
       const dx = b[0] - a[0], dy = b[1] - a[1];
-      const L = dx * dx + dy * dy;
-      const t = L ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L)) : 0;
-      return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
+      const ang = Math.abs(Math.atan2(dy, dx) * 180 / Math.PI);
+      if (ang < 7 || ang > 173) return [b[0], a[1]];
+      if (Math.abs(ang - 90) < 7) return [a[0], b[1]];
+      return b;
     };
     let cur = null; // { id, mode, erased }
     stage.addEventListener('io-cancel-draw', () => { if (cur) { cur = null; live = null; if (undo.length && undo[undo.length - 1] === JSON.stringify(strokes)) undo.pop(); draw(); } });
@@ -923,9 +971,13 @@ function openImageInkEditor(sec, imageId) {
       try { stage.setPointerCapture(e.pointerId); } catch { /* niente */ }
       push();
       cur = { id: e.pointerId, mode, erased: false };
+      const pt = p.map(v => +v.toFixed(1));
       if (mode === 'eraser') { cur.erased = eraseAt(p); live = null; draw(); return; }
-      if (mode === 'pen' || mode === 'marker') live = { t: 'ink', c: mode === 'marker' ? mcolor : color, w: +sizeFor(mode === 'marker' ? 'marker' : 'pen').toFixed(2), m: mode === 'marker', pts: [p.map(v => +v.toFixed(1))] };
-      else live = { t: 'shape', k: mode, c: color, w: +sizeFor('shape').toFixed(2), box: [p[0], p[1], p[0], p[1]] };
+      if (mode === 'pen') live = { t: 'ink', c: color, w: +sizeFor('pen').toFixed(2), m: false, pts: [pt] };
+      else if (mode === 'marker') live = { t: 'ink', c: imgHlHex(hlKey), w: +sizeFor('marker').toFixed(2), m: true, pts: [pt] };
+      else if (mode === 'hl') live = { t: 'line', k: 'hl', key: hlKey, c: imgHlHex(hlKey), w: +sizeFor('hl').toFixed(2), pts: [pt, pt] };
+      else if (mode === 'ul') live = { t: 'line', k: 'ul', key: hlKey, c: imgHlDark(hlKey), w: +sizeFor('ul').toFixed(2), pts: [pt, pt] };
+      else live = { t: 'shape', k: shapeKind, c: color, w: +sizeFor('shape').toFixed(2), box: [p[0], p[1], p[0], p[1]] };
       draw();
     });
     stage.addEventListener('pointermove', e => {
@@ -940,8 +992,10 @@ function openImageInkEditor(sec, imageId) {
           const last = live.pts[live.pts.length - 1];
           if (Math.hypot(p[0] - last[0], p[1] - last[1]) >= 0.6 * scale()) live.pts.push(p);
         });
+      } else if (live.t === 'line') {
+        live.pts[1] = straighten(live.pts[0], toImg(e)).map(v => +v.toFixed(1));
       } else {
-        const p = toImg(e);
+        const p = live.k === 'line' || live.k === 'arrow' ? straighten([live.box[0], live.box[1]], toImg(e)) : toImg(e);
         live.box[2] = p[0];
         live.box[3] = p[1];
       }
@@ -954,8 +1008,9 @@ function openImageInkEditor(sec, imageId) {
       if (c.mode === 'eraser') { if (!c.erased) undo.pop(); draw(); return; }
       const s = live;
       live = null;
-      const tiny = s && s.t === 'shape' && Math.hypot(s.box[2] - s.box[0], s.box[3] - s.box[1]) < 6 * scale();
-      if (s && !tiny) strokes.push(s); else undo.pop();
+      const len = s && s.t === 'line' ? Math.hypot(s.pts[1][0] - s.pts[0][0], s.pts[1][1] - s.pts[0][1])
+        : s && s.t === 'shape' ? Math.hypot(s.box[2] - s.box[0], s.box[3] - s.box[1]) : Infinity;
+      if (s && len >= 6 * scale()) strokes.push(s); else undo.pop();
       draw();
     };
     stage.addEventListener('pointerup', end);
@@ -964,6 +1019,23 @@ function openImageInkEditor(sec, imageId) {
       document.removeEventListener('keydown', onKey, true);
       host.remove();
       resolve(v);
+    };
+    const clearAll = async () => {
+      const r = imgInkOf(sec)[imageId];
+      const o = r && imageById(r.orig);
+      if (o && o.blob) {
+        Object.assign(im, { blob: o.blob, w: o.w, h: o.h, size: o.blob.size, mime: o.blob.type, updated: Date.now() });
+        await DB.put('images', im);
+        forgetImageUrl(im.id);
+      }
+      const next = { ...imgInkOf(sec) };
+      delete next[imageId];
+      sec.imgInk = next;
+      await saveSection(sec);
+      if (r && r.orig) await removeOrphanImages([r.orig]);
+      scheduleSync();
+      toast(o && o.blob ? 'Scritte tolte: l’immagine è tornata com’era' : 'Scritte tolte');
+      close(true);
     };
     const save = async () => {
       if (JSON.stringify(strokes) === startJson && !(rec && !orig)) { close(false); return; }
@@ -993,23 +1065,6 @@ function openImageInkEditor(sec, imageId) {
         btn.textContent = 'Salva';
       }
     };
-    const clearAll = async () => {
-      const r = imgInkOf(sec)[imageId];
-      const o = r && imageById(r.orig);
-      if (o && o.blob) {
-        Object.assign(im, { blob: o.blob, w: o.w, h: o.h, size: o.blob.size, mime: o.blob.type, updated: Date.now() });
-        await DB.put('images', im);
-        forgetImageUrl(im.id);
-      }
-      const next = { ...imgInkOf(sec) };
-      delete next[imageId];
-      sec.imgInk = next;
-      await saveSection(sec);
-      if (r && r.orig) await removeOrphanImages([r.orig]);
-      scheduleSync();
-      toast(o && o.blob ? 'Scritte tolte: l’immagine è tornata com’era' : 'Scritte tolte');
-      close(true);
-    };
     const onKey = e => {
       if ($('#modalRoot').children.length) return;
       if (e.key === 'Escape') { e.stopPropagation(); host.querySelector('[data-ii="cancel"]').click(); }
@@ -1019,8 +1074,17 @@ function openImageInkEditor(sec, imageId) {
     host.addEventListener('click', async e => {
       const t = e.target.closest('[data-ii-tool]');
       if (t) { tool = t.dataset.iiTool; paintTools(); savePrefs(); return; }
+      const sk = e.target.closest('[data-ii-shape]');
+      if (sk) { shapeKind = sk.dataset.iiShape; paintTools(); savePrefs(); return; }
+      const hk = e.target.closest('[data-ii-hl]');
+      if (hk) {
+        hlKey = hk.dataset.iiHl;
+        if (!usesHl()) tool = 'hl';
+        paintTools(); savePrefs();
+        return;
+      }
       const c = e.target.closest('[data-ii-col]');
-      if (c) { if (tool === 'marker') mcolor = c.dataset.iiCol; else { color = c.dataset.iiCol; if (['eraser', 'hand'].includes(tool)) tool = 'pen'; } paintTools(); savePrefs(); return; }
+      if (c) { color = c.dataset.iiCol; if (['eraser', 'hand'].includes(tool)) tool = 'pen'; paintTools(); savePrefs(); return; }
       const z = e.target.closest('[data-ii-size]');
       if (z) { size = +z.dataset.iiSize; paintTools(); savePrefs(); return; }
       const b = e.target.closest('[data-ii]');
@@ -1028,6 +1092,7 @@ function openImageInkEditor(sec, imageId) {
       const a = b.dataset.ii;
       if (a === 'undo' && undo.length) { redo.push(JSON.stringify(strokes)); strokes = JSON.parse(undo.pop()); draw(); }
       else if (a === 'redo' && redo.length) { undo.push(JSON.stringify(strokes)); strokes = JSON.parse(redo.pop()); draw(); }
+      else if (a === 'legend') { if (typeof pdfLegendSheet === 'function' && await pdfLegendSheet()) paintTools(); }
       else if (a === 'save') save();
       else if (a === 'clear') { if (await modal({ title: 'Togliere tutte le scritte?', text: 'L’immagine torna com’era prima.', confirm: 'Togli', danger: true })) clearAll(); }
       else if (a === 'cancel') {
@@ -1035,7 +1100,6 @@ function openImageInkEditor(sec, imageId) {
         close(false);
       }
     });
-    void vp;
   });
 }
 

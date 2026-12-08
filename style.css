@@ -7429,3 +7429,27 @@ body.pad-open.pad-full .pres { visibility: hidden; }
 .pres-grade { margin-top: 22px; text-align: left; font-size: 1rem; }
 @media (max-width: 600px) { .pres-name { display: none; } .pres-rate .btn { font-size: 0.85rem; padding: 0 6px; } .pres-top { flex-wrap: nowrap; gap: 6px; } .pres-top .seg.sm button { padding: 0 10px; font-size: 0.82rem; } .pres-top .btn.sm { padding: 0 8px; } }
 @media (min-width: 600px) { body.pres-on:not(.pad-open) .pres-nav { padding-right: 62px; } }
+/* v4.65: scrivere sulle immagini con gli strumenti del PDF */
+.ii-tool { flex-direction: column; gap: 0; height: auto; min-height: 42px; padding: 3px 7px; }
+.ii-tool .ii-ic { font-size: 1.05rem; line-height: 1.1; }
+.ii-tool .ii-lb { font-size: 0.66rem; font-weight: 600; }
+.ii-opts { margin-top: 4px; }
+.ii-shapes { display: inline-flex; gap: 4px; align-items: center; }
+.ii-shapes[hidden] { display: none; }
+.ii-cols { max-width: 100%; }
+.ii-col { position: relative; display: inline-flex; align-items: center; justify-content: center; }
+.ii-col.classic { border-radius: 6px; }
+.ii-col b { color: rgba(0, 0, 0, 0.65); font-size: 1.1rem; line-height: 1; }
+.ii-legend { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.ii-legend[hidden] { display: none; }
+.ii-leg { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 6px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--text); font: inherit; font-size: 0.82rem; cursor: pointer; }
+.ii-leg i { width: 14px; height: 14px; border-radius: 4px; background: var(--c); }
+.ii-leg.on { border-color: var(--accent); background: var(--accent-soft); }
+@media (max-width: 600px) { .ii-tool .ii-lb { display: none; } .ii-tool { min-height: 38px; } }
+/* v4.65: Presenta — dividi e unisci le diapositive */
+.pres-card.is-split { cursor: default; }
+.pres-split { font-size: 0.82em; }
+.pres-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 10px; }
+.pres-presets .btn.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.pres-split .fp-atom-box { margin: 0; }
+@media (max-width: 600px) { .pres-btn-l { display: none; } }

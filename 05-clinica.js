@@ -6111,56 +6111,49 @@ const presPlain = h => { const d = document.createElement('div'); d.innerHTML = 
 let presRerender = false;
 const showLeftPref = () => { try { return localStorage.getItem('nb-show-left') === '1'; } catch { return false; } };
 const presInline = t => renderMd(String(t || '')).trim().replace(/^<p>([\s\S]*)<\/p>$/, '$1');
-// i pezzi che compaiono uno alla volta: ogni voce di elenco (con i suoi sottopunti), paragrafo, tabella, immagine…
-function presStepsOf(tokens) {
-  const out = [];
-  tokens.forEach(t => {
-    if (t.type === 'space' || t.type === 'hr') return;
-    if (t.type === 'list') { t.items.forEach(it => { const raw = String(it.raw || '').replace(/\s+$/, ''); if (raw.trim()) out.push(renderMd(raw)); }); return; }
-    const raw = String(t.raw || '').trim();
-    if (raw) out.push(renderMd(raw));
-  });
-  return out;
-}
 function presChunk(slide) {
   if (slide.steps.length <= PRES_MAX_STEPS) return [slide];
   const parts = [];
   for (let i = 0; i < slide.steps.length; i += PRES_MAX_STEPS) parts.push({ ...slide, key: `${slide.key}#${i}`, more: i > 0, steps: slide.steps.slice(i, i + PRES_MAX_STEPS) });
   return parts;
 }
+// v4.65: le diapositive delle sezioni usano gli stessi blocchi della Prima passata
+// (voci, paragrafi, tabelle) e si dividono o uniscono come lì; la divisione si salva
+// nella sezione (presCustom). Se non l’hai mai cambiata parte da quella della Prima passata.
+const presCustomOf = sec => sec.presCustom || sec.fpCustom || null;
+const presModelOf = sec => buildFirstPassModel({ ...sec, fpCustom: presCustomOf(sec) });
 function presSlidesFromSec(sec, { withSecCrumb = false } = {}) {
-  let toks;
-  try { toks = marked.lexer(String(sec.md || '')); } catch { toks = []; }
-  const base = withSecCrumb ? [sec.title] : [];
-  const slides = [];
-  const stack = []; // titoli aperti: [{ depth, text }]
-  let cur = { key: `${sec.id}|intro`, secId: sec.id, crumbs: base, title: presInline(sec.title), toks: [] };
-  const heads = [];
-  const flush = () => { if (cur) { cur.steps = presStepsOf(cur.toks); delete cur.toks; slides.push(cur); } };
-  toks.forEach(t => {
-    if (t.type === 'heading') {
-      flush();
-      while (stack.length && stack[stack.length - 1].depth >= t.depth) stack.pop();
-      const crumbs = [...base, ...stack.map(x => x.plain)];
-      const plain = stripMarks(stripCloze(t.text)).replace(/\*\*|__|`/g, '').trim();
-      heads.push({ depth: t.depth, plain, idx: slides.length });
-      stack.push({ depth: t.depth, plain });
-      cur = { key: `${sec.id}|${crumbs.join('›')}›${plain}`, secId: sec.id, crumbs, title: presInline(t.text), depth: t.depth, toks: [] };
-      return;
+  const model = presModelOf(sec);
+  const seen = new Map();
+  return model.chunks.map((c, ci) => {
+    const first = c.atoms[0];
+    let title = first.heading || sec.title;
+    let path = [...first.path];
+    if (c.atoms.length === 1 && (first.hasSub || first.isBoldLead) && first.label && first.label !== first.heading) {
+      title = first.label;
+      if (first.heading && first.heading !== sec.title) path = [...first.path, first.heading];
+    } else if (!c.atoms.every(x => x.secIdx === first.secIdx)) {
+      const heads = [...new Set(c.atoms.map(x => x.heading))];
+      title = heads.slice(0, 2).join(' + ') + (heads.length > 2 ? ` (+${heads.length - 2})` : '');
     }
-    cur.toks.push(t);
+    const tk = `${path.join('›')}›${title}`;
+    const n = seen.get(tk) || 0;
+    seen.set(tk, n + 1);
+    return {
+      key: `${sec.id}|${tk}#${n}`, secId: sec.id, ci, a0: c.a0, a1: c.a1,
+      crumbs: withSecCrumb ? [sec.title, ...path.filter(x => x !== sec.title)] : path.filter(x => x !== sec.title),
+      title: esc(title), more: n > 0,
+      atoms: c.atoms.map(x => x.md),
+      steps: c.atoms.map(x => renderMd(x.md))
+    };
   });
-  flush();
-  // un titolo senza testo suo ma con più sottotitoli: la diapositiva elenca le parti (“di cosa parlerai”)
-  slides.forEach((s, i) => {
-    if (s.steps.length || !s.depth) return;
-    const kids = [];
-    for (let j = i + 1; j < slides.length && (slides[j].depth || 0) > s.depth; j++) if (slides[j].depth === s.depth + 1) kids.push(slides[j].title);
-    if (kids.length >= 2) { s.steps = kids.map(k => `<ul><li>${k}</li></ul>`); s.overview = true; }
-  });
-  // l’introduzione vuota non serve, a meno che la sezione non abbia nient’altro
-  const out = slides.filter((s, i) => s.steps.length || (i > 0 && s.depth) || slides.length === 1);
-  return out.flatMap(presChunk);
+}
+// cambia la divisione delle diapositive di una sezione; restituisce l’atomo da cui ripartire
+async function presSetCuts(sec, fn, preset = 'custom') {
+  const model = presModelOf(sec);
+  const cuts = normalizeCuts(fn(model), model.atoms.length);
+  sec.presCustom = { atomCount: model.atoms.length, preset, cuts };
+  await saveSection(sec);
 }
 function presSlidesFromMap(sec, map) {
   const slides = [];
@@ -6208,6 +6201,7 @@ function viewPresent(kind, a, b) {
   const off = () => { offs.splice(0).forEach(fn => { try { fn(); } catch { /* niente */ } }); if (presOff === off) presOff = null; };
   presOff = off;
   addCleanup(off);
+  const presArgs = [kind, a, b];
   const key = `${kind}/${a}/${b || ''}`;
   const again = presRerender;
   presRerender = false;
@@ -6238,7 +6232,27 @@ function viewPresent(kind, a, b) {
   const showLeft = showLeftPref();
   const explain = P.mode === 'explain';
   const shownSteps = P.done ? 0 : explain ? (P.phase === 'check' ? s.steps.length : 0) : Math.min(P.step, s.steps.length);
-  const slideHtml = P.done ? (() => {
+  const splitOn = !!(P.split && !P.done && s.atoms);
+  const secOf = s.atoms ? secById(s.secId) : null;
+  const sib = d => { const k = P.all.findIndex(x => x.key === s.key); const o = P.all[k + d]; return o && o.secId === s.secId ? o : null; };
+  const splitHtml = splitOn ? `
+    ${s.crumbs.length ? `<p class="pres-crumbs">${s.crumbs.map(c => esc(c)).join(' › ')}</p>` : ''}
+    <h2 class="pres-title">${s.title}${s.more ? ' <small>(continua)</small>' : ''}</h2>
+    <div class="pres-split">
+      <div class="pres-presets" role="group" aria-label="Come dividere tutta la sezione">
+        <span class="hint">Tutta la sezione:</span>
+        ${[['headings', 'Per titoli', 'Una diapositiva per ogni titolo'], ['auto', 'Standard', 'Gruppi di 3–4 punti'], ['items', 'Ogni voce', 'Una diapositiva per ogni voce principale']].map(([k, l, t]) => `<button type="button" class="btn sm ghost ${secOf && presCustomOf(secOf) && presCustomOf(secOf).preset === k ? 'on' : !presCustomOf(secOf || {}) && k === 'auto' ? 'on' : ''}" data-pr-preset="${k}" title="${t}">${l}</button>`).join('')}
+        ${secOf && secOf.fpCustom && secOf.presCustom ? '<button type="button" class="btn sm ghost" data-pr-preset="fp" title="Usa la stessa divisione dei blocchi della Prima passata">Come la Prima passata</button>' : ''}
+      </div>
+      <p class="hint">${s.atoms.length > 1 ? 'Tocca <strong>✂️ Dividi qui</strong> tra due parti per farne due diapositive (si salva nella sezione):' : 'Questa diapositiva è già una sola voce: puoi unirla a quella vicina.'}</p>
+      ${s.atoms.map((md, k) => `${k > 0 ? `<button type="button" class="fp-cut-btn" data-pr-cut="${k}"><span>✂️ Dividi qui</span></button>` : ''}<div class="fp-atom-box notes">${s.steps[k]}</div>`).join('')}
+      <div class="fp-split-merge-bar">
+        ${sib(-1) ? '<button type="button" class="btn sm ghost" data-pr-merge="-1">🔗 Unisci con la precedente</button>' : ''}
+        ${sib(1) ? '<button type="button" class="btn sm ghost" data-pr-merge="1">🔗 Unisci con la successiva</button>' : ''}
+        <button type="button" class="btn sm primary" data-pr="split">Fatto</button>
+      </div>
+    </div>` : '';
+  const slideHtml = splitOn ? splitHtml : P.done ? (() => {
     const bad = P.list.filter(x => P.rated[x.key] === 'r');
     const mid = P.list.filter(x => P.rated[x.key] === 'y');
     return `<div class="pres-end">
@@ -6273,11 +6287,12 @@ function viewPresent(kind, a, b) {
           <button type="button" data-pr-mode="show" aria-pressed="${!explain}" title="I punti compaiono uno alla volta">Presenta</button>
           <button type="button" data-pr-mode="explain" aria-pressed="${explain}" title="Vedi solo il titolo, spieghi a voce, poi controlli">Spiega prima</button>
         </span>
+        ${s.atoms && !P.done ? `<button type="button" class="btn sm ${splitOn ? 'primary' : 'ghost'}" data-pr="split" aria-pressed="${splitOn}" title="Dividi questa diapositiva in più parti o uniscila alle vicine">✂️<span class="pres-btn-l"> ${splitOn ? 'Fine' : 'Dividi'}</span></button>` : ''}
         <button type="button" class="btn sm ghost" data-pr="menu" aria-label="Altre opzioni" title="Indice e opzioni">☰</button>
         ${typeof FullScreen !== 'undefined' && FullScreen.supported() ? '<button type="button" class="btn sm ghost" data-pr="fs" aria-label="Schermo intero" title="Schermo intero">⛶</button>' : ''}
       </div>
-      <article class="pres-card${P.done ? ' is-end' : ''}" id="presCard" tabindex="0" aria-live="polite">${slideHtml}</article>
-      ${P.done ? '' : `<div class="pres-nav">
+      <article class="pres-card${P.done ? ' is-end' : ''}${splitOn ? ' is-split' : ''}" id="presCard" tabindex="0" aria-live="polite">${slideHtml}</article>
+      ${P.done || splitOn ? '' : `<div class="pres-nav">
         <button type="button" class="btn" data-pr="prev" ${P.i === 0 && (explain || P.step === 0) ? 'disabled' : ''} aria-label="Indietro">◂</button>
         ${explain && P.phase === 'check'
           ? `<div class="pres-rate" role="group" aria-label="Com’è andata">
@@ -6325,7 +6340,7 @@ function viewPresent(kind, a, b) {
   const card = $('#presCard');
   // un tocco sulla diapositiva va avanti (non su link, pulsanti e immagini)
   card.addEventListener('click', e => {
-    if (P.done || e.target.closest('a, button, input, img, .cz, mark, summary, .html-embed') || String(getSelection() || '').trim()) return;
+    if (P.done || splitOn || e.target.closest('a, button, input, img, .cz, mark, summary, .html-embed') || String(getSelection() || '').trim()) return;
     if (explain && P.phase === 'check') return;
     next();
   });
@@ -6343,6 +6358,7 @@ function viewPresent(kind, a, b) {
     }
   });
   const onKey = e => {
+    if (splitOn && e.key !== 'Escape') return;
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable || $('#modalRoot').children.length) return;
     if (e.key === ' ' || e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === 'Enter') {
       e.preventDefault();
@@ -6366,9 +6382,41 @@ function viewPresent(kind, a, b) {
     }
     const r = e.target.closest('[data-pr-rate]');
     if (r) { rate(r.dataset.prRate); return; }
+    const cut = e.target.closest('[data-pr-cut]');
+    const mg = e.target.closest('[data-pr-merge]');
+    const ps = e.target.closest('[data-pr-preset]');
+    if ((cut || mg || ps) && secOf) {
+      let target = s.a0;
+      if (cut) { const at = s.a0 + +cut.dataset.prCut; await presSetCuts(secOf, m => [...m.cuts, at]); toast('Diapositiva divisa in due'); }
+      else if (mg) {
+        const o = sib(+mg.dataset.prMerge);
+        if (!o) return;
+        const cutAtom = +mg.dataset.prMerge < 0 ? s.a0 : o.a0;
+        target = Math.min(s.a0, o.a0);
+        await presSetCuts(secOf, m => m.cuts.filter(c => c !== cutAtom));
+        toast('Diapositive unite');
+      } else {
+        const pk = ps.dataset.prPreset;
+        if (pk === 'fp') { secOf.presCustom = { ...secOf.fpCustom }; await saveSection(secOf); }
+        else await presSetCuts(secOf, m => computePresetCuts(m.atoms, pk), pk);
+        toast(pk === 'fp' ? 'Divisione come nella Prima passata' : `Divisione: ${({ headings: 'per titoli', auto: 'standard', items: 'ogni voce' })[pk]}`);
+      }
+      // rifaccio le diapositive e resto sullo stesso punto della sezione
+      const nsrc = presSource(...presArgs);
+      if (!nsrc) return;
+      P.src = nsrc;
+      P.all = nsrc.slides;
+      if (P.onlyWeak) { const keep = new Set(P.list.map(x => x.key)); P.list = P.all.filter(x => keep.has(x.key) || (x.secId === secOf.id && x.a0 <= target && target <= x.a1)); }
+      else P.list = P.all;
+      P.i = Math.max(0, P.list.findIndex(x => x.secId === secOf.id && x.a0 <= target && target <= x.a1));
+      P.step = 0; P.phase = 'ask';
+      rerender();
+      return;
+    }
     const b = e.target.closest('[data-pr]');
     if (!b || b.disabled) return;
     const k = b.dataset.pr;
+    if (k === 'split') { P.split = !P.split; rerender(); return; }
     if (k === 'next') next();
     else if (k === 'prev') prev();
     else if (k === 'fs') FullScreen.toggle();
