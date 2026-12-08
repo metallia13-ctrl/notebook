@@ -877,7 +877,7 @@ function atlasImagesOf(sec) {
   const re = new RegExp(IMG_MD_RE.source, 'g');
   let m;
   while ((m = re.exec(sec?.md || ''))) {
-    out.push({ id: m[2], cap: (m[1] || '').trim() });
+    out.push({ id: m[2], cap: imgAltParse(m[1] || '').cap.trim() });
   }
   return out;
 }

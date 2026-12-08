@@ -13664,7 +13664,7 @@ function wyInline(node) {
     const tag = n.tagName;
     const cls = n.classList;
     if (tag === 'BR') { out += '\n'; return; }
-    if (tag === 'IMG') { if (n.dataset.img) out += imageMd(n.dataset.img, n.getAttribute('alt') || ''); return; }
+    if (tag === 'IMG') { if (n.dataset.img) out += imageMd(n.dataset.img, n.dataset.alt ?? (n.getAttribute('alt') || '')); return; }
     if (tag === 'STRONG' || tag === 'B') { out += wyWrap(wyInline(n), '**', '**'); return; }
     if (tag === 'EM' || tag === 'I') { out += wyWrap(wyInline(n), '*', '*'); return; }
     if (tag === 'S' || tag === 'DEL' || tag === 'STRIKE') { out += wyWrap(wyInline(n), '~~', '~~'); return; }

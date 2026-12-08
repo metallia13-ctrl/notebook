@@ -142,6 +142,7 @@ async function deletePdf(id) {
   await DB.removeMany([['pdfblobs', id]]);
   localPdfIds.delete(id);
   await dropPdfText([id]);
+  await pdfOcrDrop(id);
 }
 function choosePdfFile() {
   return new Promise(resolve => {
@@ -401,6 +402,7 @@ function viewPdf(id, pageParam, modeParam = '') {
     drawAnnots(n);
     applyHit(n);
     R.rendered.set(n, true);
+    if (n === R.cur && typeof ocrHint === 'function') ocrHint();
   };
   const releasePage = n => {
     const el = pageEl(n);
@@ -2184,15 +2186,113 @@ function viewPdf(id, pageParam, modeParam = '') {
       { key: 'sheet-grid', label: `Foglio a quadretti dopo pagina ${R.cur}` },
       { key: 'sheet-dots', label: `Foglio a puntini dopo pagina ${R.cur}` },
       { key: 'sheet-blank', label: `Foglio bianco dopo pagina ${R.cur}` },
-      { key: 'export', label: 'Scarica il PDF con le annotazioni', disabled: !R.doc }
+      { key: 'export', label: 'Scarica il PDF con le annotazioni', disabled: !R.doc },
+      { key: 'ocr', label: '🔤 Riconosci il testo delle pagine scansionate (OCR)…', disabled: !R.doc },
+      ...(pdfOcrCount(meta.id) ? [{ key: 'ocr-drop', label: `Togli il testo riconosciuto (${pdfOcrCount(meta.id)} ${pdfOcrCount(meta.id) === 1 ? 'pagina' : 'pagine'})` }] : [])
     ]);
     if (!k) return;
+    if (k === 'ocr') { ocrMenu(); return; }
+    if (k === 'ocr-drop') {
+      if (!(await modal({ title: 'Togliere il testo riconosciuto?', text: 'Le pagine scansionate tornano senza testo selezionabile. Le evidenziazioni già fatte restano.', confirm: 'Togli', danger: true }))) return;
+      await pdfOcrDrop(meta.id);
+      await pdfOcrLoad(meta.id);
+      ocrRefreshPages(null);
+      toast('Testo riconosciuto tolto');
+      return;
+    }
     if (k === 'notes') { saveNow(); await pdfHlNotesFlow(meta); refreshPanel('notes'); }
     else if (k === 'legend') { if (await pdfLegendSheet()) { paintLegend(); refreshPanel('notes'); } }
     else if (k === 'listen') toggleListen();
     else if (k.startsWith('sheet-')) addSheet(R.cur, k.slice(6));
     else if (k === 'export') exportNow();
   };
+  // ---------- v4.67: OCR delle pagine scansionate
+  const OCR = { running: false, stop: false, done: 0, hintOff: false };
+  const ocrBar = document.createElement('div');
+  ocrBar.className = 'pdf-ocr-bar';
+  ocrBar.hidden = true;
+  ocrBar.setAttribute('role', 'status');
+  $('.pdf-main', app).prepend(ocrBar);
+  // le pagine già disegnate rifanno il livello del testo (con le parole riconosciute)
+  const ocrRefreshPages = list => {
+    const ns = list || [...R.rendered.keys()];
+    ns.forEach(n => { R.textCache.delete(n); const el = pageEl(n); if (el && R.rendered.has(n)) { delete el.dataset.scale; renderPage(n); } });
+    if (!list) R.textCache.clear();
+    dropPdfText([meta.id]);
+  };
+  const nativeEmpty = async n => {
+    const p = await R.doc.getPage(n);
+    const tc = await (p.nativeTextContent ? p.nativeTextContent() : p.getTextContent());
+    return !tc.items.some(i => String(i.str || '').trim());
+  };
+  const ocrHint = () => {
+    if (OCR.running || OCR.hintOff || !R.doc) return;
+    const el = pageEl(R.cur);
+    const need = el && el.dataset.text === '0' && !pdfOcrPage(meta.id, R.cur);
+    if (!need) { if (!OCR.running) ocrBar.hidden = true; return; }
+    ocrBar.hidden = false;
+    ocrBar.innerHTML = `<span class="pob-t">🔤 Pagina scansionata: il testo non si può selezionare.</span>
+      <button type="button" class="btn sm primary" data-ocr="go">Riconosci il testo</button>
+      <button type="button" class="btn sm ghost" data-ocr="x" aria-label="Chiudi">✕</button>`;
+  };
+  const ocrPaint = (msg, n) => {
+    ocrBar.hidden = false;
+    ocrBar.innerHTML = `<span class="pob-t">${esc(msg)}</span>${n ? '' : ''}<button type="button" class="btn sm ghost" data-ocr="stop">Ferma</button>`;
+  };
+  const ocrRun = async pages => {
+    if (OCR.running || !R.doc) return;
+    OCR.running = true; OCR.stop = false; OCR.done = 0;
+    let skipped = 0, empty = 0, failed = null;
+    ocrPaint('Preparo il riconoscimento del testo…');
+    try {
+      for (const n of pages) {
+        if (OCR.stop || R.destroyed) break;
+        if (pdfOcrPage(meta.id, n)) continue;
+        if (!(await nativeEmpty(n))) { skipped++; continue; }
+        ocrPaint(OCR.done ? `🔤 Riconosco il testo: pagina ${n} (${OCR.done} ${OCR.done === 1 ? 'fatta' : 'fatte'})` : `🔤 Riconosco il testo di pagina ${n}…`);
+        const page = await R.doc.getPage(n);
+        const res = await pdfOcrRecognize(page, m => { if (!OCR.done) ocrPaint(`Scarico il riconoscimento del testo (solo la prima volta)… ${m.progress ? Math.round(m.progress * 100) + '%' : ''}`); });
+        if (R.destroyed) break;
+        const rec = await pdfOcrLoad(meta.id);
+        rec.pages[n] = res;
+        await pdfOcrSave(meta.id);
+        OCR.done++;
+        if (!res.lines.length) empty++;
+        ocrRefreshPages([n]);
+        await new Promise(r => setTimeout(r, 30));
+      }
+    } catch (err) { failed = err; }
+    OCR.running = false;
+    tessRelease();
+    if (R.destroyed) return;
+    ocrBar.hidden = true;
+    dropPdfText([meta.id]);
+    if (failed) toast(failed.message || 'Il riconoscimento non è riuscito', 'err');
+    else if (OCR.done) toast(`${OCR.done === 1 ? 'Testo riconosciuto in 1 pagina' : `Testo riconosciuto in ${OCR.done} pagine`}${empty ? ` (${empty} senza parole leggibili)` : ''}: ora puoi selezionarlo, evidenziarlo e cercarlo`);
+    else if (skipped && !OCR.stop) toast('Queste pagine hanno già il loro testo: non serve l’OCR');
+    ocrHint();
+  };
+  const ocrMenu = async () => {
+    if (OCR.running) { toast('Il riconoscimento è già in corso'); return; }
+    const k = await actionSheet('Riconosci il testo (OCR)', [
+      { key: 'one', label: `Solo questa pagina (${R.cur})` },
+      { key: 'rest', label: `Da pagina ${R.cur} alla fine` },
+      { key: 'all', label: 'Tutte le pagine scansionate' }
+    ]);
+    if (!k) return;
+    const n0 = R.cur, N = R.doc.numPages;
+    const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+    ocrRun(k === 'one' ? [n0] : k === 'rest' ? range(n0, N) : [...range(n0, N), ...range(1, n0 - 1)]);
+  };
+  ocrBar.addEventListener('click', e => {
+    const b = e.target.closest('[data-ocr]');
+    if (!b) return;
+    const a = b.dataset.ocr;
+    if (a === 'x') { OCR.hintOff = true; ocrBar.hidden = true; }
+    else if (a === 'go') ocrMenu();
+    else if (a === 'stop') { OCR.stop = true; ocrPaint('Mi fermo dopo questa pagina…'); }
+  });
+
   let exporting = false;
   const exportNow = async () => {
     if (exporting || !R.doc || !R.blob) return;
@@ -2231,6 +2331,7 @@ function viewPdf(id, pageParam, modeParam = '') {
         meta.lastPage = n;
         saveSoon();
         refreshBm();
+        ocrHint();
         if (!panel.hidden && R.tab === 'pages') $$('.pdf-thumb', panelBody).forEach(b => b.classList.toggle('cur', +b.dataset.thumb === n));
       }
       clearTimeout(renderTimer);
@@ -2392,6 +2493,7 @@ function viewPdf(id, pageParam, modeParam = '') {
   if (EMBED) window.addEventListener('message', onEmbedMsg);
   addCleanup(() => {
     R.destroyed = true;
+    OCR.stop = true;
     if (PdfReader.ctx && PdfReader.ctx.R === R) PdfReader.stop(true);
     clearTimeout(hideTimer);
     clearTimeout(renderTimer);
@@ -2429,7 +2531,8 @@ function viewPdf(id, pageParam, modeParam = '') {
         blob = await PdfCloud.download(meta, f => { const el = $('#pdfDl'); if (el) el.textContent = `Scarico il PDF da Drive, ${Math.round(f * 100)}%…`; });
         if (R.destroyed) return;
       }
-      const doc = await window.pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
+      await pdfOcrLoad(meta.id);
+      const doc = withOcr(await window.pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise, meta.id);
       if (R.destroyed) { doc.destroy(); return; }
       R.doc = doc;
       PdfShared.id = meta.id;
@@ -2606,8 +2709,122 @@ async function pdfDocFor(meta) {
   await ensurePdfJs();
   const rec = await DB.run('pdfblobs', 'readonly', tx => tx.objectStore('pdfblobs').get(meta.id));
   if (!rec || !rec.blob) throw new Error('Il PDF non è su questo dispositivo: aprilo una volta dalla libreria');
-  return window.pdfjsLib.getDocument({ data: new Uint8Array(await rec.blob.arrayBuffer()) }).promise;
+  await pdfOcrLoad(meta.id);
+  return withOcr(await window.pdfjsLib.getDocument({ data: new Uint8Array(await rec.blob.arrayBuffer()) }).promise, meta.id);
 }
+/* =====================================================================
+   v4.67: OCR delle scansioni stampate (Tesseract, gratis, sul dispositivo)
+   Riconosce le parole delle pagine scansionate e le mette sopra la pagina
+   come testo invisibile, al posto giusto: lì poi selezioni, evidenzi,
+   sottolinei, crei cloze e flashcard, cerchi e ascolti come in un PDF
+   normale. Ogni pagina si riconosce una volta sola e resta salvata su
+   questo dispositivo (archivio “pdfocr”). La prima volta scarica il
+   riconoscimento (qualche MB), poi lavora anche senza rete.
+   ===================================================================== */
+const OCR_TESS_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+const pdfOcrCache = new Map(); // id PDF → { id, pages: { n: { w, h, lines: [[[testo, x0, y0, x1, y1], …], …] } } }
+async function pdfOcrLoad(id) {
+  if (pdfOcrCache.has(id)) return pdfOcrCache.get(id);
+  let rec = null;
+  try { rec = await DB.run('pdfocr', 'readonly', tx => tx.objectStore('pdfocr').get(id)); } catch { rec = null; }
+  const r = rec && rec.pages ? rec : { id, pages: {} };
+  pdfOcrCache.set(id, r);
+  return r;
+}
+const pdfOcrPage = (id, n) => { const r = pdfOcrCache.get(id); return r && r.pages ? r.pages[n] || null : null; };
+const pdfOcrCount = id => { const r = pdfOcrCache.get(id); return r && r.pages ? Object.keys(r.pages).length : 0; };
+async function pdfOcrSave(id) { const r = pdfOcrCache.get(id); if (r) { r.t = Date.now(); try { await DB.put('pdfocr', r); } catch { /* niente */ } } }
+async function pdfOcrDrop(id) { pdfOcrCache.delete(id); try { await DB.removeMany([['pdfocr', id]]); } catch { /* già tolto */ } }
+// le parole riconosciute nel formato del testo di pdf.js: così tutto il resto del lettore le usa senza saperlo
+function pdfOcrTextContent(pg) {
+  const items = [];
+  const H = pg.h;
+  (pg.lines || []).forEach(line => {
+    line.forEach((w, i) => {
+      const [str, x0, y0, x1, y1] = w;
+      const h = Math.max(3, y1 - y0);
+      const f = H - (y1 - h * 0.2);
+      items.push({ str, dir: 'ltr', width: Math.max(1, x1 - x0), height: h, transform: [h, 0, 0, h, x0, f], fontName: 'ocr', hasEOL: i === line.length - 1 });
+      const nx = line[i + 1];
+      if (nx) {
+        const gap = Math.max(h * 0.2, nx[1] - x1);
+        items.push({ str: ' ', dir: 'ltr', width: gap, height: h, transform: [h, 0, 0, h, x1, f], fontName: 'ocr', hasEOL: false });
+      }
+    });
+  });
+  return { items, styles: { ocr: { fontFamily: 'sans-serif', ascent: 0.8, descent: -0.2, vertical: false } }, lang: 'it' };
+}
+// una volta per documento: le pagine senza testo proprio rispondono con il testo riconosciuto
+function withOcr(doc, id) {
+  if (!doc || doc.__ocrId) return doc;
+  doc.__ocrId = id;
+  const orig = doc.getPage.bind(doc);
+  doc.getPage = async n => {
+    const p = await orig(n);
+    if (!p.__ocr) {
+      p.__ocr = true;
+      const og = p.getTextContent.bind(p);
+      p.nativeTextContent = og;
+      p.getTextContent = async (...args) => {
+        const tc = await og(...args);
+        if (tc.items.some(i => String(i.str || '').trim())) return tc;
+        const o = pdfOcrPage(id, n);
+        return o ? pdfOcrTextContent(o) : tc;
+      };
+    }
+    return p;
+  };
+  return doc;
+}
+let tessWorkerP = null;
+let tessIdle = 0;
+async function tessWorker(onLoad) {
+  clearTimeout(tessIdle);
+  if (!tessWorkerP) {
+    tessWorkerP = (async () => {
+      if (!window.Tesseract) {
+        try { await loadScript(OCR_TESS_URL); } catch { throw new Error('Per la prima volta serve internet: scarico il riconoscimento del testo.'); }
+      }
+      if (!window.Tesseract) throw new Error('Il riconoscimento del testo non si è caricato.');
+      const w = await window.Tesseract.createWorker(['ita', 'eng'], 1, { logger: m => { if (onLoad && m && /load|initializ/i.test(m.status || '')) onLoad(m); } });
+      try { await w.setParameters({ tessedit_pageseg_mode: (window.Tesseract.PSM && window.Tesseract.PSM.AUTO) || '3', preserve_interword_spaces: '1' }); } catch { /* valori di base */ }
+      return w;
+    })();
+    tessWorkerP.catch(() => { tessWorkerP = null; });
+  }
+  return tessWorkerP;
+}
+// dopo un minuto senza lavoro libero la memoria (il riconoscimento ne usa parecchia)
+function tessRelease(now = false) {
+  clearTimeout(tessIdle);
+  const go = async () => { const p = tessWorkerP; tessWorkerP = null; if (p) { try { (await p).terminate(); } catch { /* niente */ } } };
+  if (now) go(); else tessIdle = setTimeout(go, 60000);
+}
+// riconosce una pagina: la disegna grande (circa 2000 pixel) e prende le parole riga per riga
+async function pdfOcrRecognize(page, onLoad) {
+  const base = page.getViewport({ scale: 1 });
+  const scale = Math.max(1.5, Math.min(3.5, 2000 / base.width));
+  const vp = page.getViewport({ scale });
+  const cv = document.createElement('canvas');
+  cv.width = Math.round(vp.width);
+  cv.height = Math.round(vp.height);
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  await page.render({ canvasContext: ctx, viewport: vp }).promise;
+  const w = await tessWorker(onLoad);
+  const { data } = await w.recognize(cv, {}, { text: true, blocks: true });
+  cv.width = cv.height = 1;
+  const r = v => +(v / scale).toFixed(1);
+  const toLine = words => (words || [])
+    .filter(x => x && String(x.text || '').trim() && (x.confidence ?? 100) >= 35)
+    .map(x => [String(x.text).trim(), r(x.bbox.x0), r(x.bbox.y0), r(x.bbox.x1), r(x.bbox.y1)]);
+  const lines = [];
+  (data.blocks || []).forEach(b => (b.paragraphs || []).forEach(pp => (pp.lines || []).forEach(l => { const ln = toLine(l.words); if (ln.length) lines.push(ln); })));
+  if (!lines.length && Array.isArray(data.lines)) data.lines.forEach(l => { const ln = toLine(l.words); if (ln.length) lines.push(ln); });
+  return { w: +base.width.toFixed(1), h: +base.height.toFixed(1), lines, conf: Math.round(data.confidence || 0) };
+}
+
 // una parte della pagina come immagine, alla larghezza voluta
 async function renderPdfCrop(doc, pageNo, box, width, annMeta = null) {
   const page = await doc.getPage(pageNo);

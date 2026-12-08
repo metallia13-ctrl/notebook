@@ -7453,3 +7453,17 @@ body.pad-open.pad-full .pres { visibility: hidden; }
 .pres-presets .btn.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .pres-split .fp-atom-box { margin: 0; }
 @media (max-width: 600px) { .pres-btn-l { display: none; } }
+/* v4.66: dimensione delle immagini nelle sezioni */
+.notes img.nb-img[data-w] { min-width: min(100%, 140px); }
+img.nb-img.img-c { margin-left: auto; margin-right: auto; }
+.isz-prev { padding: 10px; border: 1px dashed var(--line); border-radius: 12px; background: var(--bg); max-height: 40vh; overflow: auto; }
+.isz-col { width: 100%; }
+.isz-col img.nb-img { display: block; height: auto; max-width: 100%; border-radius: 8px; background: #fff; }
+.isz-row { display: flex; align-items: center; gap: 12px; margin: 12px 0 6px; }
+.isz-row input { flex: 1; }
+.isz-row b { min-width: 3.5em; text-align: right; font-variant-numeric: tabular-nums; }
+.isz-pre .btn.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+/* v4.67: OCR delle pagine scansionate */
+.pdf-ocr-bar { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; max-width: calc(100% - 24px); padding: 8px 12px; border: 1px solid var(--line); border-radius: 14px; background: color-mix(in srgb, var(--surface) 94%, transparent); box-shadow: var(--shadow); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); font-size: 0.9rem; }
+.pdf-ocr-bar[hidden] { display: none; }
+.pob-t { font-weight: 600; }

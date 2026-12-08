@@ -10,7 +10,7 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '4.65';
+const APP_VERSION = '4.67';
 
 // v4.01: Safari (iPad e iPhone) non sa ancora leggere un ReadableStream con “for await”.
 // Il lettore PDF lo usa per prendere il testo delle pagine: senza questo, su iPad il testo
@@ -174,7 +174,7 @@ const DB = {
   db: null,
   open() {
     return new Promise((resolve, reject) => {
-      const req = indexedDB.open(DB_NAME, 7);
+      const req = indexedDB.open(DB_NAME, 8);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains('notebooks')) db.createObjectStore('notebooks', { keyPath: 'id' });
@@ -196,6 +196,8 @@ const DB = {
         if (!db.objectStoreNames.contains('pdftext')) db.createObjectStore('pdftext', { keyPath: 'id' });
         // v7: com’era un elemento all’ultima sincronizzazione, per unire le modifiche di due dispositivi
         if (!db.objectStoreNames.contains('bases')) db.createObjectStore('bases', { keyPath: 'id' });
+        // v8 (app 4.67): il testo riconosciuto con l’OCR nelle pagine scansionate, solo su questo dispositivo
+        if (!db.objectStoreNames.contains('pdfocr')) db.createObjectStore('pdfocr', { keyPath: 'id' });
         if (!db.objectStoreNames.contains('images')) {
           const im = db.createObjectStore('images', { keyPath: 'id' });
           im.createIndex('notebookId', 'notebookId');
@@ -1299,7 +1301,7 @@ function renderMd(md) {
     return `\nNB_CODE_STASH_${id}_END\n`;
   });
   const src = renderXrefs(linkPdfCitations(withHtml)
-    .replace(IMG_MD_RE, (m, alt, id) => `<img class="nb-img" data-img="${id}" alt="${esc(alt)}">`));
+    .replace(IMG_MD_RE, (m, alt, id) => { const a = imgAltParse(alt); return `<img class="nb-img${a.center ? ' img-c' : ''}" data-img="${id}" alt="${esc(a.cap)}"${alt !== a.cap ? ` data-alt="${esc(alt)}"` : ''}${a.w ? ` data-w="${a.w}" style="width:${a.w}%"` : ''}>`; }));
   let src2 = renderMarks(src).replace(clozeRe(), (m, t) => { const [term, hint] = splitHint(t); return `<mark class="cz"${hint ? ` data-hint="${esc(hint)}"` : ''}>${term}</mark>`; })
     // v3.57: note a comparsa, scritte ^[testo della nota]: una ⓘ che si apre con un tocco
     .replace(PNOTE_RE, (m, t) => `<span class="pnote" role="button" tabindex="0" title="Nota" data-pn="${encodeURIComponent(t)}">ⓘ</span>`);
@@ -1405,7 +1407,7 @@ function parseQuestions(txt) {
   if (cur && cur.q) out.push(cur);
   return out.filter(x => x.q);
 }
-const aiText = md => xrefPlain(stripMarks(stripCloze(String(md || '').replace(/```html\s*\n([\s\S]*?)```/g, (m, h) => h.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/gi, ' ').replace(/<[^>]+>/g, ' '))))).replace(IMG_MD_RE, (m, alt) => `[immagine${alt ? `: ${alt}` : ''}]`);
+const aiText = md => xrefPlain(stripMarks(stripCloze(String(md || '').replace(/```html\s*\n([\s\S]*?)```/g, (m, h) => h.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/gi, ' ').replace(/<[^>]+>/g, ' '))))).replace(IMG_MD_RE, (m, alt) => { const c = imgAltParse(alt).cap; return `[immagine${c ? `: ${c}` : ''}]`; });
 const serializeQs = qs => (qs || []).map(x => `D: ${x.q}\nR: ${x.a}`).join('\n\n');
 
 function parseAiNotes(raw) {
@@ -3107,6 +3109,18 @@ const READ_LH = { normal: '1.65', wide: '1.85' };
    Nel testo: ![didascalia](img:ID)
    --------------------------------------------------------------------- */
 const IMG_MD_RE = /!\[([^\]\n]*)\]\(img:([a-z0-9]+)\)/g;
+// v4.66: la dimensione dell’immagine sta in fondo alla didascalia: ![Rene|40](img:ID) = 40% della
+// larghezza, ![Rene|40c](img:ID) = 40% e al centro (come in Obsidian, resta leggibile nel codice)
+function imgAltParse(alt) {
+  const m = String(alt || '').match(/^(.*?)\|\s*(\d{1,3})\s*%?\s*(c?)\s*$/);
+  if (!m) return { cap: String(alt || ''), w: 0, center: false };
+  const w = Math.max(10, Math.min(100, +m[2]));
+  return { cap: m[1].trim(), w: w >= 100 ? 0 : w, center: !!m[3] };
+}
+function imgAltWith(cap, w, center) {
+  const c = String(cap || '').replace(/\|/g, '/').trim();
+  return w && w < 100 ? `${c}|${Math.round(w)}${center ? 'c' : ''}` : c;
+}
 const IMG_REF_RE = /\(img:([a-z0-9]+)\)/g;
 const imgUrls = new Map();
 const imageById = id => state.images.find(i => i.id === id);
@@ -3328,6 +3342,57 @@ function base64ToBlob(b64, mime) {
 const fmtMB = bytes => `${(bytes / 1048576).toFixed(1).replace('.', ',')} MB`;
 
 /* Immagine a schermo intero, con la scorciatoia per l’image occlusion */
+// v4.66: quanto è larga un’immagine nella sezione (in % della colonna del testo) e se sta al centro
+function imageSizeSheet(sec, imageId) {
+  return new Promise(resolve => {
+    const re = new RegExp(`!\\[([^\\]\\n]*)\\]\\(img:${imageId}\\)`, 'g');
+    const first = re.exec(sec.md || '');
+    if (!first) { toast('Questa immagine non è negli appunti della sezione'); resolve(false); return; }
+    const cur = imgAltParse(first[1]);
+    let w = cur.w || 100;
+    let center = cur.center;
+    const im = imageById(imageId);
+    const sh = openSheet(`
+      <h2>Dimensione dell’immagine</h2>
+      <p class="sheet-sub">Larghezza rispetto al testo della sezione: vale su tutti i dispositivi.</p>
+      <div class="isz-prev"><div class="isz-col"><img class="nb-img" data-img="${imageId}" alt=""></div></div>
+      <div class="isz-row">
+        <input type="range" min="15" max="100" step="5" value="${w}" id="iszR" aria-label="Larghezza">
+        <b id="iszV">${w}%</b>
+      </div>
+      <div class="inline isz-pre">${[[30, 'Piccola'], [50, 'Media'], [75, 'Grande'], [100, 'Intera']].map(([v, l]) => `<button type="button" class="btn sm ghost" data-isz="${v}">${l}</button>`).join('')}</div>
+      <label class="check"><input type="checkbox" id="iszC" ${center ? 'checked' : ''}><span>Al centro</span></label>
+      ${(sec.md.match(re) || []).length > 1 ? '<p class="hint">L’immagine compare più volte nella sezione: cambia dappertutto.</p>' : ''}
+      <div class="modal-actions">
+        <button class="btn ghost" type="button" data-iszb="no">Annulla</button>
+        <button class="btn primary" type="button" data-iszb="ok">Salva</button>
+      </div>`, { label: 'Dimensione dell’immagine', onClose: v => resolve(!!v) });
+    hydrateImages(sh.el);
+    const img = $('.isz-col img', sh.el);
+    if (im && im.w && im.h) img.style.aspectRatio = `${im.w}/${im.h}`;
+    const paint = () => {
+      img.style.width = `${w}%`;
+      img.style.marginLeft = center && w < 100 ? 'auto' : '0';
+      img.style.marginRight = center && w < 100 ? 'auto' : '0';
+      $('#iszV', sh.el).textContent = w >= 100 ? 'intera' : `${w}%`;
+      $('#iszR', sh.el).value = String(w);
+      $$('[data-isz]', sh.el).forEach(b => b.classList.toggle('on', +b.dataset.isz === w));
+    };
+    paint();
+    $('#iszR', sh.el).addEventListener('input', e => { w = +e.target.value; paint(); });
+    $('#iszC', sh.el).addEventListener('change', e => { center = e.target.checked; paint(); });
+    sh.el.addEventListener('click', async e => {
+      const p = e.target.closest('[data-isz]');
+      if (p) { w = +p.dataset.isz; paint(); return; }
+      const b = e.target.closest('[data-iszb]');
+      if (!b) return;
+      if (b.dataset.iszb === 'no') { sh.close(false); return; }
+      const next = sec.md.replace(re, (m, alt) => `![${imgAltWith(imgAltParse(alt).cap, w, center)}](img:${imageId})`);
+      if (next !== sec.md) { sec.md = next; await saveSection(sec); toast(w >= 100 ? 'Immagine a larghezza intera' : `Immagine al ${w}%`); }
+      sh.close(true);
+    });
+  });
+}
 function currentSectionContext() {
   const m = location.hash.match(/^#\/sec\/([^/]+)/);
   const sec = m ? secById(m[1]) : null;
@@ -3343,6 +3408,7 @@ function openLightbox(imageId) {
       <div class="lb-actions">
         ${ctx ? '<button class="btn" data-lb="io">Crea image occlusion</button>' : ''}
         ${ctx && ctx.sectionId && typeof moveImageFlow === 'function' ? '<button class="btn" data-lb="move" title="Sposta questa immagine in un altro paragrafo o sezione">↕ Sposta</button>' : ''}
+        ${ctx && ctx.sectionId && new RegExp(`\\(img:${imageId}\\)`).test((secById(ctx.sectionId) || {}).md || '') ? '<button class="btn" data-lb="size" title="Più piccola o più grande nella sezione">↔ Dimensione</button>' : ''}
         ${ctx && ctx.sectionId && typeof openImageInkEditor === 'function' ? `<button class="btn" data-lb="ink">✏️ ${imgInkOf(secById(ctx.sectionId))[imageId] ? 'Modifica le scritte' : 'Scrivi sull’immagine'}</button>` : ''}
         ${ctx && ctx.sectionId ? `<button class="btn" data-lb="labels">${(labelSets(secById(ctx.sectionId) || {})[imageId]?.masks || []).length ? 'Rimetti le etichette' : 'Ritaglia le etichette'}</button>` : ''}
         ${typeof imageSourceOf === 'function' && imageSourceOf(imageId) ? '<button class="btn" data-lb="recrop">✂ Ritaglia di nuovo dal PDF</button>' : ''}
@@ -3359,6 +3425,12 @@ function openLightbox(imageId) {
   if (rc) rc.onclick = async () => { close(); if (await recropImage(imageId)) { rehydrateMissing(); hydrateImages(document.body); if (location.hash.startsWith('#/sec/')) route(); } };
   const lb = $('[data-lb="labels"]', root);
   if (lb) lb.onclick = () => { const sec = secById(ctx.sectionId); close(); if (sec) startLabels(sec, imageId); };
+  const sz = $('[data-lb="size"]', root);
+  if (sz) sz.onclick = async () => {
+    const sec = secById(ctx.sectionId);
+    close();
+    if (sec && await imageSizeSheet(sec, imageId)) route();
+  };
   const ik = $('[data-lb="ink"]', root);
   if (ik) ik.onclick = async () => {
     const sec = secById(ctx.sectionId);
@@ -4843,7 +4915,9 @@ const PdfIndex = {
           await ensurePdfJs();
           const rec = await DB.run('pdfblobs', 'readonly', tx => tx.objectStore('pdfblobs').get(meta.id));
           if (!rec || !rec.blob) continue;
-          const doc = await window.pdfjsLib.getDocument({ data: new Uint8Array(await rec.blob.arrayBuffer()) }).promise;
+          let doc = await window.pdfjsLib.getDocument({ data: new Uint8Array(await rec.blob.arrayBuffer()) }).promise;
+          // v4.67: nella ricerca entra anche il testo riconosciuto con l’OCR
+          if (typeof withOcr === 'function') { await pdfOcrLoad(meta.id); doc = withOcr(doc, meta.id); }
           // riprendo da dove ero rimasta
           const from = pdfIdxProgress()[meta.id] || 1;
           let pages = [];

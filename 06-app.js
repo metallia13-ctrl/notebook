@@ -1609,6 +1609,16 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.67", title: "OCR: il testo delle scansioni diventa selezionabile", html: `      <ul>
+        <li><strong>🔤 Riconosci il testo (OCR)</strong>: quando apri una pagina scansionata (senza testo selezionabile), in alto compare <em>Riconosci il testo</em>; lo trovi anche in <em>Altro ▾</em>. Puoi farlo per la pagina che stai leggendo, da lì alla fine o per tutte le pagine scansionate; le pagine che hanno già il loro testo si saltano da sole.</li>
+        <li>Le parole riconosciute stanno sopra la pagina, invisibili, al loro posto: lì selezioni, <strong>evidenzi, sottolinei, crei cloze e flashcard</strong>, usi <em>Trascina</em>, la <strong>ricerca</strong> (anche quella generale dell’app) e l’<strong>ascolto</strong>, come in un PDF normale.</li>
+        <li>Funziona sul dispositivo con Tesseract, gratis e senza usare l’AI. La prima volta scarica il riconoscimento (qualche MB, serve internet), poi lavora anche senza rete. Ogni pagina si riconosce una volta sola e resta salvata su questo dispositivo; mentre lavora puoi continuare a leggere, e con <em>Ferma</em> ti fermi quando vuoi.</li>
+        <li>Pensato per le scansioni stampate (libri, dispense, slide). Per gli appunti scritti a mano resta l’importazione con Gemini. <em>Altro ▾ → Togli il testo riconosciuto</em> lo cancella.</li>
+      </ul>` },
+  { v: "4.66", title: "Dimensione delle immagini nelle sezioni", html: `      <ul>
+        <li><strong>↔ Dimensione</strong>: tocca un’immagine di una sezione e scegli <em>↔ Dimensione</em>. Con il cursore (dal 15% al 100% della larghezza del testo) o con <em>Piccola</em>, <em>Media</em>, <em>Grande</em>, <em>Intera</em> la rendi più piccola o più grande, e con <em>Al centro</em> la centri. L’anteprima cambia mentre scegli.</li>
+        <li>La misura vale ovunque (Leggi, Cloze, Presenta, flashcard) e su tutti i dispositivi, perché è in percentuale. Nel codice sta in fondo alla didascalia, come in Obsidian: <code>![Rene|40c](img:…)</code> = 40% e al centro. Puoi scriverla anche a mano.</li>
+      </ul>` },
   { v: "4.65", title: "Presenta: dividi e unisci le diapositive; più strumenti per scrivere sulle immagini", html: `      <ul>
         <li><strong>✂️ Dividi nelle presentazioni</strong>: le diapositive delle sezioni ora sono fatte come i blocchi della Prima passata (voci, paragrafi, tabelle) e di base sono più piccole. Con <em>✂️ Dividi</em> in alto vedi tutte le parti della diapositiva: <em>✂️ Dividi qui</em> la spezza in due, <em>🔗 Unisci con la precedente / successiva</em> la riunisce. Per tutta la sezione ci sono <em>Per titoli</em>, <em>Standard</em> e <em>Ogni voce</em>. La divisione si salva nella sezione (e si sincronizza); se non l’hai mai cambiata parte da quella della Prima passata.</li>
         <li><strong>Scrivere sulle immagini, come nel PDF</strong>: nuovi strumenti <em>Evidenzia</em> e <em>Sottolinea</em> con linee dritte (quasi orizzontali o verticali si raddrizzano da sole), con tutti i 15 colori dell’evidenziatore; l’evidenziatore a mano libera resta. Penna, forme e testo hanno 10 colori. Tra le forme c’è anche la linea dritta.</li>
