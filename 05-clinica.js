@@ -5535,8 +5535,8 @@ function chooseImageFiles() {
     input.accept = 'image/*';
     input.multiple = true;
     input.style.display = 'none';
-    input.addEventListener('change', () => { resolve([...(input.files || [])]); input.remove(); });
-    input.addEventListener('cancel', () => { resolve([]); input.remove(); });
+    input.addEventListener('change', () => { resolve([...(input.files || [])]); input.remove(); }, { once: true });
+    input.addEventListener('cancel', () => { resolve([]); input.remove(); }, { once: true });
     document.body.appendChild(input);
     input.click();
   });
@@ -5970,7 +5970,7 @@ function viewOutlineDrill(kind, id, scopeId) {
   };
   const shownPts = Math.max(0, st.step - (hasOpen ? 1 : 0));
   const done = ol && st.step >= total;
-  const srcBtn = (k, label, ok = true) => `<button type="button" class="seg-b${st.src === k ? ' on' : ''}" data-old-src="${k}" ${ok ? '' : 'disabled'} aria-pressed="${st.src === k}">${label}</button>`;
+  const srcBtn = (k, label, ok = true) => `<button type="button" class="old-sb${st.src === k ? ' on' : ''}" data-old-src="${k}" ${ok ? '' : 'disabled'} aria-pressed="${st.src === k}">${label}</button>`;
   setView(`
     <div class="back-row"><a class="back" href="${o.back}">${esc(o.backLabel)}</a></div>
     <header class="page-head">
@@ -5980,7 +5980,7 @@ function viewOutlineDrill(kind, id, scopeId) {
       ${srcBtn('saved', saved ? '📋 La mia scaletta' : '📋 La mia (non c’è)', !!saved)}
       ${srcBtn('heads', '§ Dai titoli degli appunti', !!heads)}
       ${AI.ready() ? srcBtn('ai', `✨ ${st.src === 'ai' && ol ? 'Un’altra con l’AI' : 'Creala con l’AI'}`) : ''}
-      <button type="button" class="seg-b" data-old-act="write">✎ ${saved ? 'Modifica la mia' : 'Scrivila ora'}</button>
+      <button type="button" class="old-sb" data-old-act="write">✎ ${saved ? 'Modifica la mia' : 'Scrivila ora'}</button>
     </div>
     <p class="hint" id="oldMsg">${!ol ? (heads || saved || AI.ready() ? 'Scegli da dove prendere la scaletta.' : 'Questa sezione non ha titoli da cui ricavarla: scrivila tu con “Scrivila ora”.')
       : st.src === 'heads' ? 'Scaletta creata sul momento dai titoli (e dai sottotitoli o dalle parole in grassetto) dei tuoi appunti.'
@@ -5988,9 +5988,9 @@ function viewOutlineDrill(kind, id, scopeId) {
       : 'La tua scaletta salvata.'}</p>
     ${ol ? `
       <div class="old-bar">
-        <span class="seg" role="group" aria-label="Come mostrarla">
-          <button type="button" class="seg-b${st.mode === 'step' ? ' on' : ''}" data-old-mode="step">Un punto alla volta</button>
-          <button type="button" class="seg-b${st.mode === 'all' ? ' on' : ''}" data-old-mode="all">Tutta</button>
+        <span class="seg sm" role="group" aria-label="Come mostrarla">
+          <button type="button" data-old-mode="step" aria-pressed="${st.mode === 'step'}">Un punto alla volta</button>
+          <button type="button" data-old-mode="all" aria-pressed="${st.mode === 'all'}">Tutta</button>
         </span>
         <label class="check old-hide"><input type="checkbox" data-old-hide ${st.hideKw ? 'checked' : ''}><span>Nascondi le parole chiave</span></label>
         <span class="old-time" id="oldTime" aria-label="Tempo">0:00</span>
@@ -8499,20 +8499,6 @@ async function addClipImages(c, files) {
   }
   if (n) await saveLink(c);
   return n;
-}
-function chooseImageFiles() {
-  return new Promise(resolve => {
-    const inp = document.createElement('input');
-    inp.type = 'file';
-    inp.accept = 'image/*';
-    inp.multiple = true;
-    inp.style.display = 'none';
-    const done = v => { resolve(v); inp.remove(); };
-    inp.addEventListener('change', () => done([...(inp.files || [])]), { once: true });
-    inp.addEventListener('cancel', () => done([]), { once: true });
-    document.body.appendChild(inp);
-    inp.click();
-  });
 }
 // le parole con cui un tag “aggancia” una pagina: titolo, specialità, notebook, cartella, tag
 const clipWord = t => foldAccents(String(t || '')).replace(/[-_#]+/g, ' ').replace(/\s+/g, ' ').trim();

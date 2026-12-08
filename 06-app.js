@@ -1609,6 +1609,12 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.62", title: "“＋ Altra parte” di nuovo affidabile con la S Pen", html: `      <ul>
+        <li><strong>Più parti per il cloze con la S Pen</strong>: toccando <em>＋ Altra parte</em> con la penna (o col dito) la selezione spariva un attimo prima del tocco, così la parte non veniva tenuta da parte e il cloze finiva solo sull’ultima. Ora l’app usa l’ultima selezione che ha visto: il numero tra parentesi sale e alla fine il cloze (o il colore, la sottolineatura, la flashcard) vale per tutte le parti. Vale in Leggi, nel Cloze e nel lettore PDF.</li>
+        <li>Sul tablet una nuova selezione non butta più via le parti già tenute da parte, anche se la penna si presenta all’app come un mouse: per lasciarle perdere c’è <em>✕ N parti</em>.</li>
+        <li>Se tocchi <em>＋ Altra parte</em> senza aver selezionato niente, o due volte sulla stessa parte, ora un messaggio te lo dice invece di non fare nulla.</li>
+        <li>Pulizia: tolta una funzione doppia per scegliere le foto (Casi clinici e Raccolta) e sistemati gli stili dei pulsanti di <em>Ripeti con la scaletta</em>, che toccavano anche gli altri selettori dell’app.</li>
+      </ul>` },
   { v: "4.61", title: "Selezione multipla delle sezioni, blocco note a tutto schermo, elenchi nelle tabelle, tag dall’AI e Ripeti con la scaletta", html: `      <ul>
         <li><strong>☑ Seleziona più sezioni</strong>: nel notebook e nelle cartelle tocca <em>☑ Seleziona</em> (oppure tieni premuta una sezione, tasto destro sul PC), scegli le sezioni e usa <strong>📁 Sposta in…</strong> per metterle insieme in un’altra cartella, in una cartella nuova o in un altro notebook (con <em>Annulla</em>). Ci sono anche <strong># Tag…</strong> ed <strong>Elimina</strong>. Funziona anche sui risultati della ricerca, così prendi sezioni da cartelle diverse.</li>
         <li><strong>Blocco note a tutto schermo</strong>: il pulsante con i quattro angoli nell’intestazione del blocco note lo allarga a tutto lo schermo (e nasconde anche le barre del tablet); ritoccalo per tornare accanto o sotto la pagina. L’app ricorda la scelta.</li>

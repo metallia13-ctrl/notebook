@@ -6279,12 +6279,17 @@ function setupReadingTools(container, sec) {
       $('[data-rt="add"]', el).textContent = pending.length ? `＋ Altra parte (${pending.length + 1})` : '＋ Altra parte';
     });
   };
+  // v4.62: con la S Pen (e col dito) toccare “＋ Altra parte” può far sparire la selezione prima
+  // del clic: allora tengo da parte l’ultima selezione vista, come fanno già Cloze e i colori
+  let lastRange = null;
   const addPending = () => {
     const sel = document.getSelection();
-    const c = capture();
-    if (!c || !sel.rangeCount) return false;
-    if (pending.some(p => p.c.text === c.text && p.c.occurrence === c.occurrence)) return false;
-    pending.push({ c, range: sel.getRangeAt(0).cloneRange() });
+    let c = capture();
+    let range = c && sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
+    if (!c && last && lastRange) { c = last; range = lastRange; }
+    if (!c || !range) return false;
+    if (pending.some(p => p.c.text === c.text && p.c.occurrence === c.occurrence)) return 'dup';
+    pending.push({ c, range });
     paintPending();
     return true;
   };
@@ -6313,23 +6318,29 @@ function setupReadingTools(container, sec) {
   addCleanup(() => window.removeEventListener('scroll', onScrollPlace));
   const onSel = () => {
     const c = capture();
-    if (c) { clearTimeout(hideTimer); last = c; stable.changed(); }
+    if (c) { clearTimeout(hideTimer); last = c; try { lastRange = document.getSelection().getRangeAt(0).cloneRange(); } catch { lastRange = null; } stable.changed(); }
     else if (pending.length) { stable.cancel(); clearTimeout(hideTimer); bar.hidden = false; placeSelBar(bar, container); }
     else if (!bar.hidden) { stable.cancel(); clearTimeout(hideTimer); hideTimer = setTimeout(() => { bar.hidden = true; }, 700); }
     else stable.cancel();
   };
   // al computer: Ctrl (⌘) premuto quando inizi una nuova selezione tiene da parte quella di prima;
   // un clic normale col mouse ricomincia da capo
+  // v4.62: su tablet e telefono (anche se la S Pen si presenta come “mouse”) una nuova selezione
+  // non butta via le parti tenute da parte: si tolgono con “✕ N parti”
+  const touchDevice = () => { try { return matchMedia('(any-pointer: coarse)').matches || navigator.maxTouchPoints > 0; } catch { return false; } };
   const onMultiDown = e => {
     if (e.pointerType !== 'mouse' || e.button !== 0) return;
     if (e.ctrlKey || e.metaKey) { addPending(); return; }
-    if (pending.length) clearPending();
+    if (pending.length && !touchDevice()) clearPending();
   };
   container.addEventListener('pointerdown', onMultiDown, true);
   const closeMenu = () => { menu.hidden = true; };
   const act = async kind => {
     if (kind === 'add') {
-      if (addPending()) { last = null; document.getSelection()?.removeAllRanges(); toast(SelGesture.touchy() ? 'Tenuta da parte: seleziona la prossima' : 'Tenuta da parte: seleziona la prossima (o tieni premuto Ctrl mentre selezioni)'); }
+      const r = addPending();
+      if (r === true) { last = null; lastRange = null; document.getSelection()?.removeAllRanges(); toast(SelGesture.touchy() || touchDevice() ? `Tenuta da parte (${pending.length}): seleziona la prossima` : 'Tenuta da parte: seleziona la prossima (o tieni premuto Ctrl mentre selezioni)'); }
+      else if (r === 'dup') toast('Questa parte è già tenuta da parte: selezionane un’altra');
+      else toast('Seleziona prima una parte del testo, poi tocca ＋ Altra parte');
       return;
     }
     if (kind === 'clearpend') { clearPending(); if (!capture()) bar.hidden = true; return; }

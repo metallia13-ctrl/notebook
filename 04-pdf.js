@@ -579,26 +579,31 @@ function viewPdf(id, pageParam, modeParam = '') {
       $('[data-ps="add"]', el).textContent = pending.length ? `＋ Altra parte (${pending.length + 1})` : '＋ Altra parte';
     });
   };
+  // v4.62: se il tocco (S Pen o dito) ha già tolto la selezione, uso l’ultima vista
+  let lastRange = null;
   const addPending = () => {
     const sel = document.getSelection();
-    const s = readSelection();
-    if (!s || !sel.rangeCount) return false;
-    if (pending.some(p => p.s.text === s.text && p.s.firstPage === s.firstPage)) return false;
-    pending.push({ s, range: sel.getRangeAt(0).cloneRange() });
+    let s = readSelection();
+    let range = s && sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
+    if (!s && lastSel && lastRange && Date.now() - lastSelAt < 120000) { s = lastSel; range = lastRange; }
+    if (!s || !range) return false;
+    if (pending.some(p => p.s.text === s.text && p.s.firstPage === s.firstPage)) return 'dup';
+    pending.push({ s, range });
     paintPending();
     return true;
   };
   const clearPending = () => { pending = []; paintPending(); };
   addCleanup(() => { if (hlOk) CSS.highlights.delete('nb-pending'); });
+  const touchDevice = () => { try { return matchMedia('(any-pointer: coarse)').matches || navigator.maxTouchPoints > 0; } catch { return false; } };
   pagesEl.addEventListener('pointerdown', e => {
     if (R.tool !== 'select' || e.pointerType !== 'mouse' || e.button !== 0) return;
     if (e.ctrlKey || e.metaKey) { addPending(); return; }
-    if (pending.length) clearPending();
+    if (pending.length && !touchDevice()) clearPending();
   }, true);
   const onSel = () => {
     if (!barTool()) return;
     const s = readSelection();
-    if (s) { clearTimeout(hideTimer); lastSel = s; lastSelAt = Date.now(); pdfStable.changed(); }
+    if (s) { clearTimeout(hideTimer); lastSel = s; lastSelAt = Date.now(); try { lastRange = document.getSelection().getRangeAt(0).cloneRange(); } catch { lastRange = null; } pdfStable.changed(); }
     else if (pending.length) { pdfStable.cancel(); clearTimeout(hideTimer); bar.hidden = false; }
     else if (!bar.hidden) { pdfStable.cancel(); clearTimeout(hideTimer); hideTimer = setTimeout(() => { bar.hidden = true; }, 600); }
     else pdfStable.cancel();
@@ -628,7 +633,10 @@ function viewPdf(id, pageParam, modeParam = '') {
   };
   const selAction = async kind => {
     if (kind === 'add') {
-      if (addPending()) { lastSel = null; document.getSelection()?.removeAllRanges(); toast(SelGesture.touchy() ? 'Tenuta da parte: seleziona la prossima' : 'Tenuta da parte: seleziona la prossima (o tieni premuto Ctrl mentre selezioni)'); }
+      const r = addPending();
+      if (r === true) { lastSel = null; lastRange = null; document.getSelection()?.removeAllRanges(); toast(SelGesture.touchy() || touchDevice() ? `Tenuta da parte (${pending.length}): seleziona la prossima` : 'Tenuta da parte: seleziona la prossima (o tieni premuto Ctrl mentre selezioni)'); }
+      else if (r === 'dup') toast('Questa parte è già tenuta da parte: selezionane un’altra');
+      else toast('Seleziona prima una parte del testo, poi tocca ＋ Altra parte');
       return;
     }
     if (kind === 'clearpend') { clearPending(); if (!readSelection()) bar.hidden = true; return; }

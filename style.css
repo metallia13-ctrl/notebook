@@ -7341,10 +7341,9 @@ body.pad-full .pad-head { padding-top: 8px; }
 .ai-tag.on { border-style: solid; border-color: var(--accent); background: var(--accent-soft); }
 /* v4.61: Ripeti con la scaletta */
 .old-src { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
-.seg-b { border: 1px solid var(--line); background: var(--surface); color: var(--text); font: inherit; font-size: 0.9rem; font-weight: 600; padding: 7px 12px; border-radius: 999px; cursor: pointer; }
-.seg-b.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
-.seg-b:disabled { opacity: 0.45; cursor: default; }
-.seg { display: inline-flex; gap: 4px; }
+.old-sb { border: 1px solid var(--line); background: var(--surface); color: var(--text); font: inherit; font-size: 0.9rem; font-weight: 600; padding: 7px 12px; border-radius: 999px; cursor: pointer; }
+.old-sb.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.old-sb:disabled { opacity: 0.45; cursor: default; }
 .old-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0; }
 .old-hide { margin: 0; }
 .old-time { font-variant-numeric: tabular-nums; color: var(--muted); font-weight: 700; min-width: 3.5em; }
