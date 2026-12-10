@@ -1197,6 +1197,7 @@ function takeSharedText() {
 const MORE_ITEMS = [
   ['resume', 'Riprendi', 'Torna all’ultima sezione che stavi studiando, nella stessa scheda e allo stesso punto'],
   ['quiz', 'Allenamento', 'Tutti i quiz, Occludi, Etichette, Cloze, Mappe e simulazioni in un unico posto'],
+  ['vie', 'Vie nervose', 'Le schede delle vie da completare a memoria: tappe, sinapsi e percorso a frecce'],
   ['pad', 'Blocco note', 'Tutte le pagine scritte a mano (blocco note e fogli nei PDF), divise per cartelle'],
   ['fs', 'Schermo intero', 'Nasconde le barre del tablet, in alto e in basso'],
   ['split', 'Affianca', 'Una sezione o un PDF di fianco, per confrontare due cose'],
@@ -1321,7 +1322,7 @@ function initEmbed() {
       return { kind: g ? n.name : 'Notebook', title: g ? g.name : (n ? n.name : 'Notebook') };
     }
     const labels = {
-      notebooks: 'Notebook', quiz: 'Allenamento', cards: 'Flashcard', deck: 'Flashcard', study: 'Studio flashcard', card: 'Flashcard',
+      notebooks: 'Notebook', quiz: 'Allenamento', vie: 'Vie nervose', cards: 'Flashcard', deck: 'Flashcard', study: 'Studio flashcard', card: 'Flashcard',
       review: 'Ripasso', pdfs: 'Libreria PDF', anat: 'Atlante di anatomia', atlas: 'Atlante diagnostico',
       clinic: 'Note cliniche', examq: 'Domande d’esame', cases: 'Casi clinici', lab: 'Laboratorio',
       semei: 'Semeiotica', pharma: 'Farmacologia', micro: 'Microbiologia', diary: 'Diario di tirocinio',
@@ -1609,6 +1610,12 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.68", title: "Vie nervose: schede da completare in Allenamento", html: `      <ul>
+        <li><strong>Vie nervose</strong> (in 🎯 Allenamento, scheda <em>Richiamo &amp; Orale</em>, e in Altro): una scheda per ogni via con tipologia, sensibilità o funzione, recettori, neuroni e sinapsi, le tappe dei neuroni, il <strong>percorso a frecce dall’alto in basso</strong>, dove si incrocia, somatotopia, arrivo, particolarità e lesioni.</li>
+        <li><strong>Completa la scheda</strong>: le caselle sono vuote, scrivi a memoria (o a voce), poi scopri e datti il voto (giusto, in parte, sbagliato). Nel percorso scopri una tappa alla volta; con “Aiuti” vedi i livelli e i numeri dei neuroni.</li>
+        <li><strong>Ripassi a intervalli</strong>: il voto della scheda decide quando tornerà, come per le flashcard; l’elenco mostra le schede da fare oggi e i tuoi punti deboli (i campi che sbagli più spesso).</li>
+        <li><strong>Importa schede</strong>: un file <code>.json</code> porta tutte le vie insieme; reimportandolo le schede si aggiornano e il tuo storico resta.</li>
+      </ul>` },
   { v: "4.67", title: "OCR: il testo delle scansioni diventa selezionabile", html: `      <ul>
         <li><strong>🔤 Riconosci il testo (OCR)</strong>: quando apri una pagina scansionata (senza testo selezionabile), in alto compare <em>Riconosci il testo</em>; lo trovi anche in <em>Altro ▾</em>. Puoi farlo per la pagina che stai leggendo, da lì alla fine o per tutte le pagine scansionate; le pagine che hanno già il loro testo si saltano da sole.</li>
         <li>Le parole riconosciute stanno sopra la pagina, invisibili, al loro posto: lì selezioni, <strong>evidenzi, sottolinei, crei cloze e flashcard</strong>, usi <em>Trascina</em>, la <strong>ricerca</strong> (anche quella generale dell’app) e l’<strong>ascolto</strong>, come in un PDF normale.</li>
@@ -6973,6 +6980,25 @@ function viewQuizHub(tabParam = '') {
         </div>
       </section>`);
 
+    // Vie nervose: schede da completare (08-vie.js)
+    if (typeof viasAll === 'function') {
+      const vie = viasAll().filter(v => !curNb || v.notebookId === curNb.id);
+      const vDue = vie.filter(viaDue).length;
+      parts.push(`
+      <section class="qh-sec">
+        <div class="qh-sechead"><h2>Vie nervose</h2></div>
+        <div class="qh-box">
+          <div class="qh-box-top">
+            <div><h3>Completa la scheda</h3><p class="hint">${vie.length ? `${vie.length} schede · ${vDue ? `${vDue} da fare oggi` : 'niente in scadenza oggi'}` : 'Tipo, sensibilità, sinapsi, tappe dei neuroni e percorso a frecce, da completare a memoria.'}</p></div>
+          </div>
+          <div class="inline">
+            ${vie.length ? `<a class="btn sm primary" href="#/vie/train">${vDue ? `Inizia (${vDue})` : 'Allenati lo stesso'}</a>` : ''}
+            <a class="btn sm ${vie.length ? 'ghost' : 'primary'}" href="#/vie">${vie.length ? 'Tutte le schede' : 'Importa le schede'}</a>
+          </div>
+        </div>
+      </section>`);
+    }
+
     // Cloze
     const czShow = compact ? d.clozeSecs.slice(0, 8) : d.clozeSecs.slice(0, 80);
     parts.push(`
@@ -7049,7 +7075,7 @@ function viewQuizHub(tabParam = '') {
     curData = d;
     const visCount = d.labelItems.length + d.ioCards.length + d.pdfOccs.length + d.mapSecs.length;
     const quizCount = d.qSecs.length + d.allEq.length;
-    const recCount = d.clozeSecs.length + d.allCards.length;
+    const recCount = d.clozeSecs.length + d.allCards.length + (typeof viasAll === 'function' ? viasAll().filter(v => !quizHubState.nb || v.notebookId === quizHubState.nb).length : 0);
     const clinCount = d.casesList.length + d.cnQuizReady + d.labCount;
 
     const nbLabel = quizHubState.nb ? nbById(quizHubState.nb)?.name : 'tutte le materie';

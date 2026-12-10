@@ -7467,3 +7467,77 @@ img.nb-img.img-c { margin-left: auto; margin-right: auto; }
 .pdf-ocr-bar { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; max-width: calc(100% - 24px); padding: 8px 12px; border: 1px solid var(--line); border-radius: 14px; background: color-mix(in srgb, var(--surface) 94%, transparent); box-shadow: var(--shadow); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); font-size: 0.9rem; }
 .pdf-ocr-bar[hidden] { display: none; }
 .pob-t { font-weight: 600; }
+
+/* =====================================================================
+   v4.68: Vie nervose (08-vie.js)
+   ===================================================================== */
+.via-filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.via-filters .search { flex: 1 1 220px; min-width: 0; }
+.via-sep { display: inline-block; width: 1px; align-self: stretch; background: var(--line); margin: 0 4px; }
+.via-list { margin-top: 10px; }
+.via-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 10px 12px; }
+.via-main { min-width: 0; display: grid; gap: 2px; }
+.via-t { font-weight: 650; color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
+.via-t:hover { color: var(--accent); }
+.via-st { white-space: nowrap; }
+.via-st.new { background: var(--accent-soft); color: var(--accent); }
+.via-st.due { background: var(--warn-soft); color: var(--warn); }
+.via-st.ok { background: var(--good-soft); color: var(--good); }
+.via-crumb { margin: 0 0 2px; }
+.via-crumb a { color: var(--accent); text-decoration: none; }
+.via-card { display: grid; gap: 10px; }
+.via-f { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 12px 16px; }
+.via-f p { margin: 4px 0 0; }
+.via-lab { margin: 0; font-size: 0.78rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--accent); }
+.via-ul { margin: 6px 0 0; padding-left: 20px; }
+.via-ul li { margin: 3px 0; }
+.via-f-fonti { border-style: dashed; }
+.via-secs a { color: var(--accent); }
+/* percorso verticale a frecce */
+.vpath { list-style: none; margin: 10px 0 0; padding: 0; display: grid; justify-items: start; }
+.vp-step { display: grid; grid-template-columns: minmax(0, 520px) auto; gap: 10px; align-items: center; width: 100%; }
+.vp-box { display: block; text-align: left; font: inherit; color: var(--text); padding: 8px 12px; border-radius: var(--r-md); border: 1px solid var(--line); background: var(--surface-2); line-height: 1.35; overflow-wrap: anywhere; }
+.vp-n .vp-box { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.vp-r .vp-box { border-style: dashed; }
+.vp-e .vp-box { border-color: var(--good); background: var(--good-soft); font-weight: 600; }
+.vp-x .vp-box { border-color: var(--warn); background: var(--warn-soft); font-weight: 650; }
+.vp-num { color: var(--accent); }
+.vp-xi { color: var(--warn); }
+.vp-lvl { font-size: 0.75rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; }
+.vp-arrow { display: flex; align-items: center; gap: 8px; padding: 2px 0 2px 18px; min-height: 26px; }
+.vp-ar { font-size: 1.25rem; line-height: 1; color: var(--muted); }
+.vp-alab { font: inherit; font-size: 0.85rem; font-style: italic; color: var(--muted); background: none; border: 0; padding: 0; text-align: left; }
+/* percorso da scoprire */
+.vp-q { cursor: pointer; width: 100%; }
+.vp-q .vp-ans { display: none; }
+.vp-q .vp-ph { color: var(--muted); font-weight: 700; letter-spacing: 0.1em; }
+.vp-q.open .vp-ans { display: inline; }
+.vp-q.open .vp-ph { display: none; }
+.vp-hid .vp-box.vp-q { min-height: 38px; }
+button.vp-alab.vp-q { width: auto; border: 1px dashed var(--line); border-radius: 999px; padding: 1px 10px; }
+.vp-q:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* allenamento */
+.via-in { width: 100%; margin-top: 8px; resize: vertical; }
+.via-ans { margin-top: 8px; padding: 8px 12px; border-left: 3px solid var(--accent); background: var(--surface-2); border-radius: 0 var(--r-md) var(--r-md) 0; }
+.via-acts { margin-top: 8px; }
+.via-grade { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.via-g.on.ok { background: var(--good); border-color: var(--good); color: #04131f; }
+.via-g.on.mid { background: var(--warn); border-color: var(--warn); color: #1a1200; }
+.via-g.on.ko { background: var(--danger); border-color: var(--danger); color: #fff; }
+.via-tr.g-ok { border-color: var(--good); }
+.via-tr.g-mid { border-color: var(--warn); }
+.via-tr.g-ko { border-color: var(--danger); }
+.via-foot { display: flex; gap: 10px; align-items: center; justify-content: flex-end; flex-wrap: wrap; margin: 14px 0 30px; }
+.via-foot .hint { margin: 0 auto 0 0; }
+@media (max-width: 600px) {
+  .via-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .via-row .inline { grid-column: 1 / -1; }
+  .vp-step { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .vp-lvl { padding-left: 12px; }
+  .via-f { padding: 10px 12px; }
+}
+@media print {
+  .via-acts, .via-foot, .via-in { display: none !important; }
+  .via-f { break-inside: avoid; }
+}
+.via-f-tappe .via-ul { list-style: none; padding-left: 0; }
