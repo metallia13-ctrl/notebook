@@ -3994,11 +3994,65 @@ async function planToggle(key, id, onDone) {
    { type: 'nb-exam-pack', v: 1, title, root,
      items: [{ id, title, path: [cartelle], md, tags, outline: { open, points },
                examq, alt: [formulazioni], cards: [{ f, b, tags }],
-               htmls: [{ id, name, file, html }] }] }
+               htmls: [{ id, name, file, html }],
+               patches: [{ id, at: 'top' | 'section' | 'quote', sec, key, md, check }] }] }
+   v4.69: un pacchetto può portare delle aggiunte (patches). Se la sezione
+   è ancora come è arrivata, viene sostituita col testo nuovo; se l’hai
+   modificata (cloze, evidenziazioni, note), le parti nuove si inseriscono
+   al loro posto e tutto il resto resta com’è. Ogni aggiunta entra una volta sola.
    ===================================================================== */
 const PACK_TYPE = 'nb-exam-pack';
 const eqNormQ = t => foldAccents(String(t || '')).replace(/[^a-z0-9]+/g, ' ').trim();
 // impronta del testo arrivato col pacchetto: serve a capire se poi l’hai modificato (senza tenerne una copia)
+// dove va un’aggiunta: 'top' prima del primo titolo, 'section' in fondo alla parte “## N.”,
+// 'quote' in fondo al riquadro che comincia con key (es. "> **Clinica**"); se non lo trovo, in fondo
+function applyPackPatch(md, p) {
+  const L = String(md || '').replace(/\r\n/g, '\n').split('\n');
+  const block = String(p.md || '').trim().split('\n');
+  const isH = l => /^#{1,2}\s/.test(l);
+  let at = -1, inQuote = false;
+  if (p.at === 'top') { at = L.findIndex(isH); if (at < 0) at = L.length; }
+  else if (p.at === 'section') {
+    const re = new RegExp(`^##\\s+${String(p.sec || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.(\\s|$)`);
+    const h = L.findIndex(l => re.test(l));
+    if (h >= 0) { let j = h + 1; while (j < L.length && !isH(L[j])) j++; at = j; }
+  } else if (p.at === 'quote' && p.key) {
+    const h = L.findIndex(l => l.startsWith(p.key));
+    if (h >= 0) { let j = h + 1; while (j < L.length && L[j].startsWith('>')) j++; at = j; inQuote = true; }
+  }
+  if (at < 0) at = L.length;
+  let a = at;
+  while (a > 0 && !L[a - 1].trim()) a--;
+  const before = L.slice(0, a), after = L.slice(at);
+  while (after.length && !after[0].trim()) after.shift();
+  const out = inQuote ? [...before, ...block] : [...before, ...(before.length ? [''] : []), ...block];
+  if (after.length) out.push('', ...after);
+  return out.join('\n');
+}
+// la scrittura a mano in Leggi è agganciata ai blocchi per posizione: se il testo cambia,
+// sposto ogni tratto sullo stesso blocco di prima (i blocchi uguali si riconoscono dal contenuto)
+function remapInkBlocks(sec, oldMd, newMd) {
+  const strokes = sec.ink && Array.isArray(sec.ink.strokes) ? sec.ink.strokes : null;
+  if (!strokes || !strokes.length || oldMd === newMd) return;
+  const sig = md => {
+    const t = document.createElement('div');
+    t.innerHTML = renderMd(md);
+    return [...t.children].filter(el => el.tagName.toLowerCase() !== 'svg').map(el => `${el.tagName}|${el.textContent.replace(/\s+/g, ' ').trim().slice(0, 200)}`);
+  };
+  const A = sig(oldMd), B = sig(newMd), n = A.length, m = B.length;
+  if (!n || !m) return;
+  const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const map = new Array(n).fill(-1);
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (A[i] === B[j]) { map[i] = j; i++; j++; } else if (L[i + 1][j] >= L[i][j + 1]) i++; else j++;
+  }
+  let lastO = -1, lastN = -1;
+  for (let k = 0; k < n; k++) { if (map[k] >= 0) { lastO = k; lastN = map[k]; } else map[k] = Math.min(m - 1, lastN + (k - lastO)); }
+  strokes.forEach(st => { if (Number.isInteger(st.b) && st.b >= 0 && st.b < n) st.b = map[st.b]; });
+}
+const packPatchesOf = it => (Array.isArray(it.patches) ? it.patches : []).filter(p => p && p.id && String(p.md || '').trim());
 const packHash = t => { const s = String(t || ''); let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return `${(h >>> 0).toString(36)}:${s.length}`; };
 function choosePackFile() {
   return new Promise(resolve => {
@@ -4049,12 +4103,14 @@ function eqPackSheet(key, pack) {
     const nCards = items.reduce((a, it) => a + (it.cards || []).length, 0);
     const nMaps = items.reduce((a, it) => a + (it.htmls || []).length, 0);
     const nOl = items.filter(it => it.outline).length;
+    const nPatch = items.reduce((a, it) => a + packPatchesOf(it).length, 0);
     const fixedNb = nbById(key);
     const nbs = state.notebooks.slice().sort((a, b) => String(a.name).localeCompare(String(b.name), 'it'));
     const opt = (x, cur) => `<option value="${x.id}" ${cur === x ? 'selected' : ''}>${esc(x.q.length > 90 ? `${x.q.slice(0, 88)}…` : x.q)}</option>`;
     const sh = openSheet(`
       <h2>Importa il pacchetto d’esame</h2>
-      <p class="sheet-sub">${esc(pack.title || 'Pacchetto')}: ${nSec} sezioni, ${nOl} scalette, ${nCards} flashcard, ${nMaps} schemi HTML.</p>
+      <p class="sheet-sub">${esc(pack.title || 'Pacchetto')}: ${[[nSec, 'sezioni'], [nOl, 'scalette'], [nCards, 'flashcard'], [nMaps, 'schemi HTML'], [nPatch, 'aggiunte']].filter(([n], i) => n || i === 0).map(([n, w]) => `${n} ${w}`).join(', ')}.</p>
+      ${pack.update ? `<p class="hint"><b>È un aggiornamento.</b> Le sezioni che non hai toccato vengono sostituite con la versione nuova. In quelle che hai modificato (cloze, evidenziazioni, note) aggiungo solo le parti nuove, al loro posto: il tuo lavoro resta com’è.${pack.note ? ` ${esc(pack.note)}` : ''}</p>` : ''}
       ${fixedNb ? `<p class="hint">Va nel notebook <b>${esc(fixedNb.name)}</b>, nella cartella “${esc(pack.root || 'Pacchetto d’esame')}”.</p>`
         : `<label class="field"><span>In quale notebook?</span><select class="input" id="pkNb">${nbs.map(n => `<option value="${n.id}">${esc(n.name)}</option>`).join('')}</select></label>`}
       <div class="eq-rs-opts">
@@ -4093,7 +4149,9 @@ function eqPackSheet(key, pack) {
       try {
         const r = await eqApplyPack(nbId, pack, items, matches, opts, t => { msg.textContent = t; });
         sh.close(true);
-        toast(`Fatto: ${r.secNew} sezioni nuove${r.secUpd ? `, ${r.secUpd} aggiornate` : ''}, ${r.cards} flashcard, ${r.maps} schemi, ${r.ol} scalette, ${r.linked} domande collegate`);
+        toast(pack.update
+          ? `Fatto: ${r.secUpd} sezioni aggiornate${r.secPatch ? `, ${r.secPatch} con le tue modifiche conservate` : ''}${r.secNew ? `, ${r.secNew} nuove` : ''}${r.secSame ? `, ${r.secSame} erano già aggiornate` : ''}`
+          : `Fatto: ${r.secNew} sezioni nuove${r.secUpd ? `, ${r.secUpd} aggiornate` : ''}${r.secPatch ? `, ${r.secPatch} con le aggiunte` : ''}, ${r.cards} flashcard, ${r.maps} schemi, ${r.ol} scalette, ${r.linked} domande collegate`);
       } catch (err) {
         msg.textContent = err.message || 'Importazione non riuscita';
         busy = false;
@@ -4104,7 +4162,7 @@ function eqPackSheet(key, pack) {
 }
 async function eqApplyPack(nbId, pack, items, matches, opts, progress = () => {}) {
   const job = { nbId, groupId: null };
-  const r = { secNew: 0, secUpd: 0, cards: 0, maps: 0, ol: 0, linked: 0 };
+  const r = { secNew: 0, secUpd: 0, secPatch: 0, secSame: 0, cards: 0, maps: 0, ol: 0, linked: 0 };
   const now = Date.now();
   const olOf = it => (it.outline && (String(it.outline.open || '').trim() || (it.outline.points || []).length) ? { open: String(it.outline.open || '').trim(), points: (it.outline.points || []).map(String).filter(Boolean).slice(0, 12), t: now } : null);
   const bySec = new Map();
@@ -4126,13 +4184,32 @@ async function eqApplyPack(nbId, pack, items, matches, opts, progress = () => {}
       sec.packId = it.id;
       if (Array.isArray(it.tags) && it.tags.length) sec.tags = parseTags(it.tags.join(','));
       fromPack = !!sec.md;
+      if (fromPack && packPatchesOf(it).length) sec.packPatches = packPatchesOf(it).map(p => p.id);
       r.secNew++;
     } else if (wantMd && sec.md !== md && (!String(sec.md || '').trim() || packHash(sec.md) === sec.packHash)) {
       // aggiorno solo se il testo è ancora quello arrivato col pacchetto (non l’hai toccato)
+      remapInkBlocks(sec, sec.md, md);
       sec.md = md;
       fromPack = true;
+      if (packPatchesOf(it).length) sec.packPatches = [...new Set([...(sec.packPatches || []), ...packPatchesOf(it).map(p => p.id)])];
       r.secUpd++;
-    }
+    } else if (opts.secs && packPatchesOf(it).length) {
+      // l’hai modificata: aggiungo solo le parti nuove, al loro posto, e lascio il resto com’è
+      const done = new Set(sec.packPatches || []);
+      const todo = packPatchesOf(it).filter(p => !done.has(p.id));
+      let n = 0;
+      for (const p of todo) {
+        if (!String(sec.md || '').includes(String(p.check || p.md).trim())) {
+          const nm = applyPackPatch(sec.md, p);
+          remapInkBlocks(sec, sec.md, nm);
+          sec.md = nm;
+          n++;
+        }
+        done.add(p.id);
+      }
+      sec.packPatches = [...done];
+      if (n) r.secPatch++; else r.secSame++;
+    } else if (wantMd && sec.md === md) r.secSame++;
     if (ol && (!outlineOf(sec) || opts.olOver)) sec.outline = { ...ol };
     if (wantMaps) {
       for (const h of it.htmls) {

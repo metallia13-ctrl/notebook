@@ -1610,6 +1610,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.69", title: "Pacchetti d’esame che aggiornano le sezioni", html: `      <ul>
+        <li><strong>Aggiornare le sezioni già importate</strong>: reimportando un pacchetto d’esame più nuovo, le sezioni che non hai toccato vengono sostituite con la versione nuova.</li>
+        <li><strong>Il tuo lavoro resta</strong>: nelle sezioni che hai modificato (cloze, evidenziazioni, note) entrano solo le parti nuove, ognuna al suo posto (in cima, in fondo a una parte numerata o dentro il riquadro Clinica). Il resto non cambia.</li>
+        <li>Ogni aggiunta entra una volta sola: puoi reimportare lo stesso file senza doppioni. Alla fine vedi quante sezioni sono state aggiornate e in quante sono state conservate le tue modifiche.</li>
+      </ul>` },
   { v: "4.68", title: "Vie nervose: schede da completare in Allenamento", html: `      <ul>
         <li><strong>Vie nervose</strong> (in 🎯 Allenamento, scheda <em>Richiamo &amp; Orale</em>, e in Altro): una scheda per ogni via con tipologia, sensibilità o funzione, recettori, neuroni e sinapsi, le tappe dei neuroni, il <strong>percorso a frecce dall’alto in basso</strong>, dove si incrocia, somatotopia, arrivo, particolarità e lesioni.</li>
         <li><strong>Completa la scheda</strong>: le caselle sono vuote, scrivi a memoria (o a voce), poi scopri e datti il voto (giusto, in parte, sbagliato). Nel percorso scopri una tappa alla volta; con “Aiuti” vedi i livelli e i numeri dei neuroni.</li>
