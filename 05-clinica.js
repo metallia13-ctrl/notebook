@@ -2961,7 +2961,13 @@ function eqSheet(x, preset = {}) {
         <label class="field"><span>Materia (notebook)</span><select class="input" id="eqNbS"><option value="">${r.subject ? esc(r.subject) : 'Nessuno'}</option>${nbs.map(n => `<option value="${n.id}" ${n.id === r.notebookId ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}</select></label>
         <label class="field"><span>Macro-categoria (parte del programma)</span><input class="input" id="eqCatI" value="${esc(r.cat || '')}" list="eqCatList" placeholder="Es. Tronco encefalico e nervi cranici"><datalist id="eqCatList">${catsAll.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
       </div>
-      <label class="field"><span>Tag</span><input class="input" id="eqTags" value="${esc((r.tags || []).join(', '))}" placeholder="Es. orale, scritto"></label>
+      <div class="grid2">
+        <label class="field"><span>Tag</span><input class="input" id="eqTags" value="${esc((r.tags || []).join(', '))}" placeholder="Es. orale, scritto"></label>
+        <label class="field"><span>Difficoltà (per il piano di studio)</span><select class="input" id="eqDiff">
+          <option value="">Automatica (dalla lunghezza della sezione)</option>
+          ${[1, 2, 3].map(d => `<option value="${d}" ${+r.diff === d ? 'selected' : ''}>${EQ_DIFF[d][0].toUpperCase() + EQ_DIFF[d].slice(1)}</option>`).join('')}
+        </select></label>
+      </div>
       <div class="field sec-combo" id="eqSecBox"><span class="lbl">Sezioni collegate</span><div class="tags" id="eqSecs"></div>
         <input type="search" class="input" id="eqSecQ" placeholder="＋ Collega una sezione: cerca per titolo o cartella…" aria-label="Cerca una sezione da collegare" autocomplete="off">
         <ul class="list pick-list sp-link-res sec-combo-res" id="eqSecRes" hidden></ul></div>
@@ -3044,6 +3050,8 @@ function eqSheet(x, preset = {}) {
         if (!q) { toast('Scrivi la domanda'); $('#eqQt', sh.el).focus(); return; }
         const keep = occ.filter(o => o.prof || o.year || o.date || o.src || o.text);
         Object.assign(r, { q, a: $('#eqAt', sh.el).value.trim(), notebookId: $('#eqNbS', sh.el).value || (r.subject ? '' : ''), cat: $('#eqCatI', sh.el).value.trim(), secIds, tags: parseTags($('#eqTags', sh.el).value), occ: keep.length ? keep : [{}] });
+        const dv = +$('#eqDiff', sh.el).value;
+        if (dv >= 1 && dv <= 3) r.diff = dv; else delete r.diff;
         await saveLink(r);
         toast(isNew ? 'Domanda aggiunta' : 'Domanda salvata');
         sh.close(true);
@@ -3798,7 +3806,17 @@ function viewExamPrep(key) {
           return;
         }
         const ol = e.target.closest('[data-prep-ol]');
-        if (ol) { const x = examQs().find(r => r.id === ol.dataset.prepOl); if (x && await outlineSheet(x)) { const y = window.scrollY; render(); window.scrollTo(0, y); } }
+        if (ol) { const x = examQs().find(r => r.id === ol.dataset.prepOl); if (x && await outlineSheet(x)) { const y = window.scrollY; render(); window.scrollTo(0, y); } return; }
+        const again = () => { const y = window.scrollY; render(); window.scrollTo(0, y); };
+        const sw = e.target.closest('[data-plan-swap]');
+        if (sw) { if (await planSwapFlow(key, list, sw.dataset.planSwap)) again(); return; }
+        const ad = e.target.closest('[data-plan-add]');
+        if (ad) { if (await planAddFlow(key, list, ad.dataset.planAdd)) again(); return; }
+        const pa = e.target.closest('[data-plan-act]');
+        if (pa) {
+          if (pa.dataset.planAct === 'pp') { if (await planPostponeFlow(key)) again(); }
+          else if (pa.dataset.planAct === 'pp-undo') { await planPostponeUndo(key); again(); }
+        }
       });
       pl.addEventListener('change', e => {
         const c = e.target.closest('[data-plan-chk]');
@@ -3842,6 +3860,48 @@ function eqPrepBanner(nbId) {
 const PLAN_STEPS = [1, 3, 7, 14];
 const planLogOf = prep => (prep && prep.plan && prep.plan.log) || {};
 const planSel = { key: '', i: 0 };
+/* v4.71: difficoltà, argomenti simili, scelte tue e Rimanda
+   - difficoltà di ogni argomento: quella che scegli tu (✎ → Difficoltà) oppure stimata dalla
+     lunghezza delle sezioni collegate (le più corte facili, le più lunghe difficili); pesa sul carico
+   - i nuovi si distribuiscono in ordine di priorità ma pareggiando il carico: un giorno non riceve
+     due argomenti difficili se si può evitare, né due argomenti simili (es. vie spinotalamiche e
+     spinocerebellari, sindrome nefrosica e nefritica)
+   - prep.plan.pins { id: data } = argomenti che hai messo tu in un giorno; prep.plan.away { id: [date] }
+     = giorni in cui non deve tornare (l’hai sostituito); prep.plan.pp = Rimanda di oggi
+     { date, what: 'new' | 'all', how: 'day' | 'shift' } */
+const EQ_DIFF = { 1: 'facile', 2: 'media', 3: 'difficile' };
+const EQ_DIFF_W = { 1: 0.65, 2: 1, 3: 1.6 };
+const planPinsOf = prep => (prep && prep.plan && prep.plan.pins) || {};
+const planAwayOf = prep => (prep && prep.plan && prep.plan.away) || {};
+const planPpOf = prep => { const pp = prep && prep.plan && prep.plan.pp; return pp && pp.date === todayStr() ? pp : null; };
+const eqSizeOf = o => o.secs.reduce((a, s) => a + String(s.md || '').replace(/[#*_=>`|[\]()!-]+/g, ' ').split(/\s+/).filter(Boolean).length, 0);
+// la difficoltà di ogni argomento della lista: la tua, o stimata confrontando la lunghezza delle sezioni
+function eqDiffMap(list) {
+  const sizes = list.filter(o => o.secs.length).map(eqSizeOf).sort((a, b) => a - b);
+  const q = f => sizes.length ? sizes[Math.min(sizes.length - 1, Math.floor(f * sizes.length))] : 0;
+  const lo = q(0.33), hi = q(0.78);
+  const m = new Map();
+  list.forEach(o => {
+    const own = +o.x.diff;
+    if (own >= 1 && own <= 3) { m.set(o.x.id, { d: own, auto: false }); return; }
+    if (!o.secs.length || sizes.length < 4) { m.set(o.x.id, { d: 2, auto: true }); return; }
+    const sz = eqSizeOf(o);
+    m.set(o.x.id, { d: sz <= lo ? 1 : sz >= hi ? 3 : 2, auto: true });
+  });
+  return m;
+}
+const EQ_SIM_STOP = new Set(['il', 'lo', 'la', 'le', 'gli', 'un', 'una', 'del', 'dei', 'di', 'da', 'in', 'su', 'per', 'con', 'tra', 'fra', 'ed', 'e', 'o']);
+const eqSimWords = t => foldAccents(String(t || '')).replace(/[^a-z0-9]+/g, ' ').split(' ').filter(w => w.length >= 3 && !EQ_STOP.has(w) && !EQ_SIM_STOP.has(w));
+// due argomenti si confondono facilmente se metà delle parole coincidono (anche solo nelle prime 5 lettere:
+// spinotalamiche / spinocerebellari, o al plurale: via / vie); per sindrome nefrosica / nefritica basta “sindrome”
+function eqSimilar(a, b) {
+  const A = eqSimWords(a), B = eqSimWords(b);
+  if (!A.length || !B.length) return false;
+  // stessa parola, singolare/plurale (via/vie, nervo/nervi) o stesse prime 5 lettere
+  const same = (x, y) => x === y || (x.length === y.length && x.length >= 3 && x.slice(0, -1) === y.slice(0, -1)) || (x.length >= 5 && y.length >= 5 && x.slice(0, 5) === y.slice(0, 5));
+  const hit = A.filter(x => B.some(y => same(x, y))).length;
+  return hit / Math.min(A.length, B.length) >= 0.5;
+}
 function eqStudyPlan(list, prep) {
   const date = prep?.date;
   if (!date) return null;
@@ -3852,8 +3912,16 @@ function eqStudyPlan(list, prep) {
   const studyN = days - simN;
   const eve = days >= 3;
   const log = planLogOf(prep);
+  const pins = planPinsOf(prep), away = planAwayOf(prep), pp = planPpOf(prep);
+  const diff = eqDiffMap(list);
+  const wOf = o => EQ_DIFF_W[(diff.get(o.x.id) || { d: 2 }).d];
   const plan = Array.from({ length: days }, (_, i) => ({ i, date: addDays(today, i), sim: i >= studyN, eve: eve && i === days - 1, items: [] }));
   const push = (i, it) => {
+    // Rimanda: i ripassi di oggi vanno a domani, oppure tutti i ripassi slittano di un giorno
+    if (pp && pp.what === 'all' && it.type === 'rev' && !it.done) {
+      if (pp.how === 'shift') i = Math.min(days - 1, i + 1);
+      else if (i === 0) i = Math.min(days - 1, 1);
+    }
     if (i < 0 || i >= days) return;
     if (plan[i].eve && !it.done && it.type !== 'ol') return;
     if (plan[i].items.some(o => o.o && it.o && o.o.x.id === it.o.x.id)) return;
@@ -3870,26 +3938,78 @@ function eqStudyPlan(list, prep) {
     }
   };
   const fresh = [], ready = [];
+  const newW = new Array(Math.max(1, studyN)).fill(0);
+  const newOn = Array.from({ length: Math.max(1, studyN) }, () => []);
+  const hardOn = new Array(Math.max(1, studyN)).fill(0);
   let newToday = 0;
   list.forEach(o => {
     const hist = [...new Set((log[o.x.id] || []).filter(d => d <= today))].sort();
     const past = hist.filter(d => d < today);
     if (hist.includes(today)) {
-      if (!past.length) newToday++;
+      if (!past.length) { newToday++; newW[0] += wOf(o); newOn[0].push(o); if ((diff.get(o.x.id) || {}).d === 3) hardOn[0]++; }
       push(0, { o, type: past.length ? 'rev' : 'new', done: true });
       chain(o, hist.length, 0);
     } else if (past.length) chain(o, past.length, dayDiff(today, past[past.length - 1]));
-    else if (o.r >= 0.7) ready.push(o);
+    else if (o.r >= 0.7 && !pins[o.x.id]) ready.push(o);
     else fresh.push(o);
   });
-  // gli argomenti nuovi, in ordine di priorità, divisi sui giorni di studio
-  const perDay = Math.max(1, Math.ceil((fresh.length + newToday) / Math.max(1, studyN)));
-  let day = 0, room = Math.max(0, perDay - newToday);
+  // --- gli argomenti nuovi: prima quelli che hai messo tu, poi gli altri pareggiando carico e somiglianze
+  const noNewToday = pp && pp.how === 'day';
+  const firstDay = noNewToday && studyN > 1 ? 1 : 0;
+  const okDay = (o, d) => d >= firstDay && d < studyN && !(away[o.x.id] || []).includes(plan[d].date);
+  const dayOf = new Map();
+  const place = (o, d) => { dayOf.set(o.x.id, d); newW[d] += wOf(o); newOn[d].push(o); if ((diff.get(o.x.id) || {}).d === 3) hardOn[d]++; };
+  const pinned = fresh.filter(o => pins[o.x.id]);
+  const free = fresh.filter(o => !pins[o.x.id]);
+  pinned.forEach(o => place(o, Math.max(firstDay, Math.min(studyN - 1, dayDiff(today, pins[o.x.id])))));
+  const studyAvail = Math.max(1, studyN - firstDay);
+  const totalW = fresh.reduce((a, o) => a + wOf(o), 0) + newW.reduce((a, v) => a + v, 0) - pinned.reduce((a, o) => a + wOf(o), 0);
+  const cap = Math.max(1, totalW / studyAvail);
+  const nHard = fresh.filter(o => (diff.get(o.x.id) || {}).d === 3).length;
+  const hardMax = Math.max(1, Math.ceil(nHard / studyAvail));
+  let ptr = firstDay;
+  const full = d => newW[d] >= cap * 0.95;
+  free.forEach(o => {
+    while (ptr < studyN - 1 && full(ptr)) ptr++;
+    const w = wOf(o), hard = (diff.get(o.x.id) || {}).d === 3;
+    const score = d => {
+      if (!okDay(o, d)) return Infinity;
+      let s = Math.abs(d - ptr) * 2 + newW[d] / cap;
+      if (newW[d] > 0 && newW[d] + w > cap * 1.2) s += 100;
+      if (newOn[d].some(x => eqSimilar(x.x.q, o.x.q))) s += 45;
+      if ((newOn[d - 1] || []).some(x => eqSimilar(x.x.q, o.x.q)) || (newOn[d + 1] || []).some(x => eqSimilar(x.x.q, o.x.q))) s += 3;
+      if (hard && hardOn[d] >= hardMax) s += 25;
+      return s;
+    };
+    let best = -1, bs = Infinity;
+    for (let d = ptr; d < Math.min(studyN, ptr + 4); d++) { const sc = score(d); if (sc < bs) { bs = sc; best = d; } }
+    if (bs >= 100 || best < 0) for (let d = firstDay; d < studyN; d++) { const sc = score(d); if (sc < bs) { bs = sc; best = d; } }
+    if (best < 0) best = Math.max(firstDay, Math.min(studyN - 1, ptr));
+    place(o, best);
+  });
+  // Rimanda “fai slittare tutto”: ogni nuovo un giorno più avanti; quelli che escono dall’ultimo giorno
+  // di studio si sistemano nei giorni meno carichi, lontano dagli argomenti simili
+  if (pp && pp.how === 'shift' && studyN > 1) {
+    const keep = fresh.filter(o => pins[o.x.id]);
+    newW.fill(0); hardOn.fill(0); newOn.forEach(a => a.splice(0));
+    list.forEach(o => { const h = log[o.x.id] || []; if (h.includes(today) && !h.some(d => d < today)) { newW[0] += wOf(o); newOn[0].push(o); } });
+    keep.forEach(o => place(o, dayOf.get(o.x.id)));
+    const over = [];
+    free.forEach(o => { const t = dayOf.get(o.x.id) + 1; if (t <= studyN - 1) place(o, t); else over.push(o); });
+    over.forEach(o => {
+      let best = studyN - 1, bs = Infinity;
+      for (let d = 1; d < studyN; d++) {
+        if (!okDay(o, d)) continue;
+        const sc = newW[d] / cap + (newOn[d].some(x => eqSimilar(x.x.q, o.x.q)) ? 45 : 0) + (studyN - 1 - d) * 0.35;
+        if (sc < bs) { bs = sc; best = d; }
+      }
+      place(o, best);
+    });
+  }
   fresh.forEach(o => {
-    while (room <= 0 && day < studyN - 1) { day++; room = perDay; }
-    push(day, { o, type: 'new' });
-    chain(o, 1, day);
-    room--;
+    const d = dayOf.get(o.x.id);
+    push(d, { o, type: 'new', pinned: !!pins[o.x.id] });
+    chain(o, 1, d);
   });
   // quelli che sai già: un ripasso veloce ciascuno, sparsi sui giorni di studio
   ready.forEach((o, k) => push(Math.min(studyN - 1, Math.floor(((k + 0.5) * studyN) / ready.length)), { o, type: 'rev' }));
@@ -3910,10 +4030,15 @@ function eqStudyPlan(list, prep) {
   plan.forEach(p => {
     const order = { sim: 0, new: 1, weak: 2, rev: 3, ol: 4 };
     p.items.sort((a, b) => (!!a.done === !!b.done ? 0 : a.done ? 1 : -1) || order[a.type] - order[b.type]);
-    p.load = p.items.reduce((a, it) => a + (it.type === 'new' ? 1 : it.type === 'sim' ? 1.5 : it.type === 'weak' ? 0.6 : it.type === 'ol' ? 0.15 : 0.3), 0);
+    p.items.forEach(it => { if (it.o) { const df = diff.get(it.o.x.id) || { d: 2, auto: true }; it.diff = df.d; it.diffAuto = df.auto; } });
+    // gli argomenti nuovi dello stesso giorno che si somigliano (succede solo se li metti tu)
+    const nw = p.items.filter(it => it.type === 'new');
+    nw.forEach(it => { const twin = nw.find(y => y !== it && eqSimilar(y.o.x.q, it.o.x.q)); if (twin) it.twin = twin.o.x.q; });
+    p.load = p.items.reduce((a, it) => a + (it.type === 'new' ? EQ_DIFF_W[it.diff || 2] : it.type === 'sim' ? 1.5 : it.type === 'weak' ? 0.6 : it.type === 'ol' ? 0.15 : 0.3 * EQ_DIFF_W[it.diff || 2]), 0);
   });
   const studied = list.filter(o => (log[o.x.id] || []).length).length;
-  return { days, simN, perDay, plan, studied, fresh: fresh.length, ready: ready.length };
+  const perDay = Math.max(1, Math.ceil((fresh.length + newToday) / Math.max(1, studyN)));
+  return { days, simN, studyN, perDay, plan, studied, fresh: fresh.length, ready: ready.length, pp };
 }
 const PLAN_KIND = { new: 'Da studiare', rev: 'Ripasso', weak: 'Punto debole', ol: 'Scaletta', sim: 'Simulazione' };
 function planDayLabel(d, i) {
@@ -3949,8 +4074,12 @@ function planHtml(key, pl) {
     const o = it.o, s = o.secs[0];
     return `<li class="plan-it t-${it.type} ${it.done ? 'done' : ''}">
       ${isToday ? `<label class="plan-chk"><input type="checkbox" data-plan-chk="${o.x.id}" ${it.done ? 'checked' : ''} aria-label="Fatto"></label>` : '<span class="plan-chk"></span>'}
-      <div class="plan-tx"><span class="plan-kind">${PLAN_KIND[it.type]}</span> ${s ? `<a href="#/sec/${s.id}/read">${esc(o.x.q)}</a>` : esc(o.x.q)} <span class="eq-n" title="Volte che è uscita">${eqFreq(o.x)}×</span></div>
+      <div class="plan-tx"><span class="plan-kind">${PLAN_KIND[it.type]}</span> ${s ? `<a href="#/sec/${s.id}/read">${esc(o.x.q)}</a>` : esc(o.x.q)} <span class="eq-n" title="Volte che è uscita">${eqFreq(o.x)}×</span>
+        ${it.diff && it.diff !== 2 ? `<span class="plan-diff d${it.diff}" title="${it.diffAuto ? 'Stimata dalla lunghezza delle sezioni: la cambi con ✎' : 'Scelta da te'}">${EQ_DIFF[it.diff]}</span>` : ''}
+        ${it.pinned ? '<span class="plan-pin" title="L’hai messo tu in questo giorno">📌</span>' : ''}
+        ${it.twin ? `<span class="plan-twin" title="Argomenti simili nello stesso giorno si confondono facilmente">⚠ simile a “${esc(it.twin.length > 40 ? it.twin.slice(0, 39) + '…' : it.twin)}”</span>` : ''}</div>
       <div class="plan-acts">
+        ${it.type === 'new' && !it.done ? `<button class="btn sm ghost" type="button" data-plan-swap="${o.x.id}" title="Metti un altro argomento al suo posto o spostalo a un altro giorno">↔ Cambia</button>` : ''}
         ${it.type === 'ol' || it.type === 'rev' ? `<button class="btn sm ${outlineOf(o.x) ? '' : 'ghost'}" type="button" data-prep-ol="${o.x.id}">Scaletta</button><a class="btn sm ghost" href="#/scaletta/eq/${o.x.id}" title="Ripeti a voce seguendo solo la scaletta">▶ Ripeti</a>` : ''}
         ${it.type !== 'ol' ? `<a class="btn sm ghost" href="#/viva/examq/${o.x.id}">Interrogami</a>` : ''}
       </div></li>`;
@@ -3960,15 +4089,170 @@ function planHtml(key, pl) {
     : 'Prima gli argomenti nuovi (leggi la sezione, poi “Interrogami”), poi i ripassi: bastano la scaletta a voce e qualche flashcard.';
   return `<section class="plan" aria-label="Piano fino all’esame">
     <div class="plan-head"><h2>Piano fino all’esame</h2>
-      <p class="hint">${pl.fresh} da studiare la prima volta (circa ${pl.perDay} al giorno), ${pl.ready} già pronti da ripassare${pl.simN ? `, ${pl.simN} ${pl.simN === 1 ? 'giorno' : 'giorni'} di simulazione` : ''}. Spunta quello che fai oggi: il resto del piano si sistema da solo.</p></div>
+      <div class="inline plan-head-acts">
+        ${pl.pp ? `<span class="plan-pp">⏭ Oggi rimandato: ${pl.pp.what === 'all' ? 'nuovi e ripassi' : 'solo i nuovi'}, ${pl.pp.how === 'shift' ? 'tutto il piano slitta di un giorno' : 'solo quelli di oggi'}</span><button class="btn sm ghost" type="button" data-plan-act="pp-undo">Annulla</button>`
+          : '<button class="btn sm" type="button" data-plan-act="pp" title="Oggi non ce la fai? Sposta gli argomenti di oggi (o tutto il piano) più avanti">⏭ Rimanda</button>'}
+      </div>
+      <p class="hint">${pl.fresh} da studiare la prima volta (circa ${pl.perDay} al giorno), ${pl.ready} già pronti da ripassare${pl.simN ? `, ${pl.simN} ${pl.simN === 1 ? 'giorno' : 'giorni'} di simulazione` : ''}. Ogni giorno mescola argomenti facili e difficili e tiene lontani quelli simili; con <b>↔ Cambia</b> scegli tu. Spunta quello che fai oggi: il resto del piano si sistema da solo.</p></div>
     <div class="plan-strip">${strip}</div>
     <div class="plan-sel">
       <p class="plan-title"><b>${esc(sel.i === 0 ? `Oggi, ${planLongLabel(sel.date)}` : sel.i === 1 ? `Domani, ${planLongLabel(sel.date)}` : planLongLabel(sel.date))}</b> <span class="muted-inline">${sel.items.length ? (isToday ? `${todo} da fare${sel.items.length - todo ? `, ${sel.items.length - todo} fatti` : ''}` : `${sel.items.length} ${sel.items.length === 1 ? 'cosa' : 'cose'}`) : 'niente in programma'}</span></p>
       <p class="hint plan-tip">${tip}</p>
       ${sel.items.length ? `<ol class="plan-list">${sel.items.map(item).join('')}</ol>` : ''}
+      ${!sel.sim && !sel.eve && sel.i < (pl.studyN || pl.plan.length) ? `<button class="btn sm ghost plan-add" type="button" data-plan-add="${sel.date}">＋ Aggiungi un argomento a questo giorno</button>` : ''}
       ${!isToday && sel.items.length ? '<p class="hint">Le caselle si spuntano solo nel giorno stesso: se fai qualcosa in anticipo, spuntala da “Oggi” quando arriva, o segnala con “Interrogami”.</p>' : ''}
     </div>
   </section>`;
+}
+/* ---------- v4.71: scegliere tu gli argomenti del giorno e Rimanda ---------- */
+async function planSave(key, fn) {
+  const rec = eqPrepOf(key);
+  if (!rec) return false;
+  rec.plan = rec.plan || {};
+  fn(rec.plan);
+  await saveLink(rec);
+  return true;
+}
+// scegli un argomento ancora da studiare (per prendere il posto di un altro o per aggiungerlo a un giorno)
+function planPickSheet(key, list, { title, sub, dayDate, exclude = new Set() }) {
+  return new Promise(resolve => {
+    const prep = eqPrepOf(key);
+    const pl = eqStudyPlan(list, prep);
+    const dayIdx = pl ? pl.plan.findIndex(p => p.date === dayDate) : -1;
+    const onDay = dayIdx >= 0 ? pl.plan[dayIdx].items.filter(it => it.type === 'new').map(it => it.o) : [];
+    const whenOf = new Map();
+    if (pl) pl.plan.forEach(p => p.items.forEach(it => { if (it.type === 'new' && it.o && !whenOf.has(it.o.x.id)) whenOf.set(it.o.x.id, p); }));
+    const log = planLogOf(prep);
+    const diff = eqDiffMap(list);
+    const cands = list.filter(o => !exclude.has(o.x.id) && !(log[o.x.id] || []).length && !onDay.some(x => x.x.id === o.x.id));
+    const sh = openSheet(`
+      <h2>${esc(title)}</h2>
+      ${sub ? `<p class="sheet-sub">${esc(sub)}</p>` : ''}
+      <input type="search" class="input search" id="ppQ" placeholder="Cerca un argomento…" aria-label="Cerca un argomento">
+      <ul class="list pick-list" id="ppList"></ul>
+      <div class="modal-actions"><button class="btn ghost" type="button" data-ppk="no">Annulla</button></div>`, { label: title, onClose: v => resolve(v || null) });
+    const draw = () => {
+      const q = $('#ppQ', sh.el).value;
+      const rows = cands.filter(o => matchTokens(`${o.x.q} ${eqCat(o.x)}`, q)).slice(0, 120);
+      $('#ppList', sh.el).innerHTML = rows.map(o => {
+        const d = (diff.get(o.x.id) || { d: 2 }).d;
+        const twin = onDay.find(x => eqSimilar(x.x.q, o.x.q));
+        const w = whenOf.get(o.x.id);
+        const sub2 = [EQ_DIFF[d], w ? `nel piano: ${w.i === 0 ? 'oggi' : w.i === 1 ? 'domani' : planLongLabel(w.date)}` : o.r >= 0.7 ? 'già pronto' : '', eqCat(o.x) !== 'Senza categoria' ? eqCat(o.x) : ''].filter(Boolean).join(' · ');
+        return `<li><button type="button" class="row" data-ppk="${o.x.id}"><span class="row-main"><span class="row-title">${esc(o.x.q)}</span><span class="row-sub">${esc(sub2)}${twin ? ` · <b class="warn-inline">⚠ simile a “${esc(twin.x.q)}”, che è già in questo giorno</b>` : ''}</span></span></button></li>`;
+      }).join('') || '<li class="hint">Nessun argomento trovato.</li>';
+    };
+    draw();
+    $('#ppQ', sh.el).addEventListener('input', draw);
+    sh.el.addEventListener('click', e => {
+      const b = e.target.closest('[data-ppk]');
+      if (!b) return;
+      sh.close(b.dataset.ppk === 'no' ? null : b.dataset.ppk);
+    });
+  });
+}
+async function planSwapFlow(key, list, id) {
+  const prep = eqPrepOf(key);
+  const pl = eqStudyPlan(list, prep);
+  const day = pl && pl.plan.find(p => p.items.some(it => it.type === 'new' && it.o && it.o.x.id === id));
+  const o = list.find(y => y.x.id === id);
+  if (!day || !o) return false;
+  const pinned = !!planPinsOf(prep)[id];
+  const k = await actionSheet(`“${o.x.q}”`, [
+    { key: 'swap', label: `↔ Metti un altro argomento al suo posto (${day.i === 0 ? 'oggi' : planLongLabel(day.date)})` },
+    { key: 'move', label: '📅 Spostalo a un altro giorno' },
+    ...(pinned ? [{ key: 'free', label: 'Lascia decidere all’app il giorno' }] : [])
+  ]);
+  if (!k) return false;
+  if (k === 'swap') {
+    const other = await planPickSheet(key, list, { title: 'Al suo posto…', sub: `${day.i === 0 ? 'Oggi' : planLongLabel(day.date)}: scegli l’argomento da studiare invece di “${o.x.q}”. Quello tolto andrà in un altro giorno.`, dayDate: day.date, exclude: new Set([id]) });
+    if (!other) return false;
+    await planSave(key, pl2 => {
+      pl2.pins = { ...(pl2.pins || {}), [other]: day.date };
+      if (pl2.pins[id] === day.date) delete pl2.pins[id];
+      const aw = { ...(pl2.away || {}) };
+      aw[id] = [...new Set([...(aw[id] || []), day.date])];
+      pl2.away = aw;
+    });
+    toast('Fatto: il piano si è sistemato intorno alla tua scelta');
+    return true;
+  }
+  if (k === 'move') {
+    const opts = pl.plan.filter(p => !p.sim && !p.eve && p.date !== day.date).map(p => {
+      const n = p.items.filter(it => it.type === 'new').length;
+      const twin = p.items.find(it => it.type === 'new' && eqSimilar(it.o.x.q, o.x.q));
+      return { key: p.date, label: `${p.i === 0 ? 'Oggi' : p.i === 1 ? 'Domani' : planLongLabel(p.date)} · ${n} ${n === 1 ? 'nuovo' : 'nuovi'}${twin ? ` · ⚠ c’è “${twin.o.x.q}”` : ''}` };
+    });
+    const to = await actionSheet('In quale giorno?', opts);
+    if (!to) return false;
+    await planSave(key, pl2 => {
+      pl2.pins = { ...(pl2.pins || {}), [id]: to };
+      if (pl2.away && pl2.away[id]) { pl2.away = { ...pl2.away, [id]: pl2.away[id].filter(d => d !== to) }; }
+    });
+    toast('Spostato');
+    return true;
+  }
+  if (k === 'free') {
+    await planSave(key, pl2 => { const p2 = { ...(pl2.pins || {}) }; delete p2[id]; pl2.pins = p2; });
+    return true;
+  }
+  return false;
+}
+async function planAddFlow(key, list, dayDate) {
+  const other = await planPickSheet(key, list, { title: 'Aggiungi a questo giorno', sub: `${dayDate === todayStr() ? 'Oggi' : planLongLabel(dayDate)}: l’argomento che scegli si studia questo giorno.`, dayDate });
+  if (!other) return false;
+  await planSave(key, pl2 => {
+    pl2.pins = { ...(pl2.pins || {}), [other]: dayDate };
+    if (pl2.away && pl2.away[other]) pl2.away = { ...pl2.away, [other]: pl2.away[other].filter(d => d !== dayDate) };
+  });
+  toast('Aggiunto');
+  return true;
+}
+// Rimanda, come in StudyHub: cosa (solo i nuovi o anche i ripassi) e come (solo oggi o tutto il piano)
+function planPostponeFlow(key) {
+  return new Promise(resolve => {
+    const sh = openSheet(`
+      <h2>⏭ Rimanda</h2>
+      <p class="sheet-sub">Oggi non ce la fai? Scegli cosa spostare: la data dell’esame non cambia.</p>
+      <fieldset class="pp-set"><legend>Cosa</legend>
+        <label class="check"><input type="radio" name="ppWhat" value="new" checked><span><b>Solo gli argomenti nuovi</b><br><small class="muted-inline">i ripassi di oggi restano</small></span></label>
+        <label class="check"><input type="radio" name="ppWhat" value="all"><span><b>Nuovi e ripassi</b></span></label>
+      </fieldset>
+      <fieldset class="pp-set"><legend>Come</legend>
+        <label class="check"><input type="radio" name="ppHow" value="day" checked><span><b>Solo quelli di oggi</b><br><small class="muted-inline">si distribuiscono nei prossimi giorni, il resto del piano non cambia</small></span></label>
+        <label class="check"><input type="radio" name="ppHow" value="shift"><span><b>Fai slittare tutto di un giorno</b><br><small class="muted-inline">ogni giorno passa al successivo; quello che non ci sta più prima delle simulazioni va nei giorni meno pieni</small></span></label>
+      </fieldset>
+      <div class="modal-actions">
+        <button class="btn ghost" type="button" data-ppx="no">Annulla</button>
+        <button class="btn primary" type="button" data-ppx="ok">Rimanda</button>
+      </div>`, { label: 'Rimanda', onClose: v => resolve(!!v) });
+    sh.el.addEventListener('click', async e => {
+      const b = e.target.closest('[data-ppx]');
+      if (!b) return;
+      if (b.dataset.ppx === 'no') { sh.close(false); return; }
+      const what = $('input[name="ppWhat"]:checked', sh.el).value;
+      const how = $('input[name="ppHow"]:checked', sh.el).value;
+      const today = todayStr();
+      await planSave(key, pl2 => {
+        // gli argomenti che avevi messo tu: quelli di oggi vanno a domani; con “slitta” tutti avanti di un giorno
+        const pins = { ...(pl2.pins || {}) };
+        Object.keys(pins).forEach(id => { if (how === 'shift' ? pins[id] >= today : pins[id] === today) pins[id] = addDays(pins[id], 1); });
+        pl2.pinsBefore = pl2.pins || {};
+        pl2.pins = pins;
+        pl2.pp = { date: today, what, how };
+      });
+      toast(how === 'shift' ? 'Rimandato: il piano slitta di un giorno' : 'Rimandato: quello di oggi va nei prossimi giorni');
+      sh.close(true);
+    });
+  });
+}
+async function planPostponeUndo(key) {
+  await planSave(key, pl2 => {
+    if (pl2.pp && pl2.pp.date === todayStr() && pl2.pinsBefore) pl2.pins = pl2.pinsBefore;
+    delete pl2.pinsBefore;
+    delete pl2.pp;
+  });
+  toast('Rimando annullato');
 }
 async function planToggle(key, id, onDone) {
   const rec = eqPrepOf(key);

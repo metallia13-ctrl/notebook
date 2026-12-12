@@ -1610,6 +1610,17 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.71", title: "Piano d’esame: carico equilibrato, argomenti scelti da te e Rimanda", html: `      <ul>
+        <li><strong>Giorni più equilibrati</strong>: ogni argomento ha una difficoltà (facile, media, difficile), stimata dalla lunghezza delle sezioni collegate oppure scelta da te (✎ → <em>Difficoltà</em>). Il piano pareggia il carico dei giorni e, quando può, non mette due argomenti difficili nello stesso giorno.</li>
+        <li><strong>Argomenti simili in giorni diversi</strong>: quelli che si confondono facilmente (vie spinotalamiche e spinocerebellari, sindrome nefrosica e nefritica, nervo facciale e nervo vago…) finiscono in giorni diversi. Se uno lo metti tu accanto a uno simile, compare “⚠ simile a…”.</li>
+        <li><strong>↔ Cambia</strong> su ogni argomento da studiare: <em>metti un altro argomento al suo posto</em> (quello tolto va in un altro giorno e non torna lì) oppure <em>spostalo a un altro giorno</em>. In fondo a ogni giorno c’è <em>＋ Aggiungi un argomento</em>. Le tue scelte restano (📌) e il resto del piano si sistema intorno.</li>
+        <li><strong>⏭ Rimanda</strong>, come in StudyHub: scegli se rimandare <em>solo gli argomenti nuovi</em> o <em>anche i ripassi</em>, e se spostare <em>solo quelli di oggi</em> (si distribuiscono nei prossimi giorni) o <em>far slittare tutto il piano di un giorno</em>. La data dell’esame non cambia, e si può annullare.</li>
+      </ul>` },
+  { v: "4.70", title: "PDF: toccando un’evidenziazione si riapre la sua scheda", html: `      <ul>
+        <li><strong>Evidenziazioni e sottolineature di nuovo modificabili con la S Pen</strong>: sulle pagine con testo (anche quelle passate con l’OCR) il tocco della penna su un’evidenziazione veniva preso come l’inizio di una selezione, e se lo tenevi un attimo selezionava la parola invece di aprire la scheda per cambiare colore, tipo e nota. Ora il tocco fermo su un’annotazione apre sempre la sua scheda, con la penna, il dito o il mouse.</li>
+        <li>Funziona anche con <em>Evidenzia</em>, <em>Sottolinea</em> e <em>Barra</em> attivi, non solo con <em>Seleziona</em>: non devi più cambiare strumento per correggere un colore.</li>
+        <li>Se invece trascini partendo da un’evidenziazione, selezioni o evidenzi come sempre.</li>
+      </ul>` },
   { v: "4.69", title: "Pacchetti d’esame che aggiornano le sezioni", html: `      <ul>
         <li><strong>Aggiornare le sezioni già importate</strong>: reimportando un pacchetto d’esame più nuovo, le sezioni che non hai toccato vengono sostituite con la versione nuova.</li>
         <li><strong>Il tuo lavoro resta</strong>: nelle sezioni che hai modificato (cloze, evidenziazioni, note) entrano solo le parti nuove, ognuna al suo posto (in cima, in fondo a una parte numerata o dentro il riquadro Clinica). Il resto non cambia.</li>

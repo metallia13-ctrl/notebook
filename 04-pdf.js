@@ -913,6 +913,23 @@ function viewPdf(id, pageParam, modeParam = '') {
     }
     return null;
   };
+  // v4.70: l’annotazione (evidenziazione, sottolineatura, barra, forma, testo) sotto il dito o la penna
+  const annAtPoint = (el, e) => {
+    if (!el || !['select', 'hl', 'ul', 'st'].includes(R.tool) || R.occQuiz) return null;
+    const n = +el.dataset.p;
+    const [x, y] = pointInPage(el, e);
+    return hitAnnot(n, x, y) || hitShapeText(n, x, y);
+  };
+  // v4.70: tocco su un’evidenziazione (anche dove c’è testo, es. dopo l’OCR): se resti fermo, al
+  // rilascio si apre la scheda per cambiare colore, tipo e nota; se trascini, selezioni o evidenzi come sempre
+  let annTap = null;   // tocco iniziato sopra un’annotazione
+  let annTapDone = null; // id del puntatore il cui tocco ha già aperto la scheda
+  let annOpenedAt = 0;
+  const openAnnFromTap = a => {
+    if (!a || Date.now() - annOpenedAt < 600) return;
+    annOpenedAt = Date.now();
+    annotSheet(a);
+  };
 
   // ---------- penna, gomma, note
   let ink = null;
@@ -1063,6 +1080,18 @@ function viewPdf(id, pageParam, modeParam = '') {
     return false;
   };
   pagesEl.addEventListener('pointerdown', e => {
+    annTap = null;
+    annTapDone = null;
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (!['select', 'hl', 'ul', 'st'].includes(R.tool) || e.shiftKey || e.ctrlKey || e.metaKey) return;
+    const el0 = e.target.closest ? e.target.closest('.pdf-page') : null;
+    const sel0 = document.getSelection();
+    if (el0 && !e.target.closest('.pdf-pin, .pdf-sheet-tag') && (!sel0 || sel0.isCollapsed || !inSelection(sel0, e.clientX, e.clientY))) {
+      const a = annAtPoint(el0, e);
+      if (a) annTap = { a, id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now(), type: e.pointerType };
+    }
+  }, true);
+  pagesEl.addEventListener('pointerdown', e => {
     if (!(e.pointerType === 'pen' || e.pointerType === 'mouse') || e.button !== 0) return;
     if (!['select', 'hl', 'ul', 'st'].includes(R.tool)) return;
     const el = e.target.closest ? e.target.closest('.pdf-page') : null;
@@ -1131,16 +1160,31 @@ function viewPdf(id, pageParam, modeParam = '') {
   document.addEventListener('touchend', onNativeEnd);
   window.addEventListener('pointermove', onPenHover);
   addCleanup(() => { document.removeEventListener('touchend', onNativeEnd); window.removeEventListener('pointermove', onPenHover); });
+  const onAnnTapUp = e => {
+    const t = annTap;
+    if (!t || e.pointerId !== t.id) return;
+    annTap = null;
+    if (Math.hypot(e.clientX - t.x, e.clientY - t.y) > 8) return;
+    const sel = document.getSelection();
+    if (sel && !sel.isCollapsed && R.tool !== 'select') return;
+    annTapDone = e.pointerId;
+    // lascio passare il clic normale; se non arriva (penna o tocco “presi” dal sistema) apro io
+    setTimeout(() => { if (!R.destroyed) { if (sel && !sel.isCollapsed) sel.removeAllRanges(); openAnnFromTap(t.a); } }, 30);
+  };
+  window.addEventListener('pointerup', onAnnTapUp, true);
+  addCleanup(() => window.removeEventListener('pointerup', onAnnTapUp, true));
   const endPs = e => {
     if (!ps || e.pointerId !== ps.id) return;
     const cur = ps;
     ps = null;
     penDown = false;
     const quick = Date.now() - cur.t <= 450;
-    // penna tenuta ferma su una parola: la seleziona (poi si allarga con le maniglie)
-    if (!cur.moved && cur.type === 'pen' && !quick) selectWordAt(cur.layer, e.clientX, e.clientY);
+    const onAnn = annTapDone === e.pointerId;
+    annTapDone = null;
+    // penna tenuta ferma su una parola: la seleziona (poi si allarga con le maniglie); su un’evidenziazione no
+    if (!cur.moved && cur.type === 'pen' && !quick && !onAnn) selectWordAt(cur.layer, e.clientX, e.clientY);
     // tocco veloce della penna: il clic non arriva (il tocco non è passato al sistema), lo ricreo
-    if (!cur.moved && cur.type === 'pen' && quick && stylusTaken) {
+    if (!cur.moved && cur.type === 'pen' && quick && stylusTaken && !onAnn) {
       const t = document.elementFromPoint(e.clientX, e.clientY);
       if (t && pagesEl.contains(t)) t.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: e.clientX, clientY: e.clientY, view: window }));
     }
@@ -1390,14 +1434,19 @@ function viewPdf(id, pageParam, modeParam = '') {
     }
     if (R.tool === 'select') {
       const sel = document.getSelection();
-      if (sel && !sel.isCollapsed) return;
       const occA = meta.annots.filter(o => o.page === n && o.type === 'occ').reverse().find(o => { const r = o.rects[0]; return x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3]; });
       if (R.occQuiz) {
         if (occA) { if (R.occOpen.has(occA.id)) R.occOpen.delete(occA.id); else R.occOpen.add(occA.id); drawAnnots(n); }
         return;
       }
+      if (sel && !sel.isCollapsed) return;
       const a = occA || hitAnnot(n, x, y) || hitShapeText(n, x, y);
-      if (a) annotSheet(a);
+      if (a) openAnnFromTap(a);
+    } else if (['hl', 'ul', 'st'].includes(R.tool)) {
+      const sel = document.getSelection();
+      if (sel && !sel.isCollapsed) return;
+      const a = hitAnnot(n, x, y) || hitShapeText(n, x, y);
+      if (a) openAnnFromTap(a);
     }
   });
 

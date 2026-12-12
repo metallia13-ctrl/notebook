@@ -7541,3 +7541,16 @@ button.vp-alab.vp-q { width: auto; border: 1px dashed var(--line); border-radius
   .via-f { break-inside: avoid; }
 }
 .via-f-tappe .via-ul { list-style: none; padding-left: 0; }
+/* v4.71: piano d’esame — difficoltà, scelte tue, Rimanda */
+.plan-diff { display: inline-block; margin-left: 4px; padding: 0 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; vertical-align: 1px; }
+.plan-diff.d1 { background: var(--good-soft); color: var(--good); }
+.plan-diff.d3 { background: var(--warn-soft); color: var(--warn); }
+.plan-pin { margin-left: 4px; font-size: 0.8rem; }
+.plan-twin { display: block; margin-top: 2px; font-size: 0.78rem; color: var(--warn); font-weight: 600; }
+.plan-head-acts { margin: 4px 0 6px; align-items: center; }
+.plan-pp { font-size: 0.85rem; font-weight: 600; color: var(--accent); }
+.plan-add { margin-top: 8px; }
+.pp-set { border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; margin: 10px 0; display: grid; gap: 6px; }
+.pp-set legend { font-weight: 700; padding: 0 6px; }
+.pp-set .check { align-items: flex-start; }
+.warn-inline { color: var(--warn); font-weight: 600; }
