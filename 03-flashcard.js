@@ -748,6 +748,7 @@ function viewCardsHome() {
         ${examRec() ? '' : '<button class="btn ghost" data-act="exam-new">Modalità esame</button>'}
       </div>
     </header>
+    ${CardReminder.snoozedUntil() ? `<p class="hint crem-snz">🕒 Promemoria rimandati a ${esc(remWhen(CardReminder.snoozedUntil()))}. <button class="btn sm ghost" type="button" data-act="crem-on">Riattiva adesso</button> <button class="btn sm ghost" type="button" data-act="crem-snz">Cambia</button></p>` : ''}
     ${examBannerHtml('cards')}
     ${state.cards.length ? '<div id="cfHostHome"></div><ul class="list" id="cardListHome" hidden></ul>' : ''}
     ${nbs.length ? `
@@ -997,6 +998,8 @@ function startSession(scope, mode = '') {
   const now = Date.now();
   const cards = scopeCards(scope);
   const reviews = cards.filter(c => c.srs.state === 'review' && c.srs.due <= now).sort((a, b) => a.srs.due - b.srs.due || a.order - b.order);
+  // v4.73: “tornate”: solo le flashcard in apprendimento tornate adesso (dal promemoria)
+  if (mode === 'tornate') { session = { scope, mode, queue: [], done: 0, undo: [], learned: [], current: null, revealed: false }; return; }
   let news = mode === 'ripassa' ? [] : cards.filter(c => c.srs.state === 'new' && !cardHeld(c)).sort((a, b) => a.order - b.order);
   if (!scope.startsWith('sec-')) {
     // limite giornaliero di nuove per notebook (in una sola sezione studi tutto)
@@ -1039,8 +1042,9 @@ function sessionCounts() {
 
 function viewStudy(scope, mode = '') {
   if (!scope) scope = 'all';
-  mode = mode === 'ripassa' ? 'ripassa' : '';
+  mode = mode === 'ripassa' || mode === 'tornate' ? mode : '';
   if (!session || session.scope !== scope || (session.mode || '') !== mode) startSession(scope, mode);
+  if (CardReminder.pendingRet) { session.ret = CardReminder.pendingRet; CardReminder.pendingRet = ''; }
   renderStudy();
 }
 
@@ -1060,9 +1064,9 @@ function renderStudy() {
   const sec = card.sectionId ? secById(card.sectionId) : null;
   const now = Date.now();
   setView(`
-    <a class="back" href="${scopeBack(sc)}">${esc(sc === 'all' ? 'Flashcard' : scopeTitle(sc))}</a>
+    ${session.ret ? `<a class="back" href="${esc(session.ret)}" data-ret>Torna a dove eri</a>` : `<a class="back" href="${scopeBack(sc)}">${esc(sc === 'all' ? 'Flashcard' : scopeTitle(sc))}</a>`}
     <header class="study-head">
-      <h1>${esc(scopeTitle(sc))}${session.mode === 'ripassa' ? ' <span class="pill soft">solo ripasso</span>' : ''}</h1>
+      <h1>${esc(scopeTitle(sc))}${session.mode === 'ripassa' ? ' <span class="pill soft">solo ripasso</span>' : session.mode === 'tornate' ? ' <span class="pill soft">quelle tornate</span>' : ''}</h1>
       ${countsHtml(sessionCounts())}
     </header>
     <article class="fcard study ${card.type === 'occlusion' ? 'is-io' : ''}">
@@ -1332,8 +1336,10 @@ function renderStudyDone() {
   const learned = session.learned.map(secById).filter(s => s && !s.studyhub);
   const nextMin = later.length ? Math.max(1, Math.round((later[0].srs.due - now) / 60000)) : 0;
   const newWaiting = session.mode === 'ripassa' ? cardCounts(scopeCards(sc)).n : 0;
+  const ret = session.ret || '';
+  const otherDue = session.mode === 'tornate' ? scopeCards(sc).filter(c => c.srs.state === 'review' && c.srs.due <= now).length : 0;
   setView(`
-    <a class="back" href="${scopeBack(sc)}">${esc(sc === 'all' ? 'Flashcard' : scopeTitle(sc))}</a>
+    ${ret ? `<a class="back" href="${esc(ret)}" data-ret>Torna a dove eri</a>` : `<a class="back" href="${scopeBack(sc)}">${esc(sc === 'all' ? 'Flashcard' : scopeTitle(sc))}</a>`}
     <header class="page-head">
       <div>
         <h1>Hai finito per ora</h1>
@@ -1356,7 +1362,8 @@ function renderStudyDone() {
     <div class="row-actions">
       ${later.length ? '<button class="btn ghost" data-act="continue">Ripassala adesso</button>' : ''}
       ${session.mode === 'ripassa' && newWaiting ? `<a class="btn" href="#/study/${sc}">Studia anche le nuove</a>` : ''}
-      <a class="btn ${learned.length ? 'ghost' : 'primary'}" href="${scopeBack(sc)}">Torna indietro</a>
+      ${otherDue ? `<a class="btn" href="#/study/${sc}/ripassa">Ripassa anche le altre <span class="btn-n">${otherDue}</span></a>` : ''}
+      ${ret ? `<a class="btn ${learned.length ? 'ghost' : 'primary'}" href="${esc(ret)}" data-ret>↩ Torna a dove eri</a>` : `<a class="btn ${learned.length ? 'ghost' : 'primary'}" href="${scopeBack(sc)}">Torna indietro</a>`}
     </div>
   `);
   on('[data-sh]', 'click', async e => {
@@ -1406,38 +1413,117 @@ function fmtWait(ms) {
    compare un promemoria in alto: lo tocchi e la flashcard si apre lì, in
    una finestra; rispondi e torni a quello che facevi.
    ===================================================================== */
+const CREM_ID = '_crem';
+// “oggi alle 18:30”, “domani alle 8:30”, “lunedì 15 alle 9:00”
+function remWhen(ts) {
+  const d = new Date(ts);
+  const day = localDateStr(d), today = todayStr();
+  const hm = d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+  if (day === today) return `oggi alle ${hm}`;
+  if (day === addDays(today, 1)) return `domani alle ${hm}`;
+  return `${d.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' })} alle ${hm}`;
+}
 const CardReminder = {
-  timer: 0, el: null, open: false, dismissedAt: 0,
+  timer: 0, el: null, open: false, dismissedAt: 0, pendingRet: '',
   learningDue() {
     return state.cards.filter(c => !c.suspended && (c.srs.state === 'learning' || c.srs.state === 'relearning') && c.srs.due)
       .sort((a, b) => a.srs.due - b.srs.due);
   },
   // sulla pagina del ripasso ci pensa già lei
   onStudyPage() { return /^#\/study\//.test(location.hash); },
+  // v4.73: promemoria rimandati fino a un’ora scelta (vale su tutti i dispositivi)
+  snoozedUntil() {
+    const r = state.links.find(l => l.id === CREM_ID);
+    return r && +r.until > Date.now() ? +r.until : 0;
+  },
+  async snoozeTo(ts) {
+    const r = state.links.find(l => l.id === CREM_ID) || { id: CREM_ID, kind: 'cremsnooze', notebookId: '_crem', created: Date.now() };
+    r.until = ts;
+    await saveLink(r);
+    this.dismissedAt = 0;
+    this.hide();
+    this.schedule();
+  },
+  // il tocco principale: la finestra rapida o il ripasso completo (Impostazioni → Studio e flashcard)
+  openDefault() { if (S().cremOpen === 'full') this.openFull(); else this.review(); },
+  // v4.73: la modalità completa del ripasso, con solo le flashcard tornate; poi “Torna a dove eri”
+  openFull() {
+    this.hide();
+    const here = location.hash || '#/notebooks';
+    this.pendingRet = here.startsWith('#/study/') ? '' : here;
+    go('#/study/all/tornate');
+  },
+  // rimanda i promemoria: tra poco, domani mattina, o a un giorno e un’ora scelti
+  async snoozeMenu() {
+    const now = new Date();
+    const at = (dayOff, hm) => { const [h, m] = String(hm).split(':').map(Number); const d = new Date(now); d.setDate(d.getDate() + dayOff); d.setHours(h || 0, m || 0, 0, 0); return d.getTime(); };
+    const morning = S().cremMorning || '08:30';
+    const opts = [
+      { key: 'm10', label: 'Tra 10 minuti', ts: Date.now() + 10 * 60000 },
+      { key: 'm30', label: 'Tra 30 minuti', ts: Date.now() + 30 * 60000 },
+      { key: 'h1', label: 'Tra un’ora', ts: Date.now() + 60 * 60000 },
+      { key: 'h3', label: 'Tra 3 ore', ts: Date.now() + 180 * 60000 }
+    ];
+    if (now.getHours() < 19) opts.push({ key: 'eve', label: 'Stasera alle 20', ts: at(0, '20:00') });
+    opts.push({ key: 'tom', label: `Domani mattina alle ${morning.replace(/^0/, '')}`, ts: at(1, morning) });
+    opts.push({ key: 'pick', label: 'Scegli il giorno e l’ora…' });
+    const until = this.snoozedUntil();
+    if (until) opts.push({ key: 'off', label: `Riattiva adesso (ora sono rimandati a ${remWhen(until)})` });
+    const ch = await actionSheet('Rimanda i promemoria delle flashcard', opts.map(o => ({ key: o.key, label: o.label })));
+    if (!ch) return false;
+    if (ch === 'off') { await this.snoozeTo(0); toast('Promemoria riattivati'); this.check(); return true; }
+    let ts = (opts.find(o => o.key === ch) || {}).ts;
+    if (ch === 'pick') {
+      const def = new Date(at(1, morning));
+      const r = await new Promise(res => {
+        const sh = openSheet(`
+          <h2>Rimanda i promemoria</h2>
+          <p class="sheet-sub">Le flashcard restano nel Ripasso: si ferma solo il promemoria in alto, fino a quest’ora.</p>
+          <div class="grid2"><label class="field"><span>Giorno</span><input class="input" type="date" id="cremD" value="${localDateStr(def)}" min="${todayStr()}"></label>
+          <label class="field"><span>Ora</span><input class="input" type="time" id="cremT" value="${esc(morning)}"></label></div>
+          <div class="modal-actions"><button class="btn ghost" type="button" data-cp="no">Annulla</button><button class="btn primary" type="button" data-cp="ok">Rimanda</button></div>`, { label: 'Rimanda i promemoria', onClose: v => res(v) });
+        sh.el.addEventListener('click', e => {
+          const b = e.target.closest('[data-cp]');
+          if (!b) return;
+          sh.close(b.dataset.cp === 'ok' ? { d: $('#cremD', sh.el).value, t: $('#cremT', sh.el).value } : null);
+        });
+      });
+      if (!r || !r.d || !r.t) return false;
+      ts = new Date(`${r.d}T${r.t}:00`).getTime();
+      if (!(ts > Date.now())) { toast('Quell’ora è già passata', 'err'); return false; }
+    }
+    if (!ts) return false;
+    await this.snoozeTo(ts);
+    toast(`Promemoria rimandati a ${remWhen(ts)}. Le flashcard restano nel Ripasso.`, '', { label: 'Annulla', fn: async () => { await this.snoozeTo(0); this.check(); } });
+    return true;
+  },
   init() {
     const el = document.createElement('div');
     el.className = 'card-rem';
     el.hidden = true;
     el.setAttribute('role', 'status');
-    el.innerHTML = `<button type="button" class="card-rem-open" data-crem="open"><span class="card-rem-ic" aria-hidden="true">⏰</span><span class="card-rem-t"></span></button><button type="button" class="card-rem-x" data-crem="later" aria-label="Più tardi" title="Più tardi (te lo ricordo tra 2 minuti)">✕</button>`;
+    el.innerHTML = `<button type="button" class="card-rem-open" data-crem="open"><span class="card-rem-ic" aria-hidden="true">⏰</span><span class="card-rem-t"></span></button><button type="button" class="card-rem-b" data-crem="full" aria-label="Apri il ripasso completo" title="Apri il ripasso completo (poi torni qui)">↗</button><button type="button" class="card-rem-b card-rem-x" data-crem="later" aria-label="Rimanda" title="Rimanda: tra poco, domani o a un’ora che scegli">🕒</button>`;
     document.body.append(el);
     this.el = el;
     el.addEventListener('click', e => {
       const b = e.target.closest('[data-crem]');
       if (!b) return;
-      if (b.dataset.crem === 'open') this.review();
-      else { this.dismissedAt = Date.now(); this.hide(); this.schedule(); }
+      if (b.dataset.crem === 'open') this.openDefault();
+      else if (b.dataset.crem === 'full') this.openFull();
+      else this.snoozeMenu();
     });
     window.addEventListener('hashchange', () => this.check());
     document.addEventListener('visibilitychange', () => { if (!document.hidden) this.check(); });
     window.addEventListener('nb-live', () => this.schedule());
+    // “Torna a dove eri” vale una volta sola
+    document.addEventListener('click', e => { if (e.target.closest('[data-ret]') && session) session.ret = ''; });
     this.schedule();
   },
   // il prossimo controllo: quando scade la prima flashcard (al massimo tra un minuto)
   schedule() {
     clearTimeout(this.timer);
     const list = this.learningDue();
-    const snooze = this.dismissedAt ? this.dismissedAt + 120000 - Date.now() : 0;
+    const snooze = Math.max(this.dismissedAt ? this.dismissedAt + 120000 - Date.now() : 0, this.snoozedUntil() ? this.snoozedUntil() - Date.now() : 0);
     const next = list.length ? Math.max(list[0].srs.due - Date.now(), snooze, 0) : 60000;
     this.timer = setTimeout(() => this.check(), Math.min(60000, next + 200));
   },
@@ -1445,7 +1531,7 @@ const CardReminder = {
     const now = Date.now();
     try { updateBadge(); } catch { /* niente */ }
     const due = this.learningDue().filter(c => c.srs.due <= now);
-    const snoozed = this.dismissedAt && now - this.dismissedAt < 120000;
+    const snoozed = (this.dismissedAt && now - this.dismissedAt < 120000) || !!this.snoozedUntil();
     // durante una sessione a fuoco i promemoria aspettano la pausa
     if (!due.length || this.onStudyPage() || this.open || snoozed || $('#modalRoot').children.length || (typeof Focus !== 'undefined' && Focus.quiet())) this.hide();
     else this.show(due);
@@ -1453,7 +1539,7 @@ const CardReminder = {
   },
   show(due) {
     if (!this.el) return;
-    $('.card-rem-t', this.el).textContent = due.length === 1 ? 'È il momento di ripassare una flashcard' : `È il momento di ripassare ${due.length} flashcard`;
+    $('.card-rem-t', this.el).textContent = due.length === 1 ? 'Una flashcard da ripassare' : `${due.length} flashcard da ripassare`;
     const was = this.el.hidden;
     this.el.hidden = false;
     if (was) { this.el.classList.remove('pop'); void this.el.offsetWidth; this.el.classList.add('pop'); try { navigator.vibrate?.(60); } catch { /* niente */ } }
@@ -1480,7 +1566,7 @@ const CardReminder = {
         <article class="fcard study ${card.type === 'occlusion' ? 'is-io' : ''}">${cardFaceHtml(card, revealed)}</article>
         ${revealed ? `<div class="grade-btns">${CARD_GRADES.map((g, i) => `<button class="gbtn g-${g.key}" data-cg="${g.key}" aria-keyshortcuts="${i + 1}"><span>${g.label}</span><small>${fmtCardNext(scheduleCard(card.srs, g.key, t, true), t)}</small></button>`).join('')}</div>`
           : '<button class="btn primary block big" type="button" data-cg="reveal" aria-keyshortcuts="Space">Mostra la risposta</button>'}
-        <div class="modal-actions"><button class="btn ghost" type="button" data-cg="close">Più tardi</button></div>`;
+        <div class="modal-actions"><button class="btn ghost" type="button" data-cg="later" title="Tra poco, domani o a un’ora che scegli">🕒 Rimanda</button><button class="btn ghost" type="button" data-cg="full" title="Il ripasso con tutti gli strumenti; poi torni qui">↗ Ripasso completo</button><button class="btn ghost" type="button" data-cg="close">Chiudi</button></div>`;
     };
     const answer = async g => {
       const prev = JSON.parse(JSON.stringify(card.srs));
@@ -1502,6 +1588,8 @@ const CardReminder = {
       const b = e.target.closest('[data-cg]');
       if (!b) return;
       if (b.dataset.cg === 'close') { sh.close(false); this.dismissedAt = Date.now(); return; }
+      if (b.dataset.cg === 'full') { sh.close(false); this.openFull(); return; }
+      if (b.dataset.cg === 'later') { sh.close(false); setTimeout(() => this.snoozeMenu(), 60); return; }
       if (b.dataset.cg === 'reveal') { revealed = true; draw(); return; }
       answer(b.dataset.cg);
     });
@@ -1970,6 +2058,8 @@ function examBannerHtml(where) {
     </div>`;
 }
 function bindExamBanner() {
+  on('[data-act="crem-on"]', 'click', async () => { await CardReminder.snoozeTo(0); toast('Promemoria riattivati'); CardReminder.check(); route(); });
+  on('[data-act="crem-snz"]', 'click', async () => { if (await CardReminder.snoozeMenu()) route(); });
   on('[data-act="exam-edit"]', 'click', async () => { if (await examModeSheet()) route(); });
   on('[data-act="exam-new"]', 'click', async () => { if (await examModeSheet()) route(); });
 }

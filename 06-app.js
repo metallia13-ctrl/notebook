@@ -133,6 +133,17 @@ function viewSettings() {
       <label class="field narrow"><span>Pagine per sezione, valore iniziale</span>
         <input class="input" type="number" id="stPer" min="1" max="30" value="${st.pagesPerSection}" inputmode="numeric"></label>
     </section>
+    <section class="block">
+      <h2>Promemoria delle flashcard</h2>
+      <p class="hint">Quando una flashcard in apprendimento torna (dopo 1 o 10 minuti), in alto compare ⏰. Accanto: ↗ apre il ripasso completo, 🕒 rimanda il promemoria.</p>
+      <label class="field narrow"><span>Toccando il promemoria si apre</span>
+        <select class="input" id="stCremOpen">
+          <option value="sheet" ${st.cremOpen !== 'full' ? 'selected' : ''}>La finestra rapida, sopra la pagina</option>
+          <option value="full" ${st.cremOpen === 'full' ? 'selected' : ''}>Il ripasso completo (poi “Torna a dove eri”)</option>
+        </select></label>
+      <label class="field narrow"><span>“Domani mattina” vuol dire alle</span>
+        <input class="input" type="time" id="stCremMorning" value="${esc(st.cremMorning || '08:30')}"></label>
+    </section>
 
     </div>
 
@@ -297,6 +308,8 @@ function viewSettings() {
 
   bindSettingsPrompts($('#view'));
   bindCareSettings($('#view'));
+  $('#stCremOpen')?.addEventListener('change', e => { S().cremOpen = e.target.value; Settings.save(); });
+  $('#stCremMorning')?.addEventListener('change', e => { if (/^\d{2}:\d{2}$/.test(e.target.value)) { S().cremMorning = e.target.value; Settings.save(); } });
   const blueSave = () => { st.blueOn = $('#stBlue').checked; st.blueAuto = $('#stBlueAuto').checked; st.blueLevel = +$('#stBlueLevel').value; Settings.save(); applyBlueLight(); NavTheme.paint(); };
   ['#stBlue', '#stBlueAuto'].forEach(id => $(id).addEventListener('change', blueSave));
   $('#stBlueLevel').addEventListener('input', blueSave);
@@ -1626,6 +1639,12 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.73", title: "Promemoria delle flashcard: ripasso completo e rimanda", html: `      <ul>
+        <li>Il promemoria ⏰ delle flashcard tornate ha due pulsanti nuovi: <strong>↗</strong> apre il <strong>ripasso completo</strong> (con tutti gli strumenti: lavagna, nota sull’errore, scrivi la risposta…) con solo le flashcard tornate; alla fine “↩ Torna a dove eri” ti riporta alla pagina di prima.</li>
+        <li><strong>🕒 Rimanda</strong>: tra 10 minuti, 30 minuti, un’ora, 3 ore, stasera alle 20, domani mattina o a un giorno e un’ora che scegli. Si ferma solo il promemoria: le flashcard restano nel Ripasso. Vale anche sull’altro dispositivo; in Flashcard vedi fino a quando e puoi riattivarlo.</li>
+        <li>In Impostazioni → Studio e flashcard scegli cosa si apre toccando il promemoria (finestra rapida o ripasso completo) e a che ora è “domani mattina”.</li>
+        <li>Anche nella finestra rapida ci sono “🕒 Rimanda” e “↗ Ripasso completo”.</li>
+      </ul>` },
   { v: "4.72", title: "Giornate difficili, ascolto a occhi chiusi, cloze a raffica e avvio più veloce", html: `      <ul>
         <li><strong>Come va oggi?</strong> In cima ai notebook scegli <em>Bene</em>, <em>Così così</em> (metà delle flashcard nuove) o <em>Giornata no</em>. Vale anche sull’altro dispositivo.</li>
         <li><strong>Giornata no</strong>: niente flashcard nuove; restano solo le flashcard più fragili (quelle che rischi di dimenticare), una sezione e, se hai un esame, una scaletta da ripetere a voce. Il resto va nei prossimi 3 giorni, un po’ per giorno, e gli argomenti nuovi del piano d’esame passano ai giorni dopo. La <strong>serie di giorni non si interrompe</strong>. Se cambi idea, “Rimetti tutto com’era”.</li>

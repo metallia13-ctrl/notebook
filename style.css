@@ -4601,8 +4601,8 @@ body.map-full-on .pad-fab, body.map-full-on .au-bar { display: none; }
 .card-rem-open { display: flex; align-items: center; gap: 8px; padding: 9px 8px 9px 16px; font-weight: 700; min-height: 44px; text-align: left; }
 .card-rem-open:hover { background: var(--accent-soft); }
 .card-rem-ic { font-size: 1.1rem; }
-.card-rem-x { padding: 0 14px; color: var(--muted) !important; border-left: 1px solid var(--line) !important; }
-.card-rem-x:hover { background: var(--surface-2); }
+.card-rem-b { padding: 0 13px; min-width: 44px; color: var(--muted) !important; border-left: 1px solid var(--line) !important; font-size: 1.05rem !important; }
+.card-rem-b:hover { background: var(--surface-2) !important; }
 @media (min-width: 900px) { .card-rem { left: calc(232px + (100vw - 232px) / 2); } }
 .crem-sheet .fcard { margin: 8px 0 12px; }
 .crem-head { display: flex; justify-content: space-between; gap: 10px; margin: 0 0 4px; color: var(--muted); font-size: 0.9rem; }
@@ -7660,3 +7660,10 @@ html.lowstim .notes { line-height: calc(var(--read-lh, 1.6) + 0.1); }
   .burst-pill .bp-main small { white-space: normal; }
   .ls-pad { min-height: 104px; }
 }
+
+/* v4.73: promemoria rimandati */
+.crem-snz { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 0 12px; }
+.crem-sheet .modal-actions { flex-wrap: wrap; }
+.card-rem { width: max-content; }
+.card-rem-t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-rem-open { min-width: 0; flex: 1 1 auto; }
