@@ -10,7 +10,7 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '4.73';
+const APP_VERSION = '4.76';
 
 /* v4.72: registro degli errori. Quello che va storto (errori del programma e messaggi rossi)
    resta annotato su questo dispositivo: lo vedi in Impostazioni → Backup e app e lo puoi copiare. */
@@ -1166,7 +1166,7 @@ async function deleteSection(id) {
   const sec = secById(id);
   if (!sec) return;
   const cards = cardsOfSection(id);
-  const refs = [...imageRefs(sec.md), ...htmlsOf(sec).map(h => h.id), ...cards.flatMap(cardImageRefs), ...Object.values(sec.imgInk || {}).map(r => r && r.orig).filter(Boolean)];
+  const refs = [...imageRefs(sec.md), ...htmlsOf(sec).map(h => h.id), ...cards.flatMap(cardImageRefs), ...Object.values(sec.imgInk || {}).map(r => r && r.orig).filter(Boolean), ...Object.values(sec.imgCrop || {}).map(r => r && r.orig).filter(Boolean)];
   await removeRecords([{ store: 'sections', rec: sec }, ...cards.map(c => ({ store: 'cards', rec: c }))]);
   for (const p of pdfsOf(id)) await deletePdf(p.id);
   delete drafts[id];
@@ -3193,6 +3193,8 @@ function referencedImages() {
     htmlsOf(s).forEach(h => set.add(h.id));
     // v4.63: l’originale pulito delle immagini con le scritte, finché l’immagine è nella sezione
     if (s.imgInk) Object.entries(s.imgInk).forEach(([id, r]) => { if (r && r.orig && refs.includes(id)) set.add(r.orig); });
+    // v4.75: l’originale intero delle immagini ritagliate
+    if (s.imgCrop) Object.entries(s.imgCrop).forEach(([id, r]) => { if (r && r.orig && refs.includes(id)) set.add(r.orig); });
   });
   state.cards.forEach(c => cardImageRefs(c).forEach(id => set.add(id)));
   // v3.69: le foto delle note cliniche
@@ -3440,6 +3442,7 @@ function openLightbox(imageId) {
         ${ctx ? '<button class="btn" data-lb="io">Crea image occlusion</button>' : ''}
         ${ctx && ctx.sectionId && typeof moveImageFlow === 'function' ? '<button class="btn" data-lb="move" title="Sposta questa immagine in un altro paragrafo o sezione">↕ Sposta</button>' : ''}
         ${ctx && ctx.sectionId && new RegExp(`\\(img:${imageId}\\)`).test((secById(ctx.sectionId) || {}).md || '') ? '<button class="btn" data-lb="size" title="Più piccola o più grande nella sezione">↔ Dimensione</button>' : ''}
+        ${ctx && ctx.sectionId && typeof cropSectionImage === 'function' && new RegExp(`\\(img:${imageId}\\)`).test((secById(ctx.sectionId) || {}).md || '') ? `<button class="btn" data-lb="crop" title="Tieni solo una parte dell’immagine (l’originale resta da parte)">✂ ${imgCropOf(secById(ctx.sectionId))[imageId] ? 'Cambia il ritaglio' : 'Ritaglia'}</button>` : ''}
         ${ctx && ctx.sectionId && typeof openImageInkEditor === 'function' ? `<button class="btn" data-lb="ink">✏️ ${imgInkOf(secById(ctx.sectionId))[imageId] ? 'Modifica le scritte' : 'Scrivi sull’immagine'}</button>` : ''}
         ${ctx && ctx.sectionId ? `<button class="btn" data-lb="labels">${(labelSets(secById(ctx.sectionId) || {})[imageId]?.masks || []).length ? 'Rimetti le etichette' : 'Ritaglia le etichette'}</button>` : ''}
         ${typeof imageSourceOf === 'function' && imageSourceOf(imageId) ? '<button class="btn" data-lb="recrop">✂ Ritaglia di nuovo dal PDF</button>' : ''}
@@ -3467,6 +3470,12 @@ function openLightbox(imageId) {
     const sec = secById(ctx.sectionId);
     close();
     if (sec && await openImageInkEditor(sec, imageId)) { rehydrateMissing(); $$(`img[data-img="${imageId}"]`).forEach(x => { x.dataset.state = ''; }); hydrateImages(document.body); }
+  };
+  const cr = $('[data-lb="crop"]', root);
+  if (cr) cr.onclick = async () => {
+    const sec = secById(ctx.sectionId);
+    close();
+    if (sec && await cropSectionImage(sec, imageId)) { rehydrateMissing(); route(); }
   };
   const mv = $('[data-lb="move"]', root);
   if (mv) mv.onclick = () => { const sec = secById(ctx.sectionId); close(); if (sec && typeof moveImageFlow === 'function') moveImageFlow(sec, imageId, 0); };

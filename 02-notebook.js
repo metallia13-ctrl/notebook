@@ -819,6 +819,224 @@ async function imgInkComposite(baseBlob, strokes, W, H) {
     return await canvasToImage(cv, 0.92);
   } finally { URL.revokeObjectURL(bu); URL.revokeObjectURL(su); }
 }
+/* =====================================================================
+   v4.75: ritaglia un’immagine della sezione
+   Non si perde niente: l’originale intero resta da parte (sec.imgCrop[id] = { orig, box }),
+   così puoi allargare di nuovo il ritaglio o tornare all’immagine intera.
+   Le scritte fatte sull’immagine e le etichette si spostano con il ritaglio.
+   ===================================================================== */
+const imgCropOf = sec => (sec && sec.imgCrop && typeof sec.imgCrop === 'object' ? sec.imgCrop : {});
+function imageCropEditor(im, start, { title = 'Ritaglia l’immagine', note = '' } = {}) {
+  return new Promise(resolve => {
+    let box = { ...(start || { x: 0, y: 0, w: 1, h: 1 }) };
+    const host = document.createElement('div');
+    host.className = 'overlay full crop-ov';
+    host.innerHTML = `
+      <div class="io-editor crop-ed" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+        <header class="io-head">
+          <h2>${esc(title)}</h2>
+          <p class="hint">Trascina gli angoli o i bordi del riquadro, oppure disegna un riquadro nuovo dove vuoi. Resta solo la parte dentro.${note ? ` ${esc(note)}` : ''}</p>
+        </header>
+        <div class="crop-body"><div class="crop-stage">
+          <img class="nb-img" data-img="${im.id}" alt="" draggable="false">
+          <div class="crop-clip"><div class="crop-dim"></div></div>
+          <div class="crop-box">${['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map(h => `<i class="crop-h h-${h}" data-h="${h}"></i>`).join('')}</div>
+        </div></div>
+        <footer class="io-foot crop-foot">
+          <button type="button" class="btn ghost" data-cr="full" title="Tutta l’immagine, senza ritaglio">Immagine intera</button>
+          <span class="crop-size" aria-live="polite"></span>
+          <button type="button" class="btn ghost" data-cr="no">Annulla</button>
+          <button type="button" class="btn primary" data-cr="ok">Ritaglia</button>
+        </footer>
+      </div>`;
+    document.body.append(host);
+    hydrateImages(host);
+    const body = $('.crop-body', host), stage = $('.crop-stage', host), bx = $('.crop-box', host);
+    const fit = () => {
+      const aw = Math.max(80, body.clientWidth - 24), ah = Math.max(80, body.clientHeight - 24);
+      const k = Math.min(aw / (im.w || 1), ah / (im.h || 1));
+      stage.style.width = `${Math.round((im.w || 1) * k)}px`;
+      stage.style.height = `${Math.round((im.h || 1) * k)}px`;
+    };
+    const dim = $('.crop-dim', host);
+    const paint = () => {
+      [bx, dim].forEach(el => {
+        el.style.left = `${box.x * 100}%`; el.style.top = `${box.y * 100}%`;
+        el.style.width = `${box.w * 100}%`; el.style.height = `${box.h * 100}%`;
+      });
+      $('.crop-size', host).textContent = box.w > 0.995 && box.h > 0.995 ? 'tutta' : `${Math.round(box.w * (im.w || 0))} × ${Math.round(box.h * (im.h || 0))} px`;
+    };
+    fit(); paint();
+    const onResize = () => { fit(); };
+    window.addEventListener('resize', onResize);
+    const rel = e => { const r = stage.getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))]; };
+    const MIN = 0.02;
+    let drag = null;
+    stage.addEventListener('pointerdown', e => {
+      if (e.button > 0 || !e.isPrimary) return;
+      e.preventDefault();
+      try { stage.setPointerCapture(e.pointerId); } catch { /* niente */ }
+      const [x, y] = rel(e);
+      const h = e.target.closest('[data-h]');
+      if (h) drag = { mode: 'h', h: h.dataset.h, b0: { ...box } };
+      // dentro il riquadro lo sposti; se è tutta l’immagine, trascinando ne disegni uno nuovo
+      else if (x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h && !(box.w > 0.97 && box.h > 0.97)) drag = { mode: 'move', x0: x, y0: y, b0: { ...box } };
+      else { drag = { mode: 'new', x0: x, y0: y }; box = { x, y, w: 0, h: 0 }; paint(); }
+      drag.id = e.pointerId;
+    });
+    stage.addEventListener('pointermove', e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const [x, y] = rel(e);
+      if (drag.mode === 'new') box = { x: Math.min(x, drag.x0), y: Math.min(y, drag.y0), w: Math.abs(x - drag.x0), h: Math.abs(y - drag.y0) };
+      else if (drag.mode === 'move') {
+        const b = drag.b0;
+        box = { ...b, x: Math.min(1 - b.w, Math.max(0, b.x + x - drag.x0)), y: Math.min(1 - b.h, Math.max(0, b.y + y - drag.y0)) };
+      } else {
+        const b = drag.b0;
+        let x0 = b.x, y0 = b.y, x1 = b.x + b.w, y1 = b.y + b.h;
+        if (drag.h.includes('w')) x0 = Math.min(x, x1 - MIN);
+        if (drag.h.includes('e')) x1 = Math.max(x, x0 + MIN);
+        if (drag.h.includes('n')) y0 = Math.min(y, y1 - MIN);
+        if (drag.h.includes('s')) y1 = Math.max(y, y0 + MIN);
+        box = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+      }
+      paint();
+    });
+    const up = e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      if (drag.mode === 'new' && (box.w < MIN || box.h < MIN)) box = { ...(start || { x: 0, y: 0, w: 1, h: 1 }) };
+      drag = null;
+      paint();
+    };
+    stage.addEventListener('pointerup', up);
+    stage.addEventListener('pointercancel', up);
+    const close = v => { window.removeEventListener('resize', onResize); document.removeEventListener('keydown', onKey, true); host.remove(); resolve(v); };
+    const onKey = e => {
+      if ($('#modalRoot').children.length) return;
+      if (e.key === 'Escape') { e.stopPropagation(); close(null); }
+      else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); $('[data-cr="ok"]', host).click(); }
+    };
+    document.addEventListener('keydown', onKey, true);
+    host.addEventListener('click', e => {
+      const b = e.target.closest('[data-cr]');
+      if (!b) return;
+      if (b.dataset.cr === 'no') close(null);
+      else if (b.dataset.cr === 'full') { box = { x: 0, y: 0, w: 1, h: 1 }; paint(); }
+      else {
+        const r4 = v => +Math.max(0, Math.min(1, v)).toFixed(4);
+        close({ x: r4(box.x), y: r4(box.y), w: r4(Math.min(box.w, 1 - box.x)), h: r4(Math.min(box.h, 1 - box.y)) });
+      }
+    });
+  });
+}
+async function cropBlob(im, box) {
+  const u = URL.createObjectURL(im.blob);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Non riesco a leggere l’immagine')); i.src = u; });
+    const W = img.naturalWidth || im.w, H = img.naturalHeight || im.h;
+    const sx = box.x * W, sy = box.y * H, sw = Math.max(1, box.w * W), sh = Math.max(1, box.h * H);
+    const k = Math.min(1, 3000 / Math.max(sw, sh));
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(sw * k));
+    cv.height = Math.max(1, Math.round(sh * k));
+    const c = cv.getContext('2d');
+    c.fillStyle = '#fff';
+    c.fillRect(0, 0, cv.width, cv.height);
+    c.drawImage(img, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
+    return await canvasToImage(cv, 0.92);
+  } finally { URL.revokeObjectURL(u); }
+}
+async function cropSectionImage(sec, imageId) {
+  const imX = imageById(imageId);
+  if (!sec || !imX || !imX.blob) { toast('Immagine non disponibile su questo dispositivo', 'err'); return false; }
+  if (!new RegExp(`\\(img:${imageId}\\)`).test(sec.md || '')) { toast('Questa immagine non è negli appunti della sezione'); return false; }
+  const cropRec = imgCropOf(sec)[imageId];
+  const inkRec = imgInkOf(sec)[imageId];
+  const okBlob = id => { const x = id && imageById(id); return x && x.blob ? x : null; };
+  // si ritaglia sempre dall’originale pulito e intero
+  let src, boxX;
+  if (cropRec && okBlob(cropRec.orig)) { src = okBlob(cropRec.orig); boxX = cropRec.box; }
+  else { src = (inkRec && okBlob(inkRec.orig)) || imX; boxX = { x: 0, y: 0, w: 1, h: 1 }; }
+  const boxN = await imageCropEditor(src, boxX, { note: inkRec ? 'Le scritte fatte sull’immagine restano e si spostano con il ritaglio.' : '' });
+  if (!boxN) return false;
+  const same = ['x', 'y', 'w', 'h'].every(k => Math.abs(boxN[k] - boxX[k]) < 0.002);
+  if (same) return false;
+  const full = boxN.x < 0.002 && boxN.y < 0.002 && boxN.w > 0.996 && boxN.h > 0.996;
+  const before = JSON.parse(JSON.stringify({ md: sec.md, imgInk: sec.imgInk || null, imgCrop: sec.imgCrop || null, labels: sec.labels || null }));
+  try {
+    const clean = full ? src : await saveImage(await cropBlob(src, boxN), sec.notebookId);
+    const WN = clean.w, HN = clean.h, WX = imX.w || 1, HX = imX.h || 1;
+    const fx = x => ((boxX.x + (x / WX) * boxX.w) - boxN.x) / boxN.w * WN;
+    const fy = y => ((boxX.y + (y / HX) * boxX.h) - boxN.y) / boxN.h * HN;
+    const k = (WN / boxN.w) / (WX / boxX.w);
+    let disp = clean;
+    const nextInk = { ...imgInkOf(sec) };
+    delete nextInk[imageId];
+    if (inkRec && (inkRec.strokes || []).length) {
+      const strokes = inkRec.strokes.map(st => {
+        const o = { ...st };
+        if (o.pts) o.pts = o.pts.map(q => [+fx(q[0]).toFixed(1), +fy(q[1]).toFixed(1), ...q.slice(2)]);
+        if (o.box) o.box = [fx(o.box[0]), fy(o.box[1]), fx(o.box[2]), fy(o.box[3])].map(v => +v.toFixed(1));
+        if (typeof o.x === 'number') { o.x = +fx(o.x).toFixed(1); o.y = +fy(o.y).toFixed(1); }
+        if (o.w) o.w = +(o.w * k).toFixed(2);
+        if (o.fs) o.fs = +(o.fs * k).toFixed(1);
+        return o;
+      });
+      const out = await imgInkComposite(clean.blob, strokes, WN, HN);
+      disp = await saveImage(out, sec.notebookId);
+      nextInk[disp.id] = { orig: clean.id, strokes, t: Date.now() };
+    }
+    sec.imgInk = nextInk;
+    const nextCrop = { ...imgCropOf(sec) };
+    delete nextCrop[imageId];
+    if (!full) nextCrop[disp.id] = { orig: src.id, box: boxN };
+    sec.imgCrop = nextCrop;
+    // le etichette seguono il ritaglio; quelle che restano fuori si tengono da parte per quando lo riallarghi
+    const ls = labelSets(sec);
+    const old = ls[imageId];
+    const srcMasks = [
+      ...((old && old.masks) || []).map(m => ({ ...m, x: boxX.x + m.x * boxX.w, y: boxX.y + m.y * boxX.h, w: m.w * boxX.w, h: m.h * boxX.h })),
+      ...((cropRec && cropRec.lost) || [])
+    ];
+    const inMasks = [], lost = [];
+    srcMasks.forEach(m => {
+      const cx = m.x + m.w / 2, cy = m.y + m.h / 2;
+      if (cx < boxN.x || cx > boxN.x + boxN.w || cy < boxN.y || cy > boxN.y + boxN.h) { lost.push(m); return; }
+      const x0 = Math.max(0, (m.x - boxN.x) / boxN.w), y0 = Math.max(0, (m.y - boxN.y) / boxN.h);
+      const x1 = Math.min(1, (m.x + m.w - boxN.x) / boxN.w), y1 = Math.min(1, (m.y + m.h - boxN.y) / boxN.h);
+      inMasks.push({ ...m, x: +x0.toFixed(4), y: +y0.toFixed(4), w: +(x1 - x0).toFixed(4), h: +(y1 - y0).toFixed(4) });
+    });
+    if (old || srcMasks.length) {
+      const next = { ...ls };
+      delete next[imageId];
+      if (inMasks.length) next[disp.id] = { ...(old || {}), masks: inMasks, best: null };
+      sec.labels = next;
+    }
+    if (!full && lost.length) nextCrop[disp.id].lost = lost.map(m => ({ ...m, x: +m.x.toFixed(4), y: +m.y.toFixed(4), w: +m.w.toFixed(4), h: +m.h.toFixed(4) }));
+    sec.md = String(sec.md).split(`(img:${imageId})`).join(`(img:${disp.id})`);
+    await saveSection(sec);
+    scheduleSync();
+    const cand = [imageId, inkRec && inkRec.orig, cropRec && cropRec.orig, clean.id, disp.id].filter(Boolean);
+    let undone = false;
+    toast(full ? 'Immagine di nuovo intera' : 'Immagine ritagliata: l’originale resta da parte, la puoi riallargare quando vuoi', '', {
+      label: 'Annulla',
+      fn: async () => {
+        undone = true;
+        Object.assign(sec, { md: before.md });
+        ['imgInk', 'imgCrop', 'labels'].forEach(k2 => { if (before[k2]) sec[k2] = before[k2]; else delete sec[k2]; });
+        await saveSection(sec);
+        if (location.hash.startsWith('#/sec/')) route();
+        setTimeout(() => removeOrphanImages(cand), 1500);
+      }
+    });
+    // quello che non serve più si toglie dopo un po’ (intanto si può ancora annullare)
+    setTimeout(() => { if (!undone) removeOrphanImages(cand); }, 12000);
+    return true;
+  } catch (err) {
+    toast(err.message || 'Non riesco a ritagliare l’immagine', 'err');
+    return false;
+  }
+}
 function openImageInkEditor(sec, imageId) {
   return new Promise(resolve => {
     const im = imageById(imageId);

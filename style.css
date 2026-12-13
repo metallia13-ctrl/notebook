@@ -7667,3 +7667,36 @@ html.lowstim .notes { line-height: calc(var(--read-lh, 1.6) + 0.1); }
 .card-rem { width: max-content; }
 .card-rem-t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card-rem-open { min-width: 0; flex: 1 1 auto; }
+
+/* v4.74: mappe nel blocco note */
+.pad-shapes { flex-wrap: wrap; }
+.pad-shint { white-space: normal; flex: 1 1 260px; min-width: 0; line-height: 1.3; }
+.pad-b.pad-map { width: auto; padding: 0 10px; font-size: 0.82rem; font-weight: 650; white-space: nowrap; }
+.pad-b.pad-map[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+@media (max-width: 600px) { .pad-shint { display: none; } }
+
+/* v4.75: ritaglio delle immagini della sezione */
+.crop-ov { z-index: 74; }
+.crop-ed { background: var(--bg); }
+.crop-body { flex: 1 1 auto; min-height: 0; display: grid; place-items: center; padding: 18px; overflow: hidden; }
+.crop-stage { position: relative; touch-action: none; user-select: none; -webkit-user-select: none; background: #fff; }
+.crop-clip { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.crop-dim { position: absolute; box-shadow: 0 0 0 9999px rgba(8, 12, 20, 0.58); }
+.crop-stage img { display: block; width: 100%; height: 100%; pointer-events: none; }
+.crop-box { position: absolute; border: 2px solid var(--accent); cursor: move; }
+.crop-h { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; background: var(--accent); border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); touch-action: none; }
+.crop-h.h-nw { left: 0; top: 0; cursor: nwse-resize; } .crop-h.h-n { left: 50%; top: 0; cursor: ns-resize; } .crop-h.h-ne { left: 100%; top: 0; cursor: nesw-resize; }
+.crop-h.h-e { left: 100%; top: 50%; cursor: ew-resize; } .crop-h.h-se { left: 100%; top: 100%; cursor: nwse-resize; } .crop-h.h-s { left: 50%; top: 100%; cursor: ns-resize; }
+.crop-h.h-sw { left: 0; top: 100%; cursor: nesw-resize; } .crop-h.h-w { left: 0; top: 50%; cursor: ew-resize; }
+.crop-h.h-n, .crop-h.h-s, .crop-h.h-e, .crop-h.h-w { width: 20px; height: 20px; margin: -10px 0 0 -10px; }
+.crop-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); }
+.crop-size { flex: 1 1 auto; color: var(--muted); font-size: 0.85rem; text-align: center; }
+
+/* v4.76: frecce +/−, ripasso della mappa */
+.pad-selbar .sb-exc { color: #16a34a; font-weight: 800; }
+.pad-selbar .sb-inh { color: #dc2626; font-weight: 800; }
+.pad-selbar [aria-pressed="true"] { background: var(--accent-soft); border-radius: 8px; }
+.pad-quizbar { position: absolute; z-index: 6; top: 8px; left: 50%; transform: translateX(-50%); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; max-width: calc(100% - 16px); padding: 6px 8px 6px 14px; border: 1.5px solid var(--accent); border-radius: 18px; background: var(--surface); box-shadow: var(--shadow); font-size: 0.86rem; }
+.pad-quizbar .pq-t { font-weight: 650; }
+.pad-selbar { flex-wrap: wrap; max-width: calc(100% - 8px); }
+.pad-quizbar { width: max-content; }
