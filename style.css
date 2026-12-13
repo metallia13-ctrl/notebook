@@ -7700,3 +7700,8 @@ html.lowstim .notes { line-height: calc(var(--read-lh, 1.6) + 0.1); }
 .pad-quizbar .pq-t { font-weight: 650; }
 .pad-selbar { flex-wrap: wrap; max-width: calc(100% - 8px); }
 .pad-quizbar { width: max-content; }
+
+/* v4.77: colori nella barra della selezione */
+.pad-selbar .sb-cols { display: inline-flex; align-items: center; gap: 3px; padding: 0 4px; border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
+.pad-selbar button.sb-c { min-width: 0; width: 24px; height: 24px; padding: 0; border-radius: 50%; background: var(--c); border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--line); }
+.pad-selbar button.sb-c:hover { transform: scale(1.12); background: var(--c); }
