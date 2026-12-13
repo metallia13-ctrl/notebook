@@ -219,7 +219,9 @@ function newLeftToday(nbId) {
   const t = todayStr();
   const used = state.cards.filter(c => c.notebookId === nbId && c.srs.introduced === t).length;
   const ex = examRec();
-  const limit = ex && examNbIds(ex).has(nbId) ? +ex.newPerDay || 0 : +S().newPerDay || 0;
+  const base = ex && examNbIds(ex).has(nbId) ? +ex.newPerDay || 0 : +S().newPerDay || 0;
+  // v4.72: in una giornata no niente flashcard nuove, “così così” la metà
+  const limit = typeof Energy !== 'undefined' ? Energy.newLimit(base) : base;
   return Math.max(0, limit - used);
 }
 function cardCounts(list, { limitNew = true } = {}) {
@@ -742,6 +744,7 @@ function viewCardsHome() {
       </div>
       <div class="actions">
         ${total ? studyBtns('all', all) : ''}
+        ${state.cards.length ? `<a class="btn ghost" href="#/ascolta/all${all.r + all.l ? '' : '/solo'}" title="Le flashcard lette a voce: rispondi a mente, anche a occhi chiusi">🎧 A occhi chiusi</a>` : ''}
         ${examRec() ? '' : '<button class="btn ghost" data-act="exam-new">Modalità esame</button>'}
       </div>
     </header>
@@ -797,6 +800,7 @@ function viewDeck(nbId) {
       </div>
       <div class="actions">
         ${studyBtns(nb.id, cnt)}
+        ${cards.length ? `<a class="btn ghost" href="#/ascolta/${nb.id}${cnt.r + cnt.l ? '' : '/solo'}" title="Le flashcard lette a voce: rispondi a mente, anche a occhi chiusi">🎧 A occhi chiusi</a>` : ''}
         <button class="btn" data-act="new-card">Nuova flashcard</button>
         <a class="btn ghost" href="#/nb/${nb.id}">Apri il notebook</a>
       </div>
@@ -1620,9 +1624,8 @@ function viewCalendar() {
   for (let i = 13; i >= 0; i--) { const d = addDays(today, -i); maxT = Math.max(maxT, st[d]?.t || 0); bars.push(d); }
   const sumDays = n => { let t = 0; for (let i = 0; i < n; i++) t += st[addDays(today, -i)]?.t || 0; return t; };
   let streak = 0;
-  for (let i = (st[today]?.t || st[today]?.r) ? 0 : 1; i < 400; i++) {
-    const s = st[addDays(today, -i)];
-    if (s && (s.t || s.r)) streak++; else break;
+  for (let i = dayCounts(st[today]) ? 0 : 1; i < 400; i++) {
+    if (dayCounts(st[addDays(today, -i)])) streak++; else break;
   }
   const perNb = {};
   for (let i = 0; i < 30; i++) Object.entries(st[addDays(today, -i)]?.nb || {}).forEach(([id, t]) => { perNb[id] = (perNb[id] || 0) + t; });
@@ -1662,7 +1665,7 @@ function viewCalendar() {
       <div class="stat"><b>${streak}</b><span>${streak === 1 ? 'giorno di fila' : 'giorni di fila'}</span></div>
     </div>
     <div class="bars" role="img" aria-label="Minuti di studio negli ultimi 14 giorni">
-      ${bars.map(d => { const t = st[d]?.t || 0; return `<span class="bar ${d === today ? 'is-today' : ''}" style="--v:${(t / maxT).toFixed(3)}" title="${esc(d)}: ${fmtMin(t)}"><i></i><small>${new Date(d + 'T12:00').toLocaleDateString('it-IT', { weekday: 'narrow' })}</small></span>`; }).join('')}
+      ${bars.map(d => { const t = st[d]?.t || 0; return `<span class="bar ${d === today ? 'is-today' : ''} ${st[d]?.g ? 'gentle' : ''}" style="--v:${(t / maxT).toFixed(3)}" title="${esc(d)}: ${fmtMin(t)}${st[d]?.g ? ' · giornata no' : ''}"><i></i><small>${new Date(d + 'T12:00').toLocaleDateString('it-IT', { weekday: 'narrow' })}</small></span>`; }).join('')}
     </div>
     ${nbList.length ? `
       <ul class="nb-time">${nbList.map(([id, t]) => `

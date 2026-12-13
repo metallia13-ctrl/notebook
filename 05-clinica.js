@@ -3747,6 +3747,9 @@ function viewExamPrep(key) {
     const shown = showAll ? list : list.slice(0, 40);
     const plan = eqStudyPlan(list, eqPrepOf(key));
     const pd = plan ? plan.perDay : perDay;
+    // v4.72: il ritmo di partenza, per capire quando sei rimasta indietro e usare un giorno di margine
+    const pr = eqPrepOf(key);
+    if (plan && pr && plan.bufOn && plan.capBase > 0 && (!pr.plan || pr.plan.rateFor !== pr.date || pr.plan.rateN !== list.length || !pr.plan.rate)) planSave(key, p2 => { p2.rate = Math.round(plan.capBase * 10000) / 10000; p2.rateFor = pr.date; p2.rateN = list.length; });
     setView(`
       <div class="back-row"><a class="back" href="#/examq">Domande d’esame</a></div>
       <header class="page-head"><div><h1>Preparazione all’esame</h1><p class="lede">${esc(eqSubjLabel(key))}: gli argomenti che escono di più, a partire da quelli su cui sei più indietro.</p></div>
@@ -3816,6 +3819,12 @@ function viewExamPrep(key) {
         if (pa) {
           if (pa.dataset.planAct === 'pp') { if (await planPostponeFlow(key)) again(); }
           else if (pa.dataset.planAct === 'pp-undo') { await planPostponeUndo(key); again(); }
+          else if (pa.dataset.planAct === 'buf') {
+            const on2 = !(eqPrepOf(key)?.plan?.buffer !== false);
+            await planSave(key, p2 => { p2.buffer = on2; delete p2.rate; delete p2.rateFor; delete p2.rateN; });
+            toast(on2 ? 'Giorni di margine attivi: uno ogni 5 giorni, senza argomenti nuovi' : 'Giorni di margine tolti');
+            again();
+          }
         }
       });
       pl.addEventListener('change', e => {
@@ -3956,35 +3965,55 @@ function eqStudyPlan(list, prep) {
   // --- gli argomenti nuovi: prima quelli che hai messo tu, poi gli altri pareggiando carico e somiglianze
   const noNewToday = pp && pp.how === 'day';
   const firstDay = noNewToday && studyN > 1 ? 1 : 0;
-  const okDay = (o, d) => d >= firstDay && d < studyN && !(away[o.x.id] || []).includes(plan[d].date);
+  // v4.72: giorni di margine. Ogni 5 giorni uno senza argomenti nuovi (contati dalla data dell’esame,
+  // così restano fermi): se salti un giorno, il piano consuma un margine invece di caricare tutti gli altri
+  const bufOn = !(prep.plan && prep.plan.buffer === false);
+  let bufDays = [];
+  if (bufOn && studyN >= 8) bufDays = plan.filter(p => p.i < studyN - 1 && p.i >= firstDay && (days - p.i) >= 6 && (days - p.i - 6) % 5 === 0).map(p => p.i);
+  const bufAll = bufDays.length;
+  const okDay = (o, d) => d >= firstDay && d < studyN && !bufSet.has(d) && !(away[o.x.id] || []).includes(plan[d].date);
   const dayOf = new Map();
   const place = (o, d) => { dayOf.set(o.x.id, d); newW[d] += wOf(o); newOn[d].push(o); if ((diff.get(o.x.id) || {}).d === 3) hardOn[d]++; };
   const pinned = fresh.filter(o => pins[o.x.id]);
   const free = fresh.filter(o => !pins[o.x.id]);
   pinned.forEach(o => place(o, Math.max(firstDay, Math.min(studyN - 1, dayDiff(today, pins[o.x.id])))));
-  const studyAvail = Math.max(1, studyN - firstDay);
   const totalW = fresh.reduce((a, o) => a + wOf(o), 0) + newW.reduce((a, v) => a + v, 0) - pinned.reduce((a, o) => a + wOf(o), 0);
-  const cap = Math.max(1, totalW / studyAvail);
+  const rawCap = nBuf => totalW / Math.max(1, studyN - firstDay - nBuf);
+  const capBase = rawCap(bufDays.length);
+  // se sei rimasta indietro rispetto al ritmo di partenza, i margini più vicini diventano giorni di studio:
+  // uno per ogni giorno di studio che manca per tornare a quel ritmo
+  // il ritmo vale per questa data e per questo elenco di domande: se ne aggiungi, si riparte da capo
+  const rate = prep.plan && prep.plan.rateFor === date && prep.plan.rateN === list.length ? +prep.plan.rate || 0 : 0;
+  if (rate > 0) {
+    const need = Math.round(totalW / rate - (studyN - firstDay - bufDays.length));
+    for (let k = 0; k < need && bufDays.length; k++) bufDays.shift();
+  }
+  const bufSet = new Set(bufDays);
+  const studyAvail = Math.max(1, studyN - firstDay - bufDays.length);
+  const cap = Math.max(1, rawCap(bufDays.length));
   const nHard = fresh.filter(o => (diff.get(o.x.id) || {}).d === 3).length;
   const hardMax = Math.max(1, Math.ceil(nHard / studyAvail));
   let ptr = firstDay;
   const full = d => newW[d] >= cap * 0.95;
   free.forEach(o => {
-    while (ptr < studyN - 1 && full(ptr)) ptr++;
+    while (ptr < studyN - 1 && (full(ptr) || bufSet.has(ptr))) ptr++;
     const w = wOf(o), hard = (diff.get(o.x.id) || {}).d === 3;
     const score = d => {
       if (!okDay(o, d)) return Infinity;
       let s = Math.abs(d - ptr) * 2 + newW[d] / cap;
       if (newW[d] > 0 && newW[d] + w > cap * 1.2) s += 100;
-      if (newOn[d].some(x => eqSimilar(x.x.q, o.x.q))) s += 45;
+      // due argomenti simili nello stesso giorno sono peggio di un giorno un po’ più pieno
+      if (newOn[d].some(x => eqSimilar(x.x.q, o.x.q))) s += 120;
       if ((newOn[d - 1] || []).some(x => eqSimilar(x.x.q, o.x.q)) || (newOn[d + 1] || []).some(x => eqSimilar(x.x.q, o.x.q))) s += 3;
       if (hard && hardOn[d] >= hardMax) s += 25;
       return s;
     };
     let best = -1, bs = Infinity;
     for (let d = ptr; d < Math.min(studyN, ptr + 4); d++) { const sc = score(d); if (sc < bs) { bs = sc; best = d; } }
-    if (bs >= 100 || best < 0) for (let d = firstDay; d < studyN; d++) { const sc = score(d); if (sc < bs) { bs = sc; best = d; } }
+    // troppo pieno o con un argomento simile: cerco in tutti i giorni (v4.72: con i margini ci sono meno giorni vicini)
+    if (bs >= 45 || best < 0) for (let d = firstDay; d < studyN; d++) { const sc = score(d); if (sc < bs) { bs = sc; best = d; } }
     if (best < 0) best = Math.max(firstDay, Math.min(studyN - 1, ptr));
+    if (best >= 0 && bufSet.has(best) && bs === Infinity) { let d = best; while (d < studyN - 1 && bufSet.has(d)) d++; best = d; }
     place(o, best);
   });
   // Rimanda “fai slittare tutto”: ogni nuovo un giorno più avanti; quelli che escono dall’ultimo giorno
@@ -4037,8 +4066,9 @@ function eqStudyPlan(list, prep) {
     p.load = p.items.reduce((a, it) => a + (it.type === 'new' ? EQ_DIFF_W[it.diff || 2] : it.type === 'sim' ? 1.5 : it.type === 'weak' ? 0.6 : it.type === 'ol' ? 0.15 : 0.3 * EQ_DIFF_W[it.diff || 2]), 0);
   });
   const studied = list.filter(o => (log[o.x.id] || []).length).length;
-  const perDay = Math.max(1, Math.ceil((fresh.length + newToday) / Math.max(1, studyN)));
-  return { days, simN, studyN, perDay, plan, studied, fresh: fresh.length, ready: ready.length, pp };
+  const perDay = Math.max(1, Math.ceil((fresh.length + newToday) / Math.max(1, studyN - bufDays.length)));
+  bufSet.forEach(i => { plan[i].buf = true; });
+  return { days, simN, studyN, perDay, plan, studied, fresh: fresh.length, ready: ready.length, pp, bufOn, buf: bufDays.length, bufUsed: bufAll - bufDays.length, capBase };
 }
 const PLAN_KIND = { new: 'Da studiare', rev: 'Ripasso', weak: 'Punto debole', ol: 'Scaletta', sim: 'Simulazione' };
 function planDayLabel(d, i) {
@@ -4059,10 +4089,10 @@ function planHtml(key, pl) {
   const maxLoad = Math.max(1, ...pl.plan.map(p => p.load));
   const strip = pl.plan.map(p => {
     const n = p.items.length, dn = p.items.filter(it => it.done).length;
-    return `<button type="button" class="plan-day ${p.i === sel.i ? 'sel' : ''} ${p.sim ? 'sim' : ''} ${p.eve ? 'eve' : ''} ${p.i === 0 ? 'today' : ''}" data-plan-day="${p.i}" aria-pressed="${p.i === sel.i}">
+    return `<button type="button" class="plan-day ${p.i === sel.i ? 'sel' : ''} ${p.sim ? 'sim' : ''} ${p.eve ? 'eve' : ''} ${p.buf ? 'buf' : ''} ${p.i === 0 ? 'today' : ''}" data-plan-day="${p.i}" aria-pressed="${p.i === sel.i}">
       <b>${esc(planDayLabel(p.date, p.i))}</b>
       <span class="plan-load"><i style="width:${Math.round((p.load / maxLoad) * 100)}%"></i></span>
-      <small>${p.eve ? 'vigilia' : p.sim ? 'simulazione' : `${p.items.filter(it => it.type === 'new').length} nuovi · ${p.items.filter(it => it.type === 'rev').length} rip.`}${p.i === 0 && dn ? ` · ${dn}✓` : ''}${!n ? ' · libero' : ''}</small>
+      <small>${p.eve ? 'vigilia' : p.sim ? 'simulazione' : p.buf && !p.items.some(it => it.type === 'new') ? `margine · ${p.items.filter(it => it.type === 'rev').length} rip.` : `${p.items.filter(it => it.type === 'new').length} nuovi · ${p.items.filter(it => it.type === 'rev').length} rip.`}${p.i === 0 && dn ? ` · ${dn}✓` : ''}${!n ? ' · libero' : ''}</small>
     </button>`;
   }).join('');
   const isToday = sel.i === 0;
@@ -4086,14 +4116,16 @@ function planHtml(key, pl) {
   };
   const tip = sel.eve ? 'La vigilia: niente di nuovo. Ripeti a voce la frase d’apertura e i punti delle scalette, poi riposati.'
     : sel.sim ? 'Giorno di simulazione: un esame orale completo, poi i punti deboli che escono di più.'
+    : sel.buf ? 'Giorno di margine: niente argomenti nuovi. Serve a recuperare se qualche giorno salta; se sei in pari, bastano i ripassi, o riposati.'
     : 'Prima gli argomenti nuovi (leggi la sezione, poi “Interrogami”), poi i ripassi: bastano la scaletta a voce e qualche flashcard.';
   return `<section class="plan" aria-label="Piano fino all’esame">
     <div class="plan-head"><h2>Piano fino all’esame</h2>
       <div class="inline plan-head-acts">
         ${pl.pp ? `<span class="plan-pp">⏭ Oggi rimandato: ${pl.pp.what === 'all' ? 'nuovi e ripassi' : 'solo i nuovi'}, ${pl.pp.how === 'shift' ? 'tutto il piano slitta di un giorno' : 'solo quelli di oggi'}</span><button class="btn sm ghost" type="button" data-plan-act="pp-undo">Annulla</button>`
           : '<button class="btn sm" type="button" data-plan-act="pp" title="Oggi non ce la fai? Sposta gli argomenti di oggi (o tutto il piano) più avanti">⏭ Rimanda</button>'}
+        <button class="btn sm ghost" type="button" data-plan-act="buf" aria-pressed="${pl.bufOn}" title="Ogni 5 giorni un giorno senza argomenti nuovi, per recuperare i giorni che saltano">Margine: ${pl.bufOn ? 'sì' : 'no'}</button>
       </div>
-      <p class="hint">${pl.fresh} da studiare la prima volta (circa ${pl.perDay} al giorno), ${pl.ready} già pronti da ripassare${pl.simN ? `, ${pl.simN} ${pl.simN === 1 ? 'giorno' : 'giorni'} di simulazione` : ''}. Ogni giorno mescola argomenti facili e difficili e tiene lontani quelli simili; con <b>↔ Cambia</b> scegli tu. Spunta quello che fai oggi: il resto del piano si sistema da solo.</p></div>
+      <p class="hint">${pl.fresh} da studiare la prima volta (circa ${pl.perDay} al giorno), ${pl.ready} già pronti da ripassare${pl.simN ? `, ${pl.simN} ${pl.simN === 1 ? 'giorno' : 'giorni'} di simulazione` : ''}.${pl.bufOn && (pl.buf || pl.bufUsed) ? ` ${pl.buf ? `${pl.buf} ${pl.buf === 1 ? 'giorno' : 'giorni'} di margine, senza argomenti nuovi` : 'Nessun giorno di margine rimasto'}${pl.bufUsed ? ` (${pl.bufUsed} già ${pl.bufUsed === 1 ? 'usato' : 'usati'} per recuperare)` : ''}.` : ''} Ogni giorno mescola argomenti facili e difficili e tiene lontani quelli simili; con <b>↔ Cambia</b> scegli tu. Spunta quello che fai oggi: il resto del piano si sistema da solo.</p></div>
     <div class="plan-strip">${strip}</div>
     <div class="plan-sel">
       <p class="plan-title"><b>${esc(sel.i === 0 ? `Oggi, ${planLongLabel(sel.date)}` : sel.i === 1 ? `Domani, ${planLongLabel(sel.date)}` : planLongLabel(sel.date))}</b> <span class="muted-inline">${sel.items.length ? (isToday ? `${todo} da fare${sel.items.length - todo ? `, ${sel.items.length - todo} fatti` : ''}` : `${sel.items.length} ${sel.items.length === 1 ? 'cosa' : 'cose'}`) : 'niente in programma'}</span></p>
@@ -8518,9 +8550,10 @@ const Focus = {
       const k = b.dataset.fx;
       if (k === 'end') this.finish();
       else if (k === 'pause') this.togglePause();
+      else if (k === 'more' && this.st) { this.st.until += 5 * 60000; this.st.work += 5; this.save(); this.tick(); }
       else if (k === 'go' && this.st?.secId) go(`#/sec/${this.st.secId}/read`);
     });
-    if (this.st) this.resume();
+    if (this.st) { this.resume(); if (this.st.micro && this.st.phase === 'ready') setTimeout(() => this.microSheet(), 1200); }
   },
   // la finestra per iniziare
   start(secId = '') {
@@ -8565,22 +8598,60 @@ const Focus = {
     const s = this.st;
     if (!s) { this.bar.hidden = true; clearInterval(this.t); document.body.classList.remove('focus-on'); return; }
     if (!s.paused && Date.now() >= s.until) {
-      if (s.phase === 'work') { s.worked += s.work * 60000; s.blocks++; s.phase = 'break'; s.until = Date.now() + s.brk * 60000; this.save(); this.breakSheet(); try { navigator.vibrate?.([80, 60, 80]); } catch { /* niente */ } }
+      if (s.phase === 'work' && s.micro) { s.worked += s.work * 60000; s.blocks++; s.phase = 'ready'; this.save(); this.microSheet(); try { navigator.vibrate?.([60, 40, 60]); } catch { /* niente */ } }
+      else if (s.phase === 'work') { s.worked += s.work * 60000; s.blocks++; s.phase = 'break'; s.until = Date.now() + s.brk * 60000; this.save(); this.breakSheet(); try { navigator.vibrate?.([80, 60, 80]); } catch { /* niente */ } }
       else if (s.phase === 'break') { s.phase = 'ready'; this.save(); this.readySheet(); }
     }
     const left = this.left();
     const mm = Math.floor(left / 60000), ss = Math.floor((left % 60000) / 1000);
     const time = `${mm}:${String(ss).padStart(2, '0')}`;
-    const label = s.phase === 'work' ? time : s.phase === 'break' ? `pausa ${time}` : 'pausa finita';
+    const label = s.phase === 'work' ? time : s.phase === 'break' ? `pausa ${time}` : s.micro ? 'fatto ✓' : 'pausa finita';
     this.bar.hidden = false;
     this.bar.className = `focus-bar ph-${s.phase}${s.paused ? ' paused' : ''}`;
     const html = `<span class="fx-goal">${s.secId ? `<button type="button" class="fx-link" data-fx="go" title="Torna a ${esc(s.title)}">🎯</button>` : '🎯'} ${esc(s.goal)}</span>
       <span class="fx-time" aria-label="${s.phase === 'work' ? 'tempo rimasto' : label}">${label}</span>
+      ${s.micro && s.phase === 'work' ? '<button type="button" class="btn sm ghost" data-fx="more">＋5</button>' : ''}
       ${s.phase === 'work' ? `<button type="button" class="btn sm ghost" data-fx="pause">${s.paused ? 'Riprendi' : 'Pausa'}</button>` : ''}
       <button type="button" class="btn sm ghost" data-fx="end">Fine</button>`;
     if (this.bar.dataset.html !== html) { this.bar.innerHTML = html; this.bar.dataset.html = html; }
     document.title = s.phase === 'work' ? `${time} · ${s.goal}` : 'Notebook';
     document.body.classList.toggle('focus-on', s.phase === 'work');
+  },
+  // v4.72: “Solo 5 minuti”: un timer corto su una cosa piccola; alla fine puoi davvero fermarti
+  startMicro(goal, href) {
+    if (this.st) { toast('C’è già una sessione in corso: la trovi in alto'); if (href) go(href); return; }
+    const now = Date.now();
+    this.st = { secId: '', title: '', goal, href: href || '', micro: true, work: 5, brk: 0, phase: 'work', until: now + 5 * 60000, started: now, worked: 0, blocks: 0, paused: 0 };
+    this.save();
+    this.resume();
+    if (href) go(href);
+  },
+  microSheet() {
+    const show = () => {
+      if (!this.st || this.st.phase !== 'ready') return;
+      if ($('#modalRoot').children.length) { setTimeout(show, 2500); return; }
+      const sh = openSheet(`
+        <h2>5 minuti fatti ✓</h2>
+        <p class="sheet-sub">Ti sei messa a studiare, ed era la parte difficile. Puoi fermarti qui: conta anche questo.</p>
+        <div class="modal-actions"><button class="btn ghost" type="button" data-fm="more">Altri 5 minuti</button><button class="btn primary" type="button" data-fm="end">Basta così</button></div>`, { label: 'Cinque minuti fatti' });
+      sh.el.addEventListener('click', e => {
+        const b = e.target.closest('[data-fm]');
+        if (!b) return;
+        sh.close(null);
+        const s = this.st;
+        if (!s) return;
+        if (b.dataset.fm === 'more') { s.phase = 'work'; s.until = Date.now() + 5 * 60000; this.save(); this.tick(); return; }
+        const mins = Math.max(1, Math.round(s.worked / 60000));
+        try { const log = JSON.parse(localStorage.getItem(this.LOG) || '[]'); log.push({ d: todayStr(), m: mins, goal: s.goal, sec: '', ok: 'si', micro: 1 }); localStorage.setItem(this.LOG, JSON.stringify(log.slice(-200))); } catch { /* niente */ }
+        this.st = null; this.save();
+        clearInterval(this.t);
+        this.bar.hidden = true;
+        document.body.classList.remove('focus-on');
+        document.title = 'Notebook';
+        toast(`Fatto: ${mins} ${mins === 1 ? 'minuto' : 'minuti'}. Va benissimo così.`);
+      });
+    };
+    show();
   },
   togglePause() {
     const s = this.st;
@@ -8621,6 +8692,17 @@ const Focus = {
   finish() {
     const s = this.st;
     if (!s) return;
+    if (s.micro) {
+      const done = s.worked + (s.phase === 'work' ? (s.work * 60000 - this.left()) : 0);
+      const m = Math.round(done / 60000);
+      this.st = null; this.save();
+      clearInterval(this.t);
+      this.bar.hidden = true;
+      document.body.classList.remove('focus-on');
+      document.title = 'Notebook';
+      toast(m >= 1 ? `Fatto: ${m} ${m === 1 ? 'minuto' : 'minuti'}. Va bene così.` : 'Chiuso. Si riparte quando vuoi.');
+      return;
+    }
     const worked = s.worked + (s.phase === 'work' ? (s.work * 60000 - this.left()) : 0);
     const mins = Math.round(worked / 60000);
     this.st = null; this.save();

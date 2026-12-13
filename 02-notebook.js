@@ -57,6 +57,9 @@ function viewNotebooks() {
   const todayBits = [];
   if (dueSecs) todayBits.push(`${dueSecs} ${dueSecs === 1 ? 'sezione' : 'sezioni'} da ripassare`);
   if (cardsNow) todayBits.push(`${cardsNow} flashcard da studiare`);
+  // v4.72: come va oggi, giornata no, ripartenza dopo una pausa
+  let care = { html: '', hideNow: false };
+  if (nbs.length) { try { care = careHome(); } catch (err) { ErrLog.add('js', err.message, err.stack); } }
   setView(`
     <header class="page-head">
       <h1>I tuoi notebook</h1>
@@ -64,7 +67,8 @@ function viewNotebooks() {
     </header>
     ${DataGuard.bannerHtml()}
     ${Resume.target() ? `<a class="resume-card" href="#/resume"><span class="resume-ic" aria-hidden="true">↺</span><span class="row-main"><span class="row-sub">Riprendi da dove eri</span><span class="row-title">${esc(Resume.target().sec.title)}</span></span></a>` : ''}
-    ${nbs.length ? nowCardHtml() : ''}
+    ${care.html}
+    ${nbs.length && !care.hideNow ? nowCardHtml() : ''}
     ${nbs.length ? '<input type="search" class="input search" id="globalSearch" placeholder="Cerca in appunti, flashcard, PDF, glossario…" aria-label="Cerca in appunti, flashcard, PDF, glossario e note cliniche"><div id="searchOut" hidden></div>' : ''}
     ${nbs.length ? `
       <ul class="list" id="nbList">
@@ -95,6 +99,7 @@ function viewNotebooks() {
     if (nb) go(`#/nb/${nb.id}`);
   });
   on('[data-act="now-next"]', 'click', () => { nowSkip++; const y = window.scrollY; viewNotebooks(); window.scrollTo(0, y); });
+  if (care.html) bindCareHome(care);
   const gs = $('#globalSearch');
   if (gs && $('#searchOut')) bindUnifiedSearch(gs, $('#searchOut'), $('#nbList'));
 }
@@ -6295,6 +6300,7 @@ function readingToolsHtml() {
     <button type="button" class="rt-btn" data-rt="move" title="Sposta il paragrafo, il titolo o le voci selezionate in un’altra sezione">↗ Sposta</button>
     <button type="button" class="rt-btn" data-rt="pnote" title="Aggiunge una nota che compare come ⓘ dopo il testo scelto">ⓘ Nota</button>
     <button type="button" class="rt-btn" data-rt="cloze" title="Nascondi nel Cloze">Cloze</button>
+    <button type="button" class="rt-btn rt-burst" data-rt="burst" title="Cloze a raffica: da qui in poi ogni parte che selezioni con la penna viene tenuta da parte, senza toccare altro; alla fine “Crea i cloze”">⚡ Raffica</button>
     <span class="rt-mode" role="group" aria-label="Evidenzia o Sottolinea">
       <button type="button" class="rt-btn rt-mbtn on" data-rtm="hl" aria-pressed="true" title="Evidenzia con i colori qui accanto">🖍</button>
       <button type="button" class="rt-btn rt-mbtn rt-u" data-rtm="ul" aria-pressed="false" title="Sottolinea con i colori qui accanto">S</button>
@@ -6645,6 +6651,7 @@ function setupReadingTools(container, sec) {
       $('.rt-pend-n', b).textContent = `${pending.length} ${pending.length === 1 ? 'parte' : 'parti'}`;
       $('[data-rt="add"]', el).textContent = pending.length ? `＋ Altra parte (${pending.length + 1})` : '＋ Altra parte';
     });
+    if (burst) paintBurst();
   };
   // v4.62: con la S Pen (e col dito) toccare “＋ Altra parte” può far sparire la selezione prima
   // del clic: allora tengo da parte l’ultima selezione vista, come fanno già Cloze e i colori
@@ -6661,6 +6668,75 @@ function setupReadingTools(container, sec) {
     return true;
   };
   const clearPending = () => { pending = []; paintPending(); };
+  // v4.72: cloze a raffica (pensato per la S Pen): ogni selezione finita va tra le parti tenute da parte,
+  // senza barra e senza tocchi in più; “Crea i cloze” le trasforma tutte insieme. Resta attivo finché esci.
+  const BURST_KEY = 'nb-burst';
+  let burst = (() => { try { return sessionStorage.getItem(BURST_KEY) === sec.id; } catch { return false; } })();
+  let pill = null;
+  const paintBurst = () => {
+    if (!burst) { if (pill) pill.remove(); pill = null; document.body.classList.remove('cz-bursting'); return; }
+    if (!pill) {
+      pill = document.createElement('div');
+      pill.className = 'burst-pill';
+      pill.setAttribute('role', 'status');
+      pill.addEventListener('pointerdown', e => e.preventDefault());
+      pill.addEventListener('click', e => {
+        const b = e.target.closest('[data-bp]');
+        if (!b) return;
+        if (b.dataset.bp === 'make') act('cloze');
+        else if (b.dataset.bp === 'end') { setBurst(false); if (pending.length) act('cloze'); }
+      });
+      document.body.append(pill);
+    }
+    document.body.classList.add('cz-bursting');
+    const n = pending.length;
+    pill.innerHTML = `<span class="bp-main"><b>⚡ Cloze a raffica${n ? ` · ${n} ${n === 1 ? 'parte' : 'parti'}` : ''}</b><small>${n ? 'tocca una parte per toglierla' : 'seleziona con la penna le parti da nascondere'}</small></span>${n ? '<button type="button" class="btn sm primary" data-bp="make">Crea i cloze</button>' : ''}<button type="button" class="btn sm ghost" data-bp="end">${n ? 'Fine' : 'Esci'}</button>`;
+  };
+  const setBurst = on2 => {
+    burst = on2;
+    try { if (on2) sessionStorage.setItem(BURST_KEY, sec.id); else sessionStorage.removeItem(BURST_KEY); } catch { /* niente */ }
+    paintBurst();
+  };
+  const burstAdd = () => {
+    const r = addPending();
+    if (r === true) { last = null; lastRange = null; document.getSelection()?.removeAllRanges(); try { navigator.vibrate?.(12); } catch { /* niente */ } }
+    paintBurst();
+    return r;
+  };
+  // un tocco su una parte già tenuta da parte la toglie
+  const onBurstClick = e => {
+    if (!burst || !pending.length) return;
+    const sel = document.getSelection();
+    if (sel && !sel.isCollapsed) return;
+    const pos = document.caretRangeFromPoint ? document.caretRangeFromPoint(e.clientX, e.clientY) : null;
+    if (!pos) return;
+    const i = pending.findIndex(p => { try { return p.range.isPointInRange(pos.startContainer, pos.startOffset); } catch { return false; } });
+    if (i < 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    pending.splice(i, 1);
+    paintPending();
+  };
+  container.addEventListener('click', onBurstClick, true);
+  // se cambi pagina con delle parti ancora da trasformare, le salvo come cloze
+  const burstSaveQuiet = () => {
+    if (!pending.length) return;
+    const rs = [];
+    pending.forEach(p => { const r = findSourceRange(sec.md, p.c.text, p.c.occurrence); if (r && !/\n\s*\n/.test(sec.md.slice(r.start, r.end))) rs.push(r); });
+    rs.sort((a, b) => b.start - a.start);
+    const keep = rs.filter((r, i) => i === 0 || r.end <= rs[i - 1].start);
+    let md = sec.md;
+    keep.forEach(r => { md = applyMarkToMd(md, r, 'cloze'); });
+    pending = [];
+    if (md !== sec.md) { sec.md = md; saveSection(sec); toast(`${keep.length} ${keep.length === 1 ? 'cloze salvato' : 'cloze salvati'}`); }
+  };
+  addCleanup(() => {
+    if (burst) burstSaveQuiet();
+    container.removeEventListener('click', onBurstClick, true);
+    if (pill) pill.remove();
+    pill = null;
+    document.body.classList.remove('cz-bursting');
+  });
   const capture = () => {
     const sel = document.getSelection();
     if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
@@ -6677,7 +6753,8 @@ function setupReadingTools(container, sec) {
     const listText = extractSelectedListMd(container, range);
     return { text: text.trim(), occurrence, listText };
   };
-  const stable = stableSelection(bar, () => { const c = capture(); if (c) last = c; return !!c; }, { place: () => placeSelBar(bar, container) });
+  const stable = stableSelection(bar, () => { const c = capture(); if (c) last = c; if (c && burst) { burstAdd(); return false; } return !!c; }, { place: () => placeSelBar(bar, container) });
+  if (burst) setTimeout(paintBurst, 0);
   // scorrendo, la barra segue la selezione
   let rafPlace = 0;
   const onScrollPlace = () => { if (bar.hidden || rafPlace) return; rafPlace = requestAnimationFrame(() => { rafPlace = 0; if (!bar.hidden) placeSelBar(bar, container); }); };
@@ -6686,7 +6763,8 @@ function setupReadingTools(container, sec) {
   const onSel = () => {
     const c = capture();
     if (c) { clearTimeout(hideTimer); last = c; try { lastRange = document.getSelection().getRangeAt(0).cloneRange(); } catch { lastRange = null; } stable.changed(); }
-    else if (pending.length) { stable.cancel(); clearTimeout(hideTimer); bar.hidden = false; placeSelBar(bar, container); }
+    else if (pending.length && !burst) { stable.cancel(); clearTimeout(hideTimer); bar.hidden = false; placeSelBar(bar, container); }
+    else if (burst) { stable.cancel(); bar.hidden = true; }
     else if (!bar.hidden) { stable.cancel(); clearTimeout(hideTimer); hideTimer = setTimeout(() => { bar.hidden = true; }, 700); }
     else stable.cancel();
   };
@@ -6698,6 +6776,7 @@ function setupReadingTools(container, sec) {
   const onMultiDown = e => {
     if (e.pointerType !== 'mouse' || e.button !== 0) return;
     if (e.ctrlKey || e.metaKey) { addPending(); return; }
+    if (burst) return;
     if (pending.length && !touchDevice()) clearPending();
   };
   container.addEventListener('pointerdown', onMultiDown, true);
@@ -6711,6 +6790,14 @@ function setupReadingTools(container, sec) {
       return;
     }
     if (kind === 'clearpend') { clearPending(); if (!capture()) bar.hidden = true; return; }
+    if (kind === 'burst') {
+      setBurst(true);
+      bar.hidden = true;
+      closeMenu();
+      if (capture() || (last && lastRange)) burstAdd();
+      toast('Cloze a raffica: seleziona le parti una dopo l’altra, poi “Crea i cloze”');
+      return;
+    }
     clearTimeout(hideTimer);
     bar.hidden = true;
     closeMenu();

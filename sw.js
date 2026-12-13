@@ -1,13 +1,16 @@
 /* StudyHub Notebook: service worker
-   - file dell'app: prima la rete (così vedi subito gli aggiornamenti), poi la copia salvata se sei offline
+   - v4.72: i file dell'app si aprono dalla copia salvata di questa versione (avvio immediato, anche con
+     la rete lenta del telefono). Quando carichi una versione nuova, il browser vede che questo file è
+     cambiato, scarica tutti i file nuovi insieme e l'app propone “Aggiorna”.
+   - gli altri file del sito: prima la rete, poi la copia salvata se sei offline
    - librerie e font dai CDN: prima la copia salvata (hanno versioni fisse)
    - chiamate all'AI e a Drive: mai toccate */
-const VERSION = 'nb-4.71';
+const VERSION = 'nb-4.72';
 const APP_CACHE = `${VERSION}-app`;
 const CDN_CACHE = 'nb-cdn-1';
 const SHARE_CACHE = 'nb-share';
 // v3.74: le librerie sono nella cartella lib; quelle del PDF (grandi) si salvano al primo uso
-const APP_FILES = ['./', './index.html', './01-base.js', './02-notebook.js', './03-flashcard.js', './04-pdf.js', './05-clinica.js', './06-app.js', './07-schemi.js', './08-vie.js', './style.css', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './lib/marked.umd.js', './lib/purify.min.js'];
+const APP_FILES = ['./', './index.html', './01-base.js', './02-notebook.js', './03-flashcard.js', './04-pdf.js', './05-clinica.js', './06-app.js', './07-schemi.js', './08-vie.js', './09-cura.js', './style.css', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './lib/marked.umd.js', './lib/purify.min.js'];
 const PDF_FILES = ['./lib/pdf.min.mjs', './lib/pdf.worker.min.mjs'];
 const CDN_FILES = [];
 const CDN_HOSTS = ['cdnjs.cloudflare.com', 'fonts.googleapis.com', 'fonts.gstatic.com', 'cdn.jsdelivr.net'];
@@ -16,7 +19,8 @@ const NETWORK_TIMEOUT = 5000;
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const app = await caches.open(APP_CACHE);
-    await app.addAll(APP_FILES);
+    // dalla rete, non dalla memoria del browser: GitHub Pages tiene i file per 10 minuti
+    await app.addAll(APP_FILES.map(u => new Request(u, { cache: 'reload' })));
     // il lettore PDF si prepara subito, ma se non ci riesce lo salva al primo uso
     await Promise.all(PDF_FILES.map(u => app.add(u).catch(() => {})));
     const cdn = await caches.open(CDN_CACHE);
@@ -44,7 +48,7 @@ self.addEventListener('fetch', event => {
   }
   if (req.method !== 'GET') return;
   if (url.origin === self.location.origin && url.pathname.startsWith(new URL(self.registration.scope).pathname)) {
-    event.respondWith(networkFirst(req));
+    event.respondWith(isAppFile(req, url) ? appFirst(req) : networkFirst(req));
   } else if (CDN_HOSTS.includes(url.hostname)) {
     event.respondWith(cacheFirst(req));
   }
@@ -71,6 +75,20 @@ async function receiveShare(req) {
     await cache.put(scope + '__share/meta', new Response(JSON.stringify(meta), { headers: { 'Content-Type': 'application/json' } }));
   } catch (err) { /* l’app mostrerà il modulo vuoto */ }
   return Response.redirect(scope + 'index.html?shared=1', 303);
+}
+
+const APP_PATHS = new Set(APP_FILES.map(u => new URL(u, self.registration.scope).pathname));
+function isAppFile(req, url) {
+  if (req.mode === 'navigate') return true;
+  return APP_PATHS.has(url.pathname);
+}
+// la copia salvata con questa versione; la rete solo se manca
+async function appFirst(req) {
+  const cache = await caches.open(APP_CACHE);
+  const key = req.mode === 'navigate' ? new URL('index.html', self.registration.scope).href : req;
+  const hit = await cache.match(key, { ignoreSearch: true });
+  if (hit) return hit;
+  return networkFirst(req);
 }
 
 async function networkFirst(req) {

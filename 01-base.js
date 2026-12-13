@@ -10,7 +10,30 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '4.71';
+const APP_VERSION = '4.72';
+
+/* v4.72: registro degli errori. Quello che va storto (errori del programma e messaggi rossi)
+   resta annotato su questo dispositivo: lo vedi in Impostazioni → Backup e app e lo puoi copiare. */
+const ErrLog = {
+  KEY: 'nb-errlog',
+  list() { try { const a = JSON.parse(localStorage.getItem(this.KEY) || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } },
+  add(k, msg, extra = '') {
+    const m = String(msg || '').trim().slice(0, 400);
+    if (!m) return;
+    // rumore dei browser, non sono problemi dell’app
+    if (/ResizeObserver loop|^Script error\.?$|AbortError|The play\(\) request was interrupted|NotAllowedError: play\(\)/i.test(m)) return;
+    const a = this.list();
+    const prev = a[a.length - 1];
+    const now = Date.now();
+    if (prev && prev.m === m && now - prev.t < 5000) { prev.n = (prev.n || 1) + 1; }
+    else a.push({ t: now, k, m, x: String(extra || '').slice(0, 900), h: String(location.hash || '').slice(0, 120), v: APP_VERSION });
+    try { localStorage.setItem(this.KEY, JSON.stringify(a.slice(-80))); } catch { /* spazio pieno */ }
+  },
+  clear() { try { localStorage.removeItem(this.KEY); } catch { /* niente */ } },
+  recent(days = 7) { const from = Date.now() - days * 86400000; return this.list().filter(e => e.t >= from); }
+};
+window.addEventListener('error', e => { if (e && e.message) ErrLog.add('js', e.message, e.error && e.error.stack ? e.error.stack : `${String(e.filename || '').split('/').pop()}:${e.lineno}:${e.colno}`); });
+window.addEventListener('unhandledrejection', e => { const r = e && e.reason; ErrLog.add('js', r && r.message ? r.message : String(r), r && r.stack ? r.stack : ''); });
 
 // v4.01: Safari (iPad e iPhone) non sa ancora leggere un ReadableStream con “for await”.
 // Il lettore PDF lo usa per prendere il testo delle pagine: senza questo, su iPad il testo
@@ -2003,6 +2026,7 @@ function clampFixed(el, { centerX = null, left = null, top = null, gap = 8, bott
 }
 
 function toast(msg, kind = '', action = null) {
+  if (kind === 'err') ErrLog.add('msg', msg);
   const el = document.createElement('div');
   el.className = `toast ${kind}`;
   el.textContent = msg;
@@ -2082,7 +2106,7 @@ function updateBadge() {
   }
   // Numero sull’icona dell’app installata, dove il sistema lo supporta
   if (navigator.setAppBadge) {
-    const total = dueN + cc.l + cc.r;
+    const total = S().lowStim ? 0 : dueN + cc.l + cc.r;
     (total ? navigator.setAppBadge(total) : navigator.clearAppBadge()).catch(() => {});
   }
 }
@@ -2098,8 +2122,11 @@ function applyTheme() {
   html.style.setProperty('--read-font', READ_FONTS[S().readFont] || READ_FONTS.literata);
   html.style.setProperty('--read-size', READ_SIZES[S().readSize] || READ_SIZES.m);
   html.style.setProperty('--read-lh', READ_LH[S().readSpacing] || READ_LH.normal);
-  const uiScale = Math.max(0.85, Math.min(1.5, +S().uiScale || 1.12));
-  html.style.setProperty('--ui-scale', String(uiScale));
+  // v4.72: vista a basso stimolo: testo un po’ più grande, niente numeri, badge, animazioni e decorazioni
+  const low = !!S().lowStim;
+  html.classList.toggle('lowstim', low);
+  const uiScale = Math.max(0.85, Math.min(1.5, +S().uiScale || 1.12)) + (low ? 0.08 : 0);
+  html.style.setProperty('--ui-scale', String(Math.min(1.6, uiScale)));
   const meta = $('meta[name="theme-color"]');
   if (meta) meta.content = (look === 'classic' ? { dark: '#0c1020', light: '#f3f5fb', sepia: '#f2e9d5' } : { dark: '#0b1820', light: '#f1f7f9', sepia: '#eef0ea' })[theme];
 }
@@ -2196,7 +2223,7 @@ function route() {
     : p0 === 'tag' || p0 === 'exam' || p0 === 'graph' ? 'notebooks'
     : (p0 === 'viva' && (p1 === 'exam' || p1 === 'examq')) || (p0 === 'scaletta' && p1 === 'eq') ? 'examq'
     : p0 === 'scaletta' || p0 === 'presenta' ? 'notebooks'
-    : ['deck', 'card', 'study'].includes(p0) ? 'cards'
+    : ['deck', 'card', 'study', 'ascolta'].includes(p0) ? 'cards'
     : p0 === 'vie' ? 'quiz' : p0;
   $$('.nav a').forEach(a => {
     const onIt = a.dataset.nav === navKey || (a.dataset.nav === 'more' && MORE_KEYS.includes(navKey));
@@ -2245,6 +2272,7 @@ function route() {
     case 'formato': return viewFormat(p1);
     case 'ask': return viewAsk(p1);
     case 'inbox': return viewInbox();
+    case 'cinque': location.replace('#/notebooks'); setTimeout(() => Micro.open(), 0); return;
     case 'focus': location.replace('#/notebooks'); setTimeout(() => Focus.start(Resume.target()?.sec?.id || ''), 0); return;
     case 'papers': return viewPapers(p1, p2);
     case 'raccolta': return viewClips(p1, p2);
@@ -2254,6 +2282,7 @@ function route() {
     case 'split': location.replace('#/notebooks'); setTimeout(() => Split.pick(), 0); return;
     case 'incomplete': return viewIncomplete();
     case 'vie': return viewVie(p1, p2);
+    case 'ascolta': return viewListen(p1, p2);
     default: return viewNotebooks();
   }
 }
@@ -4152,6 +4181,8 @@ const ICONS = {
   ask: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/><path d="M10 9.5a2 2 0 1 1 2.8 1.8c-.5.3-.8.7-.8 1.2M12 14.5v.01"/></svg>',
   inbox: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>',
   focus: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".8"/></svg>',
+  cinque: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5M10 2h4"/></svg>',
+  ascolta: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></svg>',
   formato: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 10h10M4 14h16M4 18h10"/><path d="m17 10 2 2 3-4"/></svg>',
   scores: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
   micro: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8"/></svg>',
@@ -4242,8 +4273,12 @@ const Stats = {
     if (keys.length > 420) keys.sort().slice(0, keys.length - 400).forEach(k => delete this.data.d[k]);
     this.save();
   },
-  addReview() { this.day().r += 1; this.save(); pushStatsSoon(); }
+  addReview() { this.day().r += 1; this.save(); pushStatsSoon(); },
+  // v4.72: una giornata no (o i giorni saltati, se lo dici tu) non interrompe la serie
+  markGentle(d = todayStr()) { this.day(d).g = 1; this.save(); pushStatsSoon(5000); }
 };
+// un giorno “conta” per la serie se hai studiato, valutato qualcosa o era una giornata no
+const dayCounts = s => !!(s && (s.t || s.r || s.g));
 // Conta il tempo passato su sezioni (tranne Modifica) e flashcard, solo se stai usando l’app
 const Tracker = {
   last: Date.now(),
@@ -4256,6 +4291,7 @@ const Tracker = {
     const [p0, p1, p2] = decodeURIComponent(location.hash.replace(/^#\/?/, '')).split('/');
     if (p0 === 'sec' && p2 !== 'edit') return secById(p1)?.notebookId || '';
     if (p0 === 'pdf') return pdfById(p1)?.notebookId || '';
+    if (p0 === 'ascolta') return p1 && p1 !== 'all' && !p1.startsWith('tag-') && !p1.startsWith('sec-') ? p1 : '';
     if (p0 === 'study') {
       if (!p1 || p1 === 'all' || p1.startsWith('tag-')) return '';
       if (p1.startsWith('sec-')) return secById(p1.slice(4))?.notebookId || '';
@@ -5237,6 +5273,7 @@ async function restoreBackup(bk) {
       if (!cur) { st.d[day] = v; return; }
       cur.t = Math.max(cur.t || 0, v.t || 0);
       cur.r = Math.max(cur.r || 0, v.r || 0);
+      if (v.g) cur.g = 1;
       Object.entries(v.nb || {}).forEach(([id, t]) => { cur.nb[id] = Math.max(cur.nb[id] || 0, t); });
     });
     const seen = new Set((st.exams || []).map(x => `${x.d}|${x.key}|${x.score}|${x.n}`));
@@ -5301,6 +5338,7 @@ function statsMerged() {
     const x = d[day] || (d[day] = { t: 0, r: 0, nb: {} });
     x.t += v.t || 0;
     x.r += v.r || 0;
+    if (v.g) x.g = 1;
     Object.entries(v.nb || {}).forEach(([id, t]) => { x.nb[id] = (x.nb[id] || 0) + t; });
   });
   add(own.d);
@@ -5447,7 +5485,7 @@ const Nav = {
     const p = String(h || '').replace(/^#\/?/, '').split('/');
     if (p[0] === 'sec') { const s = secById(p[1]); return s ? `Torna a “${s.title}”` : 'Indietro'; }
     if (p[0] === 'nb') { const n = nbById(p[1]); const g = n && p[2] ? groupsOf(n).find(x => x.id === p[2]) : null; return g ? `Torna a ${g.name}` : n ? `Torna a ${n.name}` : 'Indietro'; }
-    const names = { vie: 'Vie nervose', presenta: 'Presentazione', scaletta: 'Scaletta', quiz: 'Allenamento', pad: 'Blocco note', scores: 'Score clinici', viva: 'Interrogazione', papers: 'Articoli', raccolta: 'Raccolta', micro: 'Microbiologia', pharma: 'Farmacologia', anat: 'Atlante di anatomia', atlas: 'Atlante diagnostico', diary: 'Diario di tirocinio', examq: 'Domande d’esame', semei: 'Semeiotica', lab: 'Medicina di laboratorio', cases: 'Casi clinici', incomplete: 'Da completare', review: 'Ripasso', search: 'Cerca', calendar: 'Calendario', clinic: 'Note cliniche', glossary: 'Glossario', cards: 'Flashcard', pdfs: 'PDF', pdf: 'PDF', notebooks: 'Notebook', tag: p[1] ? `#${p[1]}` : 'Tag', exam: 'Simulazione' };
+    const names = { ascolta: 'Ascolto a occhi chiusi', vie: 'Vie nervose', presenta: 'Presentazione', scaletta: 'Scaletta', quiz: 'Allenamento', pad: 'Blocco note', scores: 'Score clinici', viva: 'Interrogazione', papers: 'Articoli', raccolta: 'Raccolta', micro: 'Microbiologia', pharma: 'Farmacologia', anat: 'Atlante di anatomia', atlas: 'Atlante diagnostico', diary: 'Diario di tirocinio', examq: 'Domande d’esame', semei: 'Semeiotica', lab: 'Medicina di laboratorio', cases: 'Casi clinici', incomplete: 'Da completare', review: 'Ripasso', search: 'Cerca', calendar: 'Calendario', clinic: 'Note cliniche', glossary: 'Glossario', cards: 'Flashcard', pdfs: 'PDF', pdf: 'PDF', notebooks: 'Notebook', tag: p[1] ? `#${p[1]}` : 'Tag', exam: 'Simulazione' };
     return names[p[0]] ? `Torna a ${names[p[0]]}` : 'Indietro';
   },
   init() {

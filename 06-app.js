@@ -37,6 +37,7 @@ function viewSettings() {
     ['ai', 'Intelligenza artificiale'],
     ['sync', 'Sincronizzazione'],
     ['study', 'Studio e flashcard'],
+    ['care', 'Giornate difficili'],
     ['data', 'Backup e app']
   ];
   setView(`
@@ -226,7 +227,12 @@ function viewSettings() {
     </section>
     </div>
 
+    <div class="set-pane" data-spane="care" ${curTab === 'care' ? '' : 'hidden'}>
+    ${careSettingsHtml()}
+    </div>
+
     <div class="set-pane" data-spane="data" ${curTab === 'data' ? '' : 'hidden'}>
+    ${careDataHtml()}
     <section class="block">
       <h2>Backup</h2>
       <p class="hint">Un file unico con notebook, sezioni, flashcard, immagini, fogli del blocco note, PDF con annotazioni e segnalibri, glossario, note cliniche, prompt, statistiche e preferenze di lettura. Le chiavi dell’AI e la frase segreta di Drive restano fuori. Tienilo da parte prima di cambiare telefono.</p>
@@ -290,6 +296,7 @@ function viewSettings() {
   });
 
   bindSettingsPrompts($('#view'));
+  bindCareSettings($('#view'));
   const blueSave = () => { st.blueOn = $('#stBlue').checked; st.blueAuto = $('#stBlueAuto').checked; st.blueLevel = +$('#stBlueLevel').value; Settings.save(); applyBlueLight(); NavTheme.paint(); };
   ['#stBlue', '#stBlueAuto'].forEach(id => $(id).addEventListener('change', blueSave));
   $('#stBlueLevel').addEventListener('input', blueSave);
@@ -785,6 +792,16 @@ function viewGuide() {
         <li><strong>== Cloze al volo e ❓ Collega (anche AI)</strong>: dentro Prima passata puoi selezionare i termini che ti sfuggono in Verifica e trasformarli subito in <code>==cloze==</code>, oppure generare una domanda causale/clinica sul blocco corrente con verifica rapida.</li>
         <li><strong>⚡ Pre-test (60s) + Radar di lettura</strong>: 3–5 domande veloci prima di leggere per attivare la memoria; poi restano fissate come checklist in cima a Leggi (e in Prima passata) da spuntare mentre trovi le risposte.</li>
       </ul>`)}
+    ${sec('Giornate difficili', `
+      <p>Ci sono giorni in cui studiare costa molta fatica. L’app può chiedere meno senza farti perdere il filo dei ripassi.</p>
+      <ul>
+        <li><strong>Come va oggi?</strong> In cima ai notebook: <em>Bene</em>, <em>Così così</em> (metà delle flashcard nuove), <em>Giornata no</em>. Se non vuoi la domanda, toccala ✕ (si riattiva in Impostazioni → Giornate difficili).</li>
+        <li><strong>Giornata no</strong>: restano solo le flashcard più fragili, una sezione da rivedere a diapositive e, se hai un esame, una scaletta. Il resto va nei prossimi giorni e la serie non si interrompe. Anche fare niente va bene.</li>
+        <li><strong>⏱ Solo 5 minuti</strong>: quando il difficile è cominciare. Scegli una cosa piccola; dopo 5 minuti l’app ti dice che puoi fermarti.</li>
+        <li><strong>🎧 Ascolto a occhi chiusi</strong>: le flashcard lette a voce. Metà destra dello schermo = la sapevo, sinistra = no (al computer le frecce).</li>
+        <li><strong>Ripartenza dolce</strong>: dopo qualche giorno di pausa, tre cose invece degli arretrati.</li>
+        <li><strong>Vista a basso stimolo</strong>: meno numeri, meno movimento, testo più grande.</li>
+      </ul>`)}
     ${CHANGES.map(c => sec(`Novità della ${c.v}: ${esc(c.title)}`, c.html)).join('')}
     ${sec('Novità della 3.43: una sola barra, a sinistra', `
       <ul>
@@ -1212,6 +1229,8 @@ const MORE_ITEMS = [
   ['viva', 'Interrogazione', 'Il professore (l’AI) ti fa domande dai tuoi appunti e valuta le risposte a voce'],
   ['ask', 'Chiedi alle tue fonti', 'Una domanda: la risposta viene solo dai tuoi appunti e PDF, con il rimando alla fonte'],
   ['inbox', 'Da sistemare', 'Gli appunti presi al volo con ⚡, da mettere nella sezione giusta'],
+  ['cinque', 'Solo 5 minuti', 'Quando è difficile cominciare: una cosa piccola, poi puoi fermarti'],
+  ['ascolta', 'Ascolto a occhi chiusi', 'Le flashcard lette a voce: rispondi a mente, anche sdraiata'],
   ['focus', 'Sessione a fuoco', 'Un obiettivo e un timer: il menu sparisce e i promemoria aspettano la pausa'],
   ['formato', 'Formato degli appunti', 'Le tue regole per l’AI e il controllo delle sezioni non ancora schematiche'],
   ['graph', 'Mappa dei collegamenti', 'Una materia a colpo d’occhio: sezioni, lezioni e domande d’esame, colorate per quanto sei pronta'],
@@ -1338,7 +1357,7 @@ function initEmbed() {
     toParent({ nbEmbed: 'state', hash: location.hash || '#/notebooks', kind: info.kind, title: info.title });
   };
   // Solo le azioni di shell esterna (StudyHub, Affianca, Schermo intero) non si annidano dentro il pannello
-  const OUTER_ONLY = new Set(['split', 'studyhub', 'fs', 'focus', 'resume']);
+  const OUTER_ONLY = new Set(['split', 'studyhub', 'fs', 'focus', 'resume', 'cinque']);
   document.addEventListener('click', e => {
     const a = e.target.closest('a[href^="#/"]');
     if (!a) return;
@@ -1373,12 +1392,8 @@ async function init() {
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { if (S().theme === 'auto') applyTheme(); });
   try {
     await DB.open();
-    state.notebooks = await DB.all('notebooks');
-    state.sections = await DB.all('sections');
-    state.cards = await DB.all('cards');
-    state.images = await DB.all('images');
-    state.links = await DB.all('links');
-    state.pdfs = await DB.all('pdfs');
+    // v4.72: le parti dell’archivio si leggono insieme, non una dopo l’altra (avvio più veloce)
+    [state.notebooks, state.sections, state.cards, state.images, state.links, state.pdfs] = await Promise.all(['notebooks', 'sections', 'cards', 'images', 'links', 'pdfs'].map(k => DB.all(k)));
     await loadLocalPdfIds();
     await ensureDefaultLinks();
   } catch (err) {
@@ -1488,6 +1503,7 @@ async function init() {
   });
   window.addEventListener('online', () => { if (Sync.configured()) Sync.schedule(1000); });
   setupPwa();
+  UpdateBar.init();
   ShDock.init();
   Nav.init();
   SelGesture.init();
@@ -1610,6 +1626,18 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.72", title: "Giornate difficili, ascolto a occhi chiusi, cloze a raffica e avvio più veloce", html: `      <ul>
+        <li><strong>Come va oggi?</strong> In cima ai notebook scegli <em>Bene</em>, <em>Così così</em> (metà delle flashcard nuove) o <em>Giornata no</em>. Vale anche sull’altro dispositivo.</li>
+        <li><strong>Giornata no</strong>: niente flashcard nuove; restano solo le flashcard più fragili (quelle che rischi di dimenticare), una sezione e, se hai un esame, una scaletta da ripetere a voce. Il resto va nei prossimi 3 giorni, un po’ per giorno, e gli argomenti nuovi del piano d’esame passano ai giorni dopo. La <strong>serie di giorni non si interrompe</strong>. Se cambi idea, “Rimetti tutto com’era”.</li>
+        <li><strong>Ripartenza dolce</strong>: se torni dopo qualche giorno di pausa e si sono accumulati i ripassi, invece di un muro di arretrati vedi tre cose; il resto si distribuisce sui giorni dopo. Puoi dire che non stavi bene: quei giorni non interrompono la serie.</li>
+        <li><strong>⏱ Solo 5 minuti</strong> (in cima ai notebook e in Altro): ti propone la cosa più piccola e utile (qualche flashcard, qualche diapositiva, una scaletta) con un timer di 5 minuti. Alla fine puoi davvero fermarti, oppure fare altri 5 minuti.</li>
+        <li><strong>🎧 Ascolto a occhi chiusi</strong> (in Flashcard e nei mazzi): l’app legge la domanda, ti lascia qualche secondo per rispondere a mente e legge la risposta. Tocchi la metà destra dello schermo se la sapevi, la sinistra se no: non serve guardare, anche da sdraiata. C’è lo schermo scuro e, se non c’è niente in scadenza, l’ascolto di quelle ripassate di recente, che non cambia i ripassi.</li>
+        <li><strong>Giorni di margine nel piano d’esame</strong>: ogni 5 giorni uno senza argomenti nuovi. Se salti un giorno, il piano usa un margine invece di caricare tutti gli altri giorni. Si tolgono con “Margine: no”.</li>
+        <li><strong>Vista a basso stimolo</strong> (Impostazioni → Giornate difficili, o “Vista più tranquilla” nella giornata no): testo più grande, niente numeri, badge e animazioni, meno decorazioni.</li>
+        <li><strong>⚡ Cloze a raffica</strong> con la S Pen: selezioni una parte, tocchi “⚡ Raffica” nella barra, poi ogni parte che selezioni viene tenuta da parte da sola, senza barra e senza altri tocchi. Un tocco su una parte la toglie; “Crea i cloze” le trasforma tutte insieme.</li>
+        <li><strong>Avvio più veloce</strong>: l’app si apre subito dalla copia salvata, senza aspettare la rete. Quando carichi una versione nuova su GitHub compare in alto “È pronta una nuova versione · Aggiorna”.</li>
+        <li><strong>Se qualcosa non va</strong> (Impostazioni → Backup e app): <em>Controlla l’app</em> verifica archivio, dati e funzioni principali; il <em>Registro degli errori</em> tiene quello che è andato storto, da copiare e incollare nella chat.</li>
+      </ul>` },
   { v: "4.71", title: "Piano d’esame: carico equilibrato, argomenti scelti da te e Rimanda", html: `      <ul>
         <li><strong>Giorni più equilibrati</strong>: ogni argomento ha una difficoltà (facile, media, difficile), stimata dalla lunghezza delle sezioni collegate oppure scelta da te (✎ → <em>Difficoltà</em>). Il piano pareggia il carico dei giorni e, quando può, non mette due argomenti difficili nello stesso giorno.</li>
         <li><strong>Argomenti simili in giorni diversi</strong>: quelli che si confondono facilmente (vie spinotalamiche e spinocerebellari, sindrome nefrosica e nefritica, nervo facciale e nervo vago…) finiscono in giorni diversi. Se uno lo metti tu accanto a uno simile, compare “⚠ simile a…”.</li>
