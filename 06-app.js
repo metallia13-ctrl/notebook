@@ -1639,6 +1639,17 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.79", title: "Collegamenti delle mappe che si vedono e tengono", html: `      <ul>
+        <li><strong>Linee a mano che collegano davvero</strong>: una linea dritta tracciata da una casella a un’altra (con le forme in modalità “a mano”, o con la penna) diventa un collegamento, e la casella non si allarga più per inglobarla. Con le forme, una linea che parte da una casella e finisce nel vuoto resta attaccata alla casella.</li>
+        <li><strong>Aggancio più facile</strong>: le linee si agganciano anche se finiscono appena fuori dalla casella. Mentre tracci una linea, le caselle a cui si aggancerà si accendono.</li>
+        <li><strong>Si vede cosa è collegato</strong>: scegliendo una casella, si illuminano i suoi rami (quello che si sposta con lei e che Riordina mette in ordine). Un cerchietto arancione su una linea vuol dire che lì non è agganciata.</li>
+        <li><strong>Riordina più affidabile</strong>: prima aggancia le linee che toccano le caselle ma non erano collegate (anche nelle mappe già fatte), e non conta più il verso in cui le hai tracciate: segue la mappa a partire dal nodo centrale.</li>
+      </ul>` },
+  { v: "4.78", title: "Caselle delle mappe della misura della scritta", html: `      <ul>
+        <li><strong>Le caselle si adattano alla scritta</strong>: quando finisci di scrivere in una casella (a mano o con la tastiera) e passi altrove, si stringe o si allarga attorno al testo, con un po’ di margine. Se preferisci deciderlo tu, nella riga delle forme c’è “⊡ Caselle: fisse”.</li>
+        <li><strong>⊡ Adatta</strong> nella barra: adatta subito la casella scelta, e anche quelle dei suoi rami (utile per le mappe già fatte: toccalo sul nodo centrale).</li>
+        <li><strong>Ridimensionare solo la casella</strong>: il quadratino nell’angolo cambia la casella senza rimpicciolire la scritta. Trascinando in orizzontale cambi solo la larghezza, in verticale solo l’altezza. Funziona anche con la penna, dopo aver scelto la casella tenendo ferma la penna.</li>
+      </ul>` },
   { v: "4.77", title: "Mappe: riquadri da scegliere con la penna, colori a portata di mano, frecce lunghe come la scritta", html: `      <ul>
         <li><strong>Scegli un riquadro tenendo ferma la penna</strong> mezzo secondo (anche con il dito): compaiono i ＋ e la barra senza cambiare strumento. Scrivendo altrove torni subito a scrivere.</li>
         <li><strong>Colori nella barra</strong>: con un riquadro scelto, tocca un colore e cambiano il riquadro e la scritta dentro. Vale anche per le frecce.</li>
@@ -4015,6 +4026,84 @@ const PadX = {
     for (let i = list.length - 1; i >= 0; i--) { const s = list[i]; if (s === not || !padClosed(s)) continue; const b = padBox(s); if (pt[0] >= b[0] && pt[0] <= b[2] && pt[1] >= b[1] && pt[1] <= b[3]) return s; }
     return null;
   },
+  // v4.79: il nodo sotto il punto, o quello appena vicino (per agganciare le linee anche se finiscono un po’ fuori)
+  nodeNear(pt, not = null, px = 20) {
+    const hit = this.nodeAt(pt, not);
+    if (hit) return hit;
+    const t = px / this.W;
+    let best = null, bd = Infinity;
+    this.pg().strokes.forEach(o => {
+      if (o === not || !padClosed(o)) return;
+      const b = padBox(o), dx = Math.max(b[0] - pt[0], 0, pt[0] - b[2]), dy = Math.max(b[1] - pt[1], 0, pt[1] - b[3]), dd = Math.hypot(dx, dy);
+      if (dd <= t && dd < bd) { bd = dd; best = o; }
+    });
+    return best;
+  },
+  /* v4.79: una linea tracciata a mano da un nodo a un altro diventa un collegamento vero
+     (segue i nodi quando li sposti o riordini); free: può finire nel vuoto, partendo dal nodo */
+  inkLink(s, A0 = null, free = false, dry = false) {
+    if (!s || s.k || !s.p || s.p.length < 2) return null;
+    const W = this.W, P = s.p, p0 = P[0], p1 = P[P.length - 1];
+    const chord = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+    if (chord * W < 28) return null;
+    let len = 0;
+    for (let i = 1; i < P.length; i++) len += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
+    if (chord / len < 0.62) return null;
+    // dritta (la punta della freccia disegnata alla fine non conta)
+    const ux = (p1[0] - p0[0]) / chord, uy = (p1[1] - p0[1]) / chord;
+    let run = 0;
+    for (let i = 0; i < P.length; i++) {
+      if (i) run += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
+      if (run > len * 0.78) break;
+      if (Math.abs((P[i][0] - p0[0]) * uy - (P[i][1] - p0[1]) * ux) > Math.max(0.16 * chord, 10 / W)) return null;
+    }
+    const A = A0 || this.nodeNear(p0);
+    if (!A) return null;
+    const B = this.nodeNear(p1, A);
+    if (!B && !free) return null;
+    // la linea deve stare per buona parte fuori dai nodi (non è una lettera scritta dentro)
+    const inBox = (q, n, m) => { if (!n) return false; const b = padBox(n); return q[0] >= b[0] - m && q[0] <= b[2] + m && q[1] >= b[1] - m && q[1] <= b[3] + m; };
+    const outside = P.filter(q => !inBox(q, A, 0) && !inBox(q, B, 0)).length / P.length;
+    if (B ? outside < 0.3 && !(inBox(p1, B, 0) && !inBox(p1, A, 0) && !inBox(p0, B, 0)) : outside < 0.5) return null;
+    if (!B && (inBox(p1, A, 30 / W) || chord * W < 50)) return null;
+    if (dry) return { A, B };
+    const kind = this.tool === 'shape' && ['line', 'arrow', 'arrow2'].includes(this.shape) ? this.shape : 'line';
+    const c = { k: 'shape', sh: kind, id: uid(), c: s.c, w: s.w || this.sizeNow(), p: [[+p0[0].toFixed(4), +p0[1].toFixed(4), 0.5], [+p1[0].toFixed(4), +p1[1].toFixed(4), 0.5]], a: A.id };
+    if (B) c.b = B.id;
+    const pg = this.pg(), i = pg.strokes.indexOf(s);
+    if (i >= 0) pg.strokes[i] = c; else pg.strokes.push(c);
+    this.relink();
+    this.flash(c);
+    return c;
+  },
+  // linee che toccano il nodo ma non sono agganciate (Riordina le aggancia)
+  looseNear(n) {
+    return this.pg().strokes.some(o => {
+      if (!o.k && o.p && o.p.length > 1) { if (![o.p[0], o.p[o.p.length - 1]].some(q => this.nodeNear(q) === n)) return false; const r = this.inkLink(o, null, false, true); return !!r && (r.A === n || r.B === n); }
+      if (padConn(o) && !(o.a && o.b)) return (!o.a && this.nodeNear(o.p[0]) === n) || (!o.b && this.nodeNear(o.p[1]) === n) || o.a === n.id || o.b === n.id;
+      return false;
+    });
+  },
+  // illumina per un attimo un collegamento appena fatto
+  flash(c) {
+    this.flashItem = { s: c, t: Date.now() };
+    clearTimeout(this.flashT);
+    this.flashT = setTimeout(() => { this.flashItem = null; if (this.el && !this.el.hidden) this.redraw(); }, 1100);
+  },
+  // sistema i collegamenti della pagina: linee a mano tra due nodi e estremità rimaste appena fuori da un nodo
+  repairLinks() {
+    const pg = this.pg();
+    if (!pg.strokes.some(padClosed)) return 0;
+    let k = 0;
+    pg.strokes.slice().forEach(o => {
+      if (!o.k) { if (this.inkLink(o)) k++; return; }
+      if (!padConn(o)) return;
+      if (!o.a) { const A = this.nodeNear(o.p[0], o.b ? pg.strokes.find(x => padClosed(x) && x.id === o.b) : null); if (A) { o.a = A.id; k++; } }
+      if (!o.b) { const B = this.nodeNear(o.p[1], o.a ? pg.strokes.find(x => padClosed(x) && x.id === o.a) : null); if (B) { o.b = B.id; k++; } }
+    });
+    if (k) { this.relink(); this.flashItem = null; }
+    return k;
+  },
   // toccare un nodo lo seleziona con quello che c’è dentro (testo e scritte a mano)
   selectItem(s) {
     if (!s) { this.sel = null; this.selBox = null; this.redraw(); this.paintTools(); return; }
@@ -4237,6 +4326,90 @@ const PadX = {
     c.stroke();
     c.restore();
   },
+  startNodeResize(e, pt) {
+    const n = this.selNode();
+    this.pushUndo({ type: 'clear', page: this.page, strokes: this.snap(), keepSel: true });
+    this.drawing = { id: e.pointerId, resize: true, resizeNode: true, n, b0: padBox(n), pt0: pt.slice(0, 2) };
+    this.hideSelBar();
+  },
+  /* ---- v4.78: riquadri che si adattano alla scritta ---- */
+  nodeFitOn() { return this.prefs().nodeFit !== false; },
+  // la casella attorno a quello che c’è scritto dentro (con un po’ di margine)
+  fitNode(n, extra) {
+    const pg = this.pg();
+    const inside = this.contentsOf(n);
+    // una casella che ne contiene altre (un contenitore) non si tocca
+    if (inside.some(o => padClosed(o))) return false;
+    const cont = new Set(inside.filter(o => !o.on && !padConn(o)));
+    if (extra) extra.forEach(o => { if (pg.strokes.includes(o) && !o.on) cont.add(o); });
+    if (!cont.size) return false;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    cont.forEach(o => { const hw = o.k === 'text' ? 0 : (o.w || 0) / 2; o.p.forEach(q => { x0 = Math.min(x0, q[0] - hw); y0 = Math.min(y0, q[1] - hw); x1 = Math.max(x1, q[0] + hw); y1 = Math.max(y1, q[1] + hw); }); });
+    const k = n.sh === 'ell' || n.sh === 'dia' ? 1.42 : 1;
+    const w = Math.max(0.07, (x1 - x0) * k + 0.04), h = Math.max(0.045, (y1 - y0) * k + 0.032);
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const nb = [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2].map(v => +v.toFixed(4));
+    const b = padBox(n);
+    if (nb.every((v, i) => Math.abs(v - b[i]) < 0.003)) return false;
+    n.p = [[nb[0], nb[1], 0.5], [nb[2], nb[3], 0.5]];
+    return true;
+  },
+  // il nodo e i suoi rami, adattati alla scritta (pulsante ⊡ Adatta)
+  fitTree(n) {
+    const snap = this.snap();
+    let k = 0;
+    [n, ...this.subtree(n)].forEach(x => { if (this.fitNode(x)) k++; });
+    if (!k) { toast('Le caselle sono già della misura giusta (o sono vuote)'); return; }
+    this.pushUndo({ type: 'clear', page: this.page, strokes: snap });
+    this.relink();
+    this.bbs = null;
+    this.saveSoon();
+    this.selectItem(n);
+    toast(k === 1 ? 'Casella adattata alla scritta' : `${k} caselle adattate alla scritta`, '', { label: 'Annulla', fn: () => this.act('undo') });
+  },
+  // le caselle in cui hai appena scritto: si adattano quando passi altrove
+  markFit(n, stroke) {
+    if (!this.nodeFitOn() || !n) return;
+    if (!this.fitPend || this.fitPend.page !== this.page) this.fitPend = { page: this.page, m: new Map() };
+    const set = this.fitPend.m.get(n.id) || new Set();
+    if (stroke) set.add(stroke);
+    this.fitPend.m.set(n.id, set);
+  },
+  pendAt(pt) {
+    if (!this.fitPend) return null;
+    const pg = this.pg(), m = 0.03;
+    for (const [id, set] of this.fitPend.m) {
+      const n = pg.strokes.find(o => padClosed(o) && o.id === id);
+      if (!n) continue;
+      let [x0, y0, x1, y1] = padBox(n);
+      set.forEach(o => o.p.forEach(q => { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }));
+      if (pt[0] >= x0 - m && pt[0] <= x1 + m && pt[1] >= y0 - m && pt[1] <= y1 + m) return id;
+    }
+    return null;
+  },
+  flushFit(exceptId = null) {
+    const fp = this.fitPend;
+    if (!fp || !fp.m.size) return;
+    if (fp.page !== this.page) { this.fitPend = null; return; }
+    const pg = this.pg();
+    const ids = [...fp.m.keys()].filter(id => id !== exceptId);
+    if (!ids.length) return;
+    const snap = this.snap();
+    let changed = false;
+    ids.forEach(id => {
+      const set = fp.m.get(id);
+      fp.m.delete(id);
+      const n = pg.strokes.find(o => padClosed(o) && o.id === id);
+      if (n && this.fitNode(n, set)) changed = true;
+    });
+    if (!changed) return;
+    this.pushUndo({ type: 'clear', page: this.page, strokes: snap });
+    const keepSel = this.selNode();
+    this.relink();
+    this.bbs = null;
+    this.saveSoon();
+    if (keepSel) this.selectItem(keepSel); else this.redraw();
+  },
   // v4.77: la freccia si allunga se la scritta sopra è più lunga (il nodo di arrivo si sposta, con i suoi rami)
   labelSpan(a) {
     const labs = this.pg().strokes.filter(o => o.on === a.id);
@@ -4329,15 +4502,47 @@ const PadX = {
   nodeInk() { return this.prefs().nodeInk === 'hand' ? 'hand' : 'key'; },
   nodeSize() { return this.nodeInk() === 'hand' ? [0.34, 0.17] : [0.3, 0.13]; },
   // i rami dell’albero: frecce da un nodo all’altro (non i collegamenti trasversali, segnati x)
-  treeKids(n) {
+  /* v4.79: l'albero della mappa non dipende dal verso in cui hai tracciato le linee:
+     parte dal nodo centrale (quello da cui escono i rami) e segue tutti i collegamenti */
+  treeOrient() {
     const pg = this.pg();
-    const byId = new Map(pg.strokes.filter(padClosed).map(o => [o.id, o]));
-    return pg.strokes.filter(o => padConn(o) && !o.x && o.a === n.id && o.b && byId.has(o.b)).map(o => byId.get(o.b));
+    const nodes = pg.strokes.filter(padClosed), byId = new Map(nodes.map(o => [o.id, o]));
+    const edges = pg.strokes.filter(o => padConn(o) && !o.x && o.a && o.b && o.a !== o.b && byId.has(o.a) && byId.has(o.b));
+    const sig = nodes.length + '|' + edges.map(e => e.a + '>' + e.b).join(',');
+    if (this.orientC && this.orientC.pg === pg && this.orientC.sig === sig) return this.orientC;
+    const adj = new Map(), inc = new Map(), out = new Map();
+    const push = (k, v) => { if (!adj.has(k)) adj.set(k, []); adj.get(k).push(v); };
+    const tIn = new Set(edges.filter(e => e.t).map(e => e.b));
+    edges.forEach(e => { push(e.a, e.b); push(e.b, e.a); inc.set(e.b, (inc.get(e.b) || 0) + 1); out.set(e.a, (out.get(e.a) || 0) + 1); });
+    const par = new Map(), kids = new Map(), seen = new Set();
+    nodes.forEach(n0 => {
+      if (seen.has(n0.id) || !adj.has(n0.id)) return;
+      const comp = [n0.id], cs = new Set([n0.id]);
+      for (let i = 0; i < comp.length; i++) adj.get(comp[i]).forEach(v => { if (!cs.has(v)) { cs.add(v); comp.push(v); } });
+      // il centro: quello con più collegamenti, da cui escono le frecce, creato per primo;
+      // chi è la punta di un ramo fatto con ＋ non può essere il centro
+      const score = id => adj.get(id).length + 0.5 * ((out.get(id) || 0) - (inc.get(id) || 0)) + (id === n0.id ? 1.5 : 0) - (tIn.has(id) ? 3 : 0);
+      let root = comp[0];
+      comp.forEach(id => { if (score(id) > score(root)) root = id; });
+      seen.add(root);
+      const q = [root];
+      for (let i = 0; i < q.length; i++) {
+        const u = q[i];
+        adj.get(u).forEach(v => { if (seen.has(v)) return; seen.add(v); par.set(v, u); if (!kids.has(u)) kids.set(u, []); kids.get(u).push(v); q.push(v); });
+      }
+    });
+    this.orientC = { pg, sig, par, kids };
+    return this.orientC;
+  },
+  treeKids(n) {
+    const ids = this.treeOrient().kids.get(n.id);
+    if (!ids) return [];
+    const live = new Map(this.pg().strokes.filter(padClosed).map(o => [o.id, o]));
+    return ids.map(id => live.get(id)).filter(Boolean);
   },
   treeParent(n) {
-    const pg = this.pg();
-    const e = pg.strokes.find(o => padConn(o) && !o.x && o.b === n.id && o.a);
-    return e ? pg.strokes.find(o => padClosed(o) && o.id === e.a) || null : null;
+    const id = this.treeOrient().par.get(n.id);
+    return id ? this.pg().strokes.find(o => padClosed(o) && o.id === id) || null : null;
   },
   subtree(n) {
     const out = [], seen = new Set([n.id]), queue = [n];
@@ -4450,11 +4655,19 @@ const PadX = {
   // riordina: i rami del nodo scelto in colonne ordinate, a destra e a sinistra come sono ora
   tidy(root) {
     const pg = this.pg();
+    // v4.79: prima aggancia le linee che toccano i nodi ma non erano collegate
+    const snap0 = this.snap();
+    const fixed = this.repairLinks();
     const kids = new Map(), seen = new Set([root.id]);
     const build = n => { const ks = this.treeKids(n).filter(k => !seen.has(k.id)); ks.forEach(k => seen.add(k.id)); kids.set(n.id, ks); ks.forEach(build); };
     build(root);
-    if (!(kids.get(root.id) || []).length) { toast('Questo nodo non ha ancora rami'); return; }
-    this.pushUndo({ type: 'clear', page: this.page, strokes: this.snap() });
+    if (!(kids.get(root.id) || []).length) {
+      if (fixed) { this.pushUndo({ type: 'clear', page: this.page, strokes: snap0 }); this.saveSoon(); this.redraw(); }
+      toast('Questo nodo non ha ancora rami collegati');
+      return;
+    }
+    this.pushUndo({ type: 'clear', page: this.page, strokes: snap0 });
+    if (fixed) toast(fixed === 1 ? '🔗 Ho agganciato 1 linea che non era collegata' : `🔗 Ho agganciato ${fixed} linee che non erano collegate`);
     const all = [root, ...this.subtree(root)];
     const cont = new Map(all.map(n => [n.id, this.contentsOf(n)]));
     const size = n => { const b = padBox(n); return [b[2] - b[0], b[3] - b[1]]; };
@@ -4534,6 +4747,14 @@ const PadX = {
       this.selectItem(N);
       return;
     }
+    // v4.79: una linea che esce dal nodo è un collegamento (verso un altro nodo o nel vuoto), non una scritta
+    const L = this.inkLink(s, N, true);
+    if (L) {
+      const u = this.undo[this.undo.length - 1];
+      if (u && u.type === 'add' && u.s === s) u.s = L;
+      this.selectItem(N);
+      return;
+    }
     const b = padBox(N), m = 0.014;
     const nb = [Math.min(b[0], d.minX - m), Math.min(b[1], d.minY - m), Math.max(b[2], d.maxX + m), Math.max(b[3], d.maxY + m)];
     if (nb.some((v, i) => Math.abs(v - b[i]) > 1e-4)) {
@@ -4583,11 +4804,12 @@ const PadX = {
       s.p = [[b[0], b[1], 0.5], [b[2], b[3], 0.5]];
     } else {
       // linee e frecce: gli estremi dentro un nodo si agganciano
-      const A = this.nodeAt(s.p[0]), B = this.nodeAt(s.p[1]);
+      const A = this.nodeNear(s.p[0]), B = this.nodeNear(s.p[1], A);
       if (A) s.a = A.id;
       if (B && B !== A) s.b = B.id;
       if (!s.b && Math.hypot(s.p[1][0] - s.p[0][0], s.p[1][1] - s.p[0][1]) * this.W < 10) { pg.strokes = pg.strokes.filter(x => x !== s); this.redraw(); return; }
       this.relink();
+      if (s.a || s.b) this.flash(s);
     }
     this.pushUndo({ type: 'add', page: this.page, s });
     this.saveSoon();
@@ -4704,6 +4926,8 @@ const PadX = {
           else if (pb && pb[1] >= hb[3] - 0.001) y0 = hb[3] - nh;
           host.p = [[+x0.toFixed(4), +y0.toFixed(4), 0.5], [+(x0 + nw).toFixed(4), +(y0 + nh).toFixed(4), 0.5]];
           this.boxText(s, x0 + nw / 2, y0 + nh / 2);
+          // v4.78: e si stringe, se il testo è corto
+          if (this.nodeFitOn() && s.t.trim()) this.fitNode(host);
           this.relink();
         }
       }
@@ -4808,6 +5032,7 @@ const PadX = {
         const k = b.dataset.sb;
         if (k === 'branch' && node) this.addBranch(node);
         else if (k === 'tidy' && node) this.tidy(node);
+        else if (k === 'fit' && node) this.fitTree(node);
         else if (k === 'alabel' && padConn(this.sel[0])) this.textOnArrow(this.sel[0]);
         else if ((k === 'exc' || k === 'inh') && padConn(this.sel[0])) this.arrowKind(this.sel[0], k);
         else if (k === 'flip' && padConn(this.sel[0])) this.flipArrow(this.sel[0]);
@@ -4824,11 +5049,11 @@ const PadX = {
       this.selBar = el;
     }
     const node = padClosed(sel[0]) ? sel[0] : null;
-    const hasKids = node && this.selNode() === node && this.treeKids(node).length;
+    const hasKids = node && this.selNode() === node && (this.treeKids(node).length || this.looseNear(node));
     const oneArrow = sel.length === 1 && padConn(sel[0]);
     const canAttach = sel.length > 1 && sel.filter(padConn).length === 1 && sel.some(o => !padConn(o) && !padClosed(o) && !o.on);
     const ak = oneArrow ? sel[0].kind || '' : '';
-    const html = `${oneArrow ? `<button type="button" data-sb="alabel" title="Scrivi sulla freccia con la tastiera${this.nodeInk() === 'hand' ? '; oppure scrivi a mano lì vicino' : ''}">Aa Scritta</button><button type="button" class="sb-exc" data-sb="exc" aria-pressed="${ak === 'exc'}" title="Eccitatoria: verde, con il +">＋</button><button type="button" class="sb-inh" data-sb="inh" aria-pressed="${ak === 'inh'}" title="Inibitoria: rossa, con il − e la punta piatta">⊣</button><button type="button" data-sb="flip" title="Inverti il verso della freccia">⇄</button>` : ''}${canAttach ? '<button type="button" data-sb="attach" title="La scritta resta attaccata alla freccia e la segue">🔗 Attacca alla freccia</button>' : ''}${node ? '<button type="button" data-sb="branch" title="Aggiungi un nodo collegato a questo (o tocca uno dei ＋ attorno al nodo)">＋ Ramo</button>' : ''}${node || (sel.length === 1 && sel[0].k === 'text') ? '<button type="button" data-sb="text" title="Scrivi nel nodo con la tastiera">Aa</button>' : ''}${hasKids ? '<button type="button" data-sb="tidy" title="Riordina i rami di questo nodo in colonne">⇶ Riordina</button>' : ''}${sel.some(padClosed) ? '<button type="button" data-sb="fill" title="Riempi o svuota la forma">◐</button>' : ''}${node || oneArrow ? `<span class="sb-cols" role="group" aria-label="Colore">${PAD_COLORS.map(([c, l]) => `<button type="button" class="sb-c" data-sb="col" data-c="${c}" title="${l}" aria-label="${l}" style="--c:${c === 'ink' ? 'var(--text)' : c}"></button>`).join('')}</span>` : ''}${/^#\/sec\//.test(location.hash) ? `<button type="button" data-sb="tosec" title="${this.selNode() && this.treeKids(this.selNode()).length ? 'Metti questo nodo con tutti i suoi rami nella sezione, già ritagliato' : 'Metti nella sezione solo quello che hai scelto, già ritagliato'}">📄 Alla sezione</button>` : ''}<button type="button" data-sb="card" title="Crea una flashcard da questa selezione">🃏 Flashcard</button><button type="button" data-sb="dup" title="Duplica">⧉</button><button type="button" data-sb="del" title="Elimina">🗑</button>`;
+    const html = `${oneArrow ? `<button type="button" data-sb="alabel" title="Scrivi sulla freccia con la tastiera${this.nodeInk() === 'hand' ? '; oppure scrivi a mano lì vicino' : ''}">Aa Scritta</button><button type="button" class="sb-exc" data-sb="exc" aria-pressed="${ak === 'exc'}" title="Eccitatoria: verde, con il +">＋</button><button type="button" class="sb-inh" data-sb="inh" aria-pressed="${ak === 'inh'}" title="Inibitoria: rossa, con il − e la punta piatta">⊣</button><button type="button" data-sb="flip" title="Inverti il verso della freccia">⇄</button>` : ''}${canAttach ? '<button type="button" data-sb="attach" title="La scritta resta attaccata alla freccia e la segue">🔗 Attacca alla freccia</button>' : ''}${node ? '<button type="button" data-sb="branch" title="Aggiungi un nodo collegato a questo (o tocca uno dei ＋ attorno al nodo)">＋ Ramo</button>' : ''}${node || (sel.length === 1 && sel[0].k === 'text') ? '<button type="button" data-sb="text" title="Scrivi nel nodo con la tastiera">Aa</button>' : ''}${node && this.selNode() === node ? `<button type="button" data-sb="fit" title="${this.treeKids(node).length ? 'Le caselle di questo nodo e dei suoi rami si adattano alla scritta' : 'La casella si adatta alla scritta'}">⊡ Adatta</button>` : ''}${hasKids ? '<button type="button" data-sb="tidy" title="Riordina i rami di questo nodo in colonne">⇶ Riordina</button>' : ''}${sel.some(padClosed) ? '<button type="button" data-sb="fill" title="Riempi o svuota la forma">◐</button>' : ''}${node || oneArrow ? `<span class="sb-cols" role="group" aria-label="Colore">${PAD_COLORS.map(([c, l]) => `<button type="button" class="sb-c" data-sb="col" data-c="${c}" title="${l}" aria-label="${l}" style="--c:${c === 'ink' ? 'var(--text)' : c}"></button>`).join('')}</span>` : ''}${/^#\/sec\//.test(location.hash) ? `<button type="button" data-sb="tosec" title="${this.selNode() && this.treeKids(this.selNode()).length ? 'Metti questo nodo con tutti i suoi rami nella sezione, già ritagliato' : 'Metti nella sezione solo quello che hai scelto, già ritagliato'}">📄 Alla sezione</button>` : ''}<button type="button" data-sb="card" title="Crea una flashcard da questa selezione">🃏 Flashcard</button><button type="button" data-sb="dup" title="Duplica">⧉</button><button type="button" data-sb="del" title="Elimina">🗑</button>`;
     if (this.selBar.dataset.h !== html) { this.selBar.innerHTML = html; this.selBar.dataset.h = html; }
     this.selBar.hidden = false;
     const [bx, by, bw, bh] = this.selBox;
@@ -4988,6 +5213,7 @@ const Pad = {
           <span class="pad-sep"></span>
           <button type="button" class="pad-b pad-map" data-pa="newmap" title="Una mappa nuova: un nodo centrale da cui far partire i rami">🗺 Nuova mappa</button>
           <button type="button" class="pad-b pad-map" data-pa="nodeink" aria-pressed="false" title="Come scrivi dentro i nodi: con la tastiera o a mano con la penna">⌨ Nei nodi: tastiera</button>
+          <button type="button" class="pad-b pad-map" data-pa="nodefit" aria-pressed="true" title="Le caselle si adattano da sole alla scritta quando passi altrove">⊡ Caselle: si adattano</button>
           <button type="button" class="pad-b pad-map" data-pa="quiz" aria-pressed="false" title="Ripassa la mappa: le scritte dei nodi e delle frecce si nascondono, un tocco le scopre">🙈 Ripassa la mappa</button>
           <span class="pad-shint">Tocca un nodo: attorno compaiono i ＋. Tocca un ＋ per un ramo da quel lato, oppure trascinalo dove vuoi o sopra un altro nodo per collegarli. La presa ✥ sposta il nodo con i suoi rami.</span>
         </div>
@@ -5131,6 +5357,7 @@ const Pad = {
     $('.pad-shapes', this.el).hidden = !forms;
     $$('[data-psh]', this.el).forEach(b => b.setAttribute('aria-pressed', String(this.tool === 'shape' && b.dataset.psh === this.shape)));
     $('[data-pa="fill"]', this.el).setAttribute('aria-pressed', String(!!this.fill));
+    $$('[data-pa="nodefit"]', this.el).forEach(b => { const on = this.nodeFitOn(); b.textContent = on ? '⊡ Caselle: si adattano' : '⊡ Caselle: fisse'; b.setAttribute('aria-pressed', String(on)); });
     const nib = $('[data-pa="nodeink"]', this.el);
     if (nib) { const hand = this.nodeInk() === 'hand'; nib.textContent = hand ? '✎ Nei nodi: a mano' : '⌨ Nei nodi: tastiera'; nib.setAttribute('aria-pressed', String(hand)); }
     $('.pad-pens', this.el).hidden = hl;
@@ -5238,6 +5465,7 @@ const Pad = {
   },
   close() {
     if (!this.el) return;
+    try { this.flushFit(); } catch { /* niente */ }
     this.flush();
     this.el.hidden = true;
     if (this.fsByPad && FullScreen.isOn()) FullScreen.exit();
@@ -5481,7 +5709,7 @@ const Pad = {
       this.drawStroke(s);
     }
     if (qp) { this.drawQuizMasks(qp.masks); this.hideSelBar(); }
-    else this.drawSel();
+    else { this.drawLinks(); this.drawSel(); }
     if (this.ted) this.ted.place();
   },
   bg() { return (this.data && this.data.bg) || this.prefs().bg || 'lines'; },
@@ -5491,6 +5719,49 @@ const Pad = {
     const k = this.bg();
     b.innerHTML = k === 'dots' ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4z"/><circle cx="9" cy="9" r="1"/><circle cx="15" cy="9" r="1"/><circle cx="9" cy="15" r="1"/><circle cx="15" cy="15" r="1"/></svg>' : k === 'grid' ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 9.3h16M4 14.6h16M9.3 4v16M14.6 4v16"/></svg>' : k === 'plain' ? '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>' : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 9.3h16M4 14.6h16"/></svg>';
     b.title = `Sfondo: ${{ grid: 'quadretti', dots: 'puntini', plain: 'bianco', lines: 'righe' }[k] || 'righe'} (tocca per cambiare)`;
+  },
+  /* v4.79: si vede cosa è collegato: il nodo scelto illumina i suoi rami (quello che si sposta con lui),
+     le estremità rimaste appena fuori da un nodo hanno un cerchietto arancione, e mentre tracci una linea
+     il nodo a cui si aggancerà si accende */
+  drawLinks() {
+    const pg = this.pg(), W = this.W, c = this.ctx, acc = this.accentColor();
+    const nodes = pg.strokes.filter(padClosed);
+    if (!nodes.length) return;
+    const ring = (n, dash) => { const b = padBox(n).map(v => v * W); c.save(); c.setLineDash(dash ? [5, 4] : []); c.strokeStyle = acc; c.lineWidth = 2; c.globalAlpha = 0.85; c.beginPath(); c.roundRect ? c.roundRect(b[0] - 5, b[1] - 5, b[2] - b[0] + 10, b[3] - b[1] + 10, 10) : c.rect(b[0] - 5, b[1] - 5, b[2] - b[0] + 10, b[3] - b[1] + 10); c.stroke(); c.restore(); };
+    const glow = a => { c.save(); c.strokeStyle = acc; c.globalAlpha = 0.38; c.lineCap = 'round'; c.lineWidth = Math.max(7, (a.w || 0.003) * W + 6); c.beginPath(); c.moveTo(a.p[0][0] * W, a.p[0][1] * W); c.lineTo(a.p[1][0] * W, a.p[1][1] * W); c.stroke(); c.restore(); };
+    const d = this.drawing;
+    const n = !d || !(d.move || d.resize) ? this.selNode() : null;
+    if (n) {
+      const set = new Set([n.id, ...this.subtree(n).map(k => k.id)]);
+      const par = this.treeParent(n);
+      pg.strokes.forEach(a => { if (padConn(a) && a.a && a.b && ((set.has(a.a) && set.has(a.b)) || (par && ((a.a === par.id && a.b === n.id) || (a.b === par.id && a.a === n.id))))) glow(a); });
+      nodes.forEach(o => { if (o !== n && set.has(o.id)) ring(o, true); });
+    }
+    if (this.flashItem && pg.strokes.includes(this.flashItem.s)) {
+      const a = this.flashItem.s; glow(a);
+      [a.a, a.b].forEach(id => { const o = id && nodes.find(x => x.id === id); if (o) ring(o, false); });
+    }
+    // mentre tracci una linea con le forme: i nodi a cui si aggancia
+    if (d && d.shape && d.moved && padConn(d.shape)) {
+      const A = this.nodeNear(d.shape.p[0]), B = this.nodeNear(d.shape.p[1], A);
+      if (A) ring(A, false);
+      if (B) ring(B, false);
+    }
+    // estremità libere vicine a un nodo: sembrano collegate ma non lo sono
+    const near = (q, not) => { const o = this.nodeNear(q, not, 44); return o; };
+    c.save();
+    c.strokeStyle = '#f59e0b'; c.fillStyle = this.paperBg || '#fff'; c.lineWidth = 2;
+    pg.strokes.forEach(a => {
+      if (!padConn(a) || (a.a && a.b) || (d && d.shape === a)) return;
+      const A = a.a && nodes.find(x => x.id === a.a), B = a.b && nodes.find(x => x.id === a.b);
+      [[0, a.a, B], [1, a.b, A]].forEach(([i, id, other]) => {
+        if (id) return;
+        const q = a.p[i];
+        if (!near(q, other || null)) return;
+        c.beginPath(); c.arc(q[0] * W, q[1] * W, 5, 0, Math.PI * 2); c.fill(); c.stroke();
+      });
+    });
+    c.restore();
   },
   // selezione del lazo: riquadro tratteggiato attorno ai tratti scelti
   drawSel() {
@@ -5668,6 +5939,8 @@ const Pad = {
         if (lpN) this.longPress(this.drawing, e, lpN);
         return;
       }
+      // v4.78: le caselle in cui hai appena scritto si adattano quando tocchi altrove
+      if (this.fitPend && this.fitPend.m.size) this.flushFit(this.pendAt(pos(e)));
       const pt = pos(e);
       if (this.tool === 'eraser' || penErases(e)) { this.drawing = { id: e.pointerId, erase: true }; erase(pt); return; }
       if (this.ted) { this.ted.commit(); }
@@ -5688,6 +5961,7 @@ const Pad = {
         this.hideSelBar();
         return;
       }
+      if (onCorner && ['pen', 'hl'].includes(this.tool) && this.selNode()) { this.startNodeResize(e, pt); return; }
       if (hh) {
         this.drawing = { id: e.pointerId, branch: true, node: this.selNode(), dir: hh, cur: pt, x: e.clientX, y: e.clientY };
         this.hideSelBar();
@@ -5704,6 +5978,8 @@ const Pad = {
         // sulla maniglia: ridimensiono; dentro la selezione: la sposto; fuori: nuovo lazo
         if (this.sel && this.sel.length && b && Math.abs(px - (b[0] + b[2])) < 18 && Math.abs(py - (b[1] + b[3])) < 18) {
           const pg = this.pg();
+          // v4.78: un riquadro si ridimensiona da solo, senza rimpicciolire la scritta, e anche solo in larghezza o in altezza
+          if (this.selNode()) { this.startNodeResize(e, pt); return; }
           this.pushUndo({ type: 'clear', page: this.page, strokes: pg.strokes.map(s => ({ ...s, p: s.p.map(q => q.slice()) })) });
           const ox = (b[0] + 8) / this.W, oy = (b[1] + 8) / this.W;
           this.detachSel();
@@ -5781,6 +6057,16 @@ const Pad = {
         d.moved = true;
         d.shape.p[1] = [+pt[0].toFixed(4), +pt[1].toFixed(4), 0.5];
         this.bbs = null;
+        this.redraw();
+        return;
+      }
+      if (d.resizeNode) {
+        const pt = pos(e), b0 = d.b0, n = d.n;
+        const x1 = Math.max(b0[0] + 0.05, b0[2] + pt[0] - d.pt0[0]), y1 = Math.max(b0[1] + 0.035, b0[3] + pt[1] - d.pt0[1]);
+        n.p = [[b0[0], b0[1], 0.5], [+x1.toFixed(4), +y1.toFixed(4), 0.5]];
+        // il testo scritto con la tastiera resta al centro, della stessa grandezza
+        this.pg().strokes.forEach(o => { if (o.k === 'text' && o.in === n.id) this.boxText(o, (b0[0] + x1) / 2, (b0[1] + y1) / 2); });
+        this.relink();
         this.redraw();
         return;
       }
@@ -5927,6 +6213,15 @@ const Pad = {
         this.saveSoon();
       }
       if (d.inkNode) this.afterNodeInk(d);
+      // v4.79: con la penna, una linea dritta da un nodo a un altro li collega
+      if (d.s && !d.inkNode && !d.labelArrow && this.tool === 'pen' && this.pg().strokes.includes(d.s)) {
+        const L = this.inkLink(d.s);
+        if (L) { const u = this.undo[this.undo.length - 1]; if (u && u.type === 'add' && u.s === d.s) u.s = L; this.saveSoon(); this.redraw(); d.s = null; }
+      }
+      if (d.s && !d.labelArrow && (this.tool === 'pen' || d.inkNode) && this.pg().strokes.includes(d.s) && this.nodeFitOn()) {
+        const N = d.inkNode || this.nodeAt([(d.minX + d.maxX) / 2, (d.minY + d.maxY) / 2]);
+        if (N) this.markFit(N, d.s);
+      }
       if (d.labelArrow && d.s && this.pg().strokes.includes(d.s)) {
         this.attachLabel(d.s, d.labelArrow);
         const pre = this.pg().strokes.filter(x => x !== d.s).map(x => ({ ...x, p: x.p.map(q => q.slice()) }));
@@ -5946,6 +6241,7 @@ const Pad = {
       }
       if (d.move && d.free && d.free.length) { const pg = this.pg(); d.free.forEach(o => { const a = pg.strokes.find(x => padConn(x) && x.id === o.on); if (a) this.attachLabel(o, a); }); }
       if (d.resize) { const pg = this.pg(); (this.sel || []).forEach(o => { if (!o.on) return; const a = pg.strokes.find(x => padConn(x) && x.id === o.on); if (a) this.attachLabel(o, a); }); }
+      if (d.resizeNode) { this.relink(); this.saveSoon(); if (this.fitPend) this.fitPend.m.delete(d.n.id); this.selectItem(d.n); if (this.pg().inf) this.growInf(); return; }
       if (d.move || d.resize) { this.relink(); this.saveSoon(); this.redraw(); if (d.move && this.pg().inf) this.growInf(); }
       if (d.branch) { if (d.node && this.pg().strokes.includes(d.node)) this.endBranchDrag(d); else this.redraw(); return; }
       if (d.shape) { this.endShape(d); this.growInf(); return; }
@@ -6014,6 +6310,7 @@ const Pad = {
   },
   async act(a) {
     if (!this.data) return;
+    if (['prev', 'next', 'add', 'save', 'archive', 'newmap', 'quiz', 'tosec'].includes(a)) this.flushFit();
     if (a === 'fs') { FullScreen.toggle(); return; }
     if (a === 'full') { this.setFull(!this.isFull(), { gesture: true }); return; }
     if (a === 'archive') { this.flush(); this.forcedCtx = null; if (!this.wide()) this.close(); go('#/pad'); return; }
@@ -6040,6 +6337,14 @@ const Pad = {
     }
     if (a === 'newmap') { if (this.ted) this.ted.commit(); this.newMap(); return; }
     if (a === 'quiz') { this.setQuiz(!this.quiz); return; }
+    if (a === 'nodefit') {
+      const on = !this.nodeFitOn();
+      this.setPrefs({ nodeFit: on });
+      if (!on) this.fitPend = null;
+      this.paintTools();
+      toast(on ? 'Le caselle si adattano alla scritta quando passi altrove' : 'Caselle fisse: le ridimensioni tu dall’angolo (o con ⊡ Adatta)');
+      return;
+    }
     if (this.ted) this.ted.commit();
     if (a === 'redo') {
       const r = (this.redoStack || []).pop();
@@ -6280,6 +6585,7 @@ Pad.openModal = function openFullHandwritingModal({ notebookId, title = 'Scrivi 
               <span class="pad-sep"></span>
               <button type="button" class="pad-b pad-map" data-pa="newmap" title="Una mappa nuova: un nodo centrale da cui far partire i rami">🗺 Nuova mappa</button>
               <button type="button" class="pad-b pad-map" data-pa="nodeink" aria-pressed="false" title="Come scrivi dentro i nodi: con la tastiera o a mano con la penna">⌨ Nei nodi: tastiera</button>
+              <button type="button" class="pad-b pad-map" data-pa="nodefit" aria-pressed="true" title="Le caselle si adattano da sole alla scritta quando passi altrove">⊡ Caselle: si adattano</button>
               <button type="button" class="pad-b pad-map" data-pa="quiz" aria-pressed="false" title="Ripassa la mappa: le scritte dei nodi e delle frecce si nascondono, un tocco le scopre">🙈 Ripassa la mappa</button>
           <button type="button" class="pad-b pad-map" data-pa="quiz" aria-pressed="false" title="Ripassa la mappa: le scritte dei nodi e delle frecce si nascondono, un tocco le scopre">🙈 Ripassa la mappa</button>
               <span class="pad-shint">Tocca un nodo: attorno compaiono i ＋. Tocca un ＋ per un ramo da quel lato, oppure trascinalo dove vuoi o sopra un altro nodo per collegarli. La presa ✥ sposta il nodo con i suoi rami.</span>
@@ -6873,7 +7179,7 @@ const HELP = {
   diary: { t: 'Diario di tirocinio', b: `Una pagina per ogni giornata: data, reparto, tutor e le <b>procedure</b> (eseguite, assistite, osservate, quante volte). Scrivi casi e cose imparate sotto i titoli pronti. La scheda <b>Procedure</b> fa il totale, con i reparti e l’ultima volta.` },
   examq: { t: 'Domande d’esame', b: `La banca delle domande uscite agli esami. Ogni domanda ha materia, argomenti collegati, risposta o traccia, e le volte in cui è uscita (docente, anno, data, fonte): quando esce di nuovo si somma, così l’elenco “Le più frequenti” ti dice cosa chiedono di più.<br><br><b>Importa da Excel</b>: un foglio .xlsx (anche scaricato da Google Fogli) o un CSV, una domanda per riga. Scegli quali colonne sono domanda, risposta, materia, argomento, docente, anno, data, fonte e tag; “Scarica il modello” ti dà un foglio già pronto. Le domande uguali si sommano e gli argomenti si collegano da soli quando il titolo di una sezione compare nella domanda.<br><br><b>Allenati</b> sulle domande filtrate: le più frequenti, quelle di un docente o di un anno, quelle che sbagli. In ogni sezione, in fondo a Leggi, trovi le domande uscite su quell’argomento.` },
   splitView: { t: 'Affianca', b: `Apre di fianco una <b>sezione</b>, un <b>PDF</b> o una <b>mappa</b>, mentre nella pagina principale resta quello che stai guardando.<br><br>Il PDF ha il lettore completo (evidenziatori, penna, segnalibri, figure). Una sezione ha <b>✎ Scrivi</b> per scriverci gli appunti lì; una mappa si crea e modifica nel pannello, e dal PDF ci mandi il testo con <b>Alla mappa</b>. Da <b>Cambia</b> puoi anche creare una <b>nuova sezione</b>.<br><br>Sulla barretta tra le due finestre: <b>⇆ Scambia</b> le porta dall’altra parte, la <b>maniglia</b> le allarga, l’altro pulsante le mette <b>una sopra l’altra</b> o <b>una accanto all’altra</b>. <b>Apri qui</b> porta il contenuto nella pagina principale.` },
-  pad: { t: 'Blocco note', b: `Un foglio per scrivere a mano mentre ripeti, accanto a qualunque pagina: a destra sul computer, in basso sul telefono. Trascina il bordo per allargarlo o stringerlo; il pulsante con i quattro angoli lo mette a tutto schermo.<br><br>Ogni sezione ha il suo blocco, con più pagine (＋); le altre pagine dell’app condividono un blocco per tipo. Resta su questo dispositivo.<br><br><b>Penna</b>, <b>gomma</b> (passa sui tratti da togliere), <b>mano</b> per scorrere, colori e spessori. Quando scrivi con la penna il palmo non lascia segni e con le dita scorri il foglio; <b>✍︎ Solo penna</b> lo attiva da subito.<br><br><b>Gomma della penna</b>: tieni premuto il pulsante laterale (S Pen) o gira la penna dalla parte della gomma (Staedtler Noris digital, Wacom, Surface). <b>Tocco con due dita</b>: annulla l’ultimo tratto (comodo con Apple Pencil, che non ha la gomma).<br><br><b>Zoom</b>: allarga due dita (spostandole scorri il foglio), oppure − / % / + tra gli strumenti, o Ctrl+rotellina. <b>Evidenziatore</b> trasparente; <b>tieni ferma la penna</b> alla fine di un tratto per farlo diventare una linea dritta; <b>Ripeti</b> accanto ad Annulla. Tocca due volte la gomma per passare da “per tratto” a “per area”. Con il <b>lazo</b>: trascina, ridimensiona dal quadratino nell’angolo, tocca un colore o uno spessore per cambiarli, Duplica.<br><br><b>Scegliere un riquadro mentre scrivi</b>: tieni ferma la penna (o il dito) mezzo secondo sul riquadro; compaiono i ＋, la barra e i colori, senza cambiare strumento. Scrivendo altrove torni a scrivere.<br><b>Mappe</b>: con lo strumento Forme, <b>🗺 Nuova mappa</b> mette un nodo centrale (anche da ＋ → Mappa). Tocca un nodo: attorno compaiono quattro <b>＋</b>; toccane uno per un ramo da quel lato, oppure <b>trascinalo</b> dove vuoi il nodo nuovo, o <b>sopra un altro nodo</b> per collegarli. La presa <b>✥</b> (o trascinare il nodo) lo sposta <b>con tutti i suoi rami</b>. <b>⇶ Riordina</b> mette in colonna i rami di un nodo. Ogni ramo che parte dal nodo centrale ha il suo colore. Eliminando un nodo se ne vanno anche le sue frecce.<br><b>Scrivere nei nodi</b>: con <b>⌨ tastiera</b> tocca due volte un nodo; mentre scrivi, <b>Invio</b> fa un ramo fratello, <b>Tab</b> un sotto-ramo, Maiusc+Invio va a capo. Con <b>✎ a mano</b> scrivi con la penna dentro il nodo (resti nello strumento Forme) e il nodo si allarga se serve; un tocco su un altro nodo lo sceglie.<br><b>Scritte sulle frecce</b> (es. il neurotrasmettitore): tocca la freccia e poi <b>Aa Scritta</b>, oppure con lo strumento Testo tocca la freccia; con “a mano”, dopo aver scelto la freccia scrivi lì vicino con la penna. La scritta resta attaccata e segue la freccia quando sposti i nodi. Per una scritta fatta prima: col <b>lazo</b> prendi la freccia e la scritta, poi <b>🔗 Attacca alla freccia</b>.<br><b>Frecce eccitatorie e inibitorie</b>: tocca una freccia e scegli <b>＋</b> (verde, eccitatoria) o <b>⊣</b> (rossa, inibitoria, punta piatta); <b>⇄</b> inverte il verso. Ritoccando lo stesso pulsante torna normale.<br><b>🙈 Ripassa la mappa</b> (nella riga delle forme): le scritte dei nodi (tranne quello centrale) e delle frecce si coprono con un <b>?</b>; un tocco le scopre, un altro le ricopre. “Scopri tutto”, “Nascondi tutto”, “Fine”.<br><b>📄 Alla sezione</b>: scegli col lazo una parte (o tocca il nodo centrale: va con tutti i suoi rami) e mettila nella sezione già ritagliata, senza il resto del foglio. Anche da Salva → “solo una parte”.<br><b>Allineamento</b>: spostando un nodo si aggancia da solo alla colonna o alla riga dei vicini (compare una linea tratteggiata).<br><b>Forme e frecce</b>: rettangoli, ellissi, rombi, linee e frecce; trascinando disegni la misura che vuoi. Una freccia che parte o arriva dentro un nodo si aggancia e lo segue. Toccando il foglio vuoto con un nodo scelto, togli solo la scelta. Spostando un nodo si sposta anche quello che c’è scritto dentro, a mano o con la tastiera. Disegnando a mano una forma chiusa e tenendo ferma la penna alla fine, diventa una forma pulita.<br><br><b>Testo</b>: tocca il foglio e scrivi con la tastiera.<br><br><b>Tela infinita</b>: da ＋ (nuova pagina) scegli la tela infinita, che si allarga in ogni direzione mentre scorri; ⤢ la mostra tutta. Lo zoom arriva fino al 25%.<br><br><b>Accanto o sotto</b>: il pulsante con il riquadro diviso, in alto, sposta il blocco note accanto alla pagina (divisione verticale) o sotto. Trascini il bordo per allargarlo o alzarlo. Nel lettore PDF lo apri con ✎ Blocco note.` },
+  pad: { t: 'Blocco note', b: `Un foglio per scrivere a mano mentre ripeti, accanto a qualunque pagina: a destra sul computer, in basso sul telefono. Trascina il bordo per allargarlo o stringerlo; il pulsante con i quattro angoli lo mette a tutto schermo.<br><br>Ogni sezione ha il suo blocco, con più pagine (＋); le altre pagine dell’app condividono un blocco per tipo. Resta su questo dispositivo.<br><br><b>Penna</b>, <b>gomma</b> (passa sui tratti da togliere), <b>mano</b> per scorrere, colori e spessori. Quando scrivi con la penna il palmo non lascia segni e con le dita scorri il foglio; <b>✍︎ Solo penna</b> lo attiva da subito.<br><br><b>Gomma della penna</b>: tieni premuto il pulsante laterale (S Pen) o gira la penna dalla parte della gomma (Staedtler Noris digital, Wacom, Surface). <b>Tocco con due dita</b>: annulla l’ultimo tratto (comodo con Apple Pencil, che non ha la gomma).<br><br><b>Zoom</b>: allarga due dita (spostandole scorri il foglio), oppure − / % / + tra gli strumenti, o Ctrl+rotellina. <b>Evidenziatore</b> trasparente; <b>tieni ferma la penna</b> alla fine di un tratto per farlo diventare una linea dritta; <b>Ripeti</b> accanto ad Annulla. Tocca due volte la gomma per passare da “per tratto” a “per area”. Con il <b>lazo</b>: trascina, ridimensiona dal quadratino nell’angolo, tocca un colore o uno spessore per cambiarli, Duplica.<br><br><b>Collegamenti</b>: una linea dritta da un nodo a un altro (con le forme, o anche con la penna) li collega, anche se finisce appena fuori dalla casella; quando si aggancia, i nodi si illuminano. Scegliendo un nodo vedi illuminati i rami collegati a lui: sono quelli che si spostano con lui e che Riordina mette in ordine. Un cerchietto arancione su una linea vuol dire che quell’estremità non è agganciata. Riordina aggancia da solo le linee che toccano i nodi.<br><b>Caselle della misura giusta</b>: quando finisci di scrivere in una casella e passi altrove, si stringe o si allarga attorno alla scritta (si toglie con “⊡ Caselle: fisse”). Con una casella scelta, <b>⊡ Adatta</b> lo fa subito, anche per tutti i suoi rami. Il quadratino nell’angolo cambia solo la casella, non la scritta: trascinandolo in orizzontale cambi solo la larghezza, in verticale solo l’altezza.<br><b>Scegliere un riquadro mentre scrivi</b>: tieni ferma la penna (o il dito) mezzo secondo sul riquadro; compaiono i ＋, la barra e i colori, senza cambiare strumento. Scrivendo altrove torni a scrivere.<br><b>Mappe</b>: con lo strumento Forme, <b>🗺 Nuova mappa</b> mette un nodo centrale (anche da ＋ → Mappa). Tocca un nodo: attorno compaiono quattro <b>＋</b>; toccane uno per un ramo da quel lato, oppure <b>trascinalo</b> dove vuoi il nodo nuovo, o <b>sopra un altro nodo</b> per collegarli. La presa <b>✥</b> (o trascinare il nodo) lo sposta <b>con tutti i suoi rami</b>. <b>⇶ Riordina</b> mette in colonna i rami di un nodo. Ogni ramo che parte dal nodo centrale ha il suo colore. Eliminando un nodo se ne vanno anche le sue frecce.<br><b>Scrivere nei nodi</b>: con <b>⌨ tastiera</b> tocca due volte un nodo; mentre scrivi, <b>Invio</b> fa un ramo fratello, <b>Tab</b> un sotto-ramo, Maiusc+Invio va a capo. Con <b>✎ a mano</b> scrivi con la penna dentro il nodo (resti nello strumento Forme) e il nodo si allarga se serve; un tocco su un altro nodo lo sceglie.<br><b>Scritte sulle frecce</b> (es. il neurotrasmettitore): tocca la freccia e poi <b>Aa Scritta</b>, oppure con lo strumento Testo tocca la freccia; con “a mano”, dopo aver scelto la freccia scrivi lì vicino con la penna. La scritta resta attaccata e segue la freccia quando sposti i nodi. Per una scritta fatta prima: col <b>lazo</b> prendi la freccia e la scritta, poi <b>🔗 Attacca alla freccia</b>.<br><b>Frecce eccitatorie e inibitorie</b>: tocca una freccia e scegli <b>＋</b> (verde, eccitatoria) o <b>⊣</b> (rossa, inibitoria, punta piatta); <b>⇄</b> inverte il verso. Ritoccando lo stesso pulsante torna normale.<br><b>🙈 Ripassa la mappa</b> (nella riga delle forme): le scritte dei nodi (tranne quello centrale) e delle frecce si coprono con un <b>?</b>; un tocco le scopre, un altro le ricopre. “Scopri tutto”, “Nascondi tutto”, “Fine”.<br><b>📄 Alla sezione</b>: scegli col lazo una parte (o tocca il nodo centrale: va con tutti i suoi rami) e mettila nella sezione già ritagliata, senza il resto del foglio. Anche da Salva → “solo una parte”.<br><b>Allineamento</b>: spostando un nodo si aggancia da solo alla colonna o alla riga dei vicini (compare una linea tratteggiata).<br><b>Forme e frecce</b>: rettangoli, ellissi, rombi, linee e frecce; trascinando disegni la misura che vuoi. Una freccia che parte o arriva dentro un nodo si aggancia e lo segue. Toccando il foglio vuoto con un nodo scelto, togli solo la scelta. Spostando un nodo si sposta anche quello che c’è scritto dentro, a mano o con la tastiera. Disegnando a mano una forma chiusa e tenendo ferma la penna alla fine, diventa una forma pulita.<br><br><b>Testo</b>: tocca il foglio e scrivi con la tastiera.<br><br><b>Tela infinita</b>: da ＋ (nuova pagina) scegli la tela infinita, che si allarga in ogni direzione mentre scorri; ⤢ la mostra tutta. Lo zoom arriva fino al 25%.<br><br><b>Accanto o sotto</b>: il pulsante con il riquadro diviso, in alto, sposta il blocco note accanto alla pagina (divisione verticale) o sotto. Trascini il bordo per allargarlo o alzarlo. Nel lettore PDF lo apri con ✎ Blocco note.` },
   semei: { t: 'Semeiotica', b: `Una scheda per ogni <b>manovra</b>, <b>segno</b> o <b>punto di repere</b>, divise tra semeiotica <b>clinica</b> e <b>chirurgica</b> e per distretto (che scegli tu, per esempio Addome o Torace).<br><br>Ogni scheda è una sezione: descrivi i passaggi, aggiungi foto con <b>＋ Foto</b> (poi puoi farne etichette da rimettere al posto giusto o un’image occlusion) e video nella scheda Video.<br><br><b>Esercitati</b> apre una scheda a caso tra quelle filtrate in modalità Orale: descrivi la manovra a voce e confronta.` },
   labRef: { t: 'Leggi un referto', b: `Scrivi esame e valore (anche la sigla): l’app usa i range delle tue schede e segna in giallo i valori bassi o alti e in rosso quelli critici. Indica il sesso per i range diversi.<br><br>È un esercizio di lettura: in un referto vero vale sempre il range stampato dal laboratorio.` },
   labCalc: { t: 'Calcoli di laboratorio', b: `Gap anionico (anche corretto per l’albumina), calcio corretto, eGFR con la CKD-EPI 2021, LDL di Friedewald, osmolalità calcolata e gap osmolare, sodio corretto per la glicemia. Sotto ogni calcolo c’è la formula.<br><br>Le unità sono quelle convenzionali (mg/dL, mEq/L) dei referti italiani.` },
