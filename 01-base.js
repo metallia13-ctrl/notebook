@@ -10,7 +10,7 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '4.84';
+const APP_VERSION = '4.85';
 
 /* v4.72: registro degli errori. Quello che va storto (errori del programma e messaggi rossi)
    resta annotato su questo dispositivo: lo vedi in Impostazioni → Backup e app e lo puoi copiare. */

@@ -1639,6 +1639,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.85", title: "Mappe: la scritta non resta più a pezzi sul foglio", html: `      <ul>
+        <li><strong>Corretto</strong>: con <em>⇶ Riordina</em>, spostando un nodo o adattando le caselle, pezzi della scritta a mano potevano restare indietro o finire in giro per il foglio. Succedeva soprattutto quando due caselle si sovrapponevano (la scritta veniva spostata due volte) o quando la scritta sporgeva un po’ dal bordo.</li>
+        <li>Ora <strong>ogni scritta appartiene a un solo nodo</strong> e se lo ricorda: si sposta sempre e solo con lui, anche se sporge dalla casella o se la casella si sovrappone a un’altra. Quello che scrivi a mano dentro un nodo è suo da subito.</li>
+        <li>Se sposti col lazo una scritta da sola, senza il suo nodo, si stacca da lui (e appartiene al nodo in cui la lasci).</li>
+      </ul>` },
   { v: "4.84", title: "Immagini affiancate e accanto al testo", html: `      <ul>
         <li><strong>⇆ Affianca</strong>: tocca un’immagine nella sezione › <em>⇆ Affianca</em> e scegli l’altra (la successiva, la precedente o un’altra della sezione). Le immagini si mettono una accanto all’altra <strong>alla stessa altezza</strong>, dividendosi la riga. Se l’altra immagine stava più lontano, la sposto io accanto. Per tornare indietro: tocca un’immagine della riga › <em>⇆ Affiancate: separa…</em></li>
         <li><strong>Accanto al testo</strong>: tocca un’immagine › <em>↔ Dimensione e posizione</em> › <em>A sinistra del testo</em> o <em>A destra del testo</em>, e scegli la larghezza (fino al 70%). Il paragrafo scorre accanto all’immagine e continua sotto.</li>
@@ -4358,9 +4363,9 @@ const PadX = {
   /* ---- v4.78: riquadri che si adattano alla scritta ---- */
   nodeFitOn() { return this.prefs().nodeFit !== false; },
   // la casella attorno a quello che c’è scritto dentro (con un po’ di margine)
-  fitNode(n, extra) {
+  fitNode(n, extra, own) {
     const pg = this.pg();
-    const inside = this.contentsOf(n);
+    const inside = this.contentsOf(n, own);
     // una casella che ne contiene altre (un contenitore) non si tocca
     if (inside.some(o => padClosed(o))) return false;
     const cont = new Set(inside.filter(o => !o.on && !padConn(o)));
@@ -4381,7 +4386,8 @@ const PadX = {
   fitTree(n) {
     const snap = this.snap();
     let k = 0;
-    [n, ...this.subtree(n)].forEach(x => { if (this.fitNode(x)) k++; });
+    const own = this.claimInk();
+    [n, ...this.subtree(n)].forEach(x => { if (this.fitNode(x, null, own)) k++; });
     if (!k) { toast('Le caselle sono già della misura giusta (o sono vuote)'); return; }
     this.pushUndo({ type: 'clear', page: this.page, strokes: snap });
     this.relink();
@@ -4418,12 +4424,13 @@ const PadX = {
     const ids = [...fp.m.keys()].filter(id => id !== exceptId);
     if (!ids.length) return;
     const snap = this.snap();
+    const own = this.claimInk();
     let changed = false;
     ids.forEach(id => {
       const set = fp.m.get(id);
       fp.m.delete(id);
       const n = pg.strokes.find(o => padClosed(o) && o.id === id);
-      if (n && this.fitNode(n, set)) changed = true;
+      if (n && this.fitNode(n, set, own)) changed = true;
     });
     if (!changed) return;
     this.pushUndo({ type: 'clear', page: this.page, strokes: snap });
@@ -4458,7 +4465,8 @@ const PadX = {
       const sub = this.subtree(B);
       const nodes = A && sub.includes(A) ? [B] : [B, ...sub];
       const items = new Set();
-      nodes.forEach(n => { items.add(n); this.contentsOf(n).filter(o => !o.on).forEach(o => items.add(o)); });
+      const own = this.claimInk();
+      nodes.forEach(n => { items.add(n); this.contentsOf(n, own).filter(o => !o.on).forEach(o => items.add(o)); });
       items.forEach(o => o.p.forEach(q => { q[0] = +(q[0] + mx).toFixed(4); q[1] = +(q[1] + my).toFixed(4); }));
     } else live.p[1] = [+(p1[0] + mx).toFixed(4), +(p1[1] + my).toFixed(4), 0.5];
     this.relink();
@@ -4508,14 +4516,55 @@ const PadX = {
   },
   /* ---- v4.74: mappe più fluide ---- */
   // quello che sta dentro un nodo (testo e scritte a mano): si muove con lui
-  contentsOf(n) {
-    const b = padBox(n);
-    return this.pg().strokes.filter(o => {
-      if (o === n || padConn(o)) return false;
-      if (o.k === 'text' && o.in === n.id) return true;
-      const q = this.bbOf(o), cx = (q[0] + q[2]) / 2, cy = (q[1] + q[3]) / 2;
-      return cx >= b[0] && cx <= b[2] && cy >= b[1] && cy <= b[3] && q[2] - q[0] <= b[2] - b[0] + 0.02 && q[3] - q[1] <= b[3] - b[1] + 0.02;
+  /* v4.85: ogni scritta appartiene a UN solo nodo, e lo ricorda (nd = id del nodo).
+     Prima bastava che il centro della scritta cadesse nel riquadro: un pezzo che sporgeva restava
+     indietro, e una scritta dentro due riquadri sovrapposti veniva spostata due volte da Riordina,
+     lasciando pezzi sparsi sul foglio. */
+  inkOwners(pg = this.pg()) {
+    const nodes = pg.strokes.filter(padClosed);
+    const byId = new Map(nodes.map(x => [x.id, x]));
+    const boxes = nodes.map(x => ({ n: x, b: padBox(x) }));
+    const own = new Map();
+    pg.strokes.forEach(o => {
+      if (padClosed(o) || padConn(o)) return;
+      if (o.k === 'text' && o.in) { const h = byId.get(o.in); if (h) own.set(o, h); return; }
+      if (o.on) return; // le scritte attaccate alle frecce seguono la freccia
+      if (o.nd) { const h = byId.get(o.nd); if (h) { own.set(o, h); return; } }
+      const q = this.bbOf(o), cx = (q[0] + q[2]) / 2, cy = (q[1] + q[3]) / 2, ow = q[2] - q[0], oh = q[3] - q[1];
+      let best = null, bestScore = -1;
+      boxes.forEach(({ n, b }) => {
+        const m = 0.008;
+        if (q[0] > b[2] + m || q[2] < b[0] - m || q[1] > b[3] + m || q[3] < b[1] - m) return;
+        const bw = b[2] - b[0], bh = b[3] - b[1];
+        if (ow > bw + 0.06 || oh > bh + 0.06) return; // più grande del nodo: non è una sua scritta
+        let frac;
+        if (cx >= b[0] - m && cx <= b[2] + m && cy >= b[1] - m && cy <= b[3] + m) frac = 1;
+        else {
+          let k = 0;
+          o.p.forEach(pt => { if (pt[0] >= b[0] - m && pt[0] <= b[2] + m && pt[1] >= b[1] - m && pt[1] <= b[3] + m) k++; });
+          frac = k / (o.p.length || 1);
+          if (frac < 0.6) return;
+        }
+        // a parità, vince il riquadro più piccolo (quello più “interno”)
+        const score = frac * 10 - bw * bh;
+        if (score > bestScore) { bestScore = score; best = n; }
+      });
+      if (best) own.set(o, best);
     });
+    return own;
+  },
+  // quello che sta dentro un nodo (testo e scritte a mano): si muove con lui
+  contentsOf(n, own) {
+    const m = own || this.inkOwners();
+    const out = [];
+    m.forEach((h, o) => { if (h === n) out.push(o); });
+    return out;
+  },
+  // fissa a quale nodo appartiene ogni scritta (prima di spostare, riordinare o adattare)
+  claimInk() {
+    const own = this.inkOwners();
+    own.forEach((h, o) => { if (!(o.k === 'text' && o.in) && o.nd !== h.id) o.nd = h.id; });
+    return own;
   },
   // il nodo scelto da solo (con il suo contenuto), non una selezione del lazo
   selNode() {
@@ -4692,7 +4741,8 @@ const PadX = {
     this.pushUndo({ type: 'clear', page: this.page, strokes: snap0 });
     if (fixed) toast(fixed === 1 ? '🔗 Ho agganciato 1 linea che non era collegata' : `🔗 Ho agganciato ${fixed} linee che non erano collegate`);
     const all = [root, ...this.subtree(root)];
-    const cont = new Map(all.map(n => [n.id, this.contentsOf(n)]));
+    const own = this.claimInk();
+    const cont = new Map(all.map(n => [n.id, this.contentsOf(n, own)]));
     const size = n => { const b = padBox(n); return [b[2] - b[0], b[3] - b[1]]; };
     const ctr = n => { const b = padBox(n); return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; };
     const gapX = 0.08, gapY = 0.025, H = new Map();
@@ -4778,6 +4828,7 @@ const PadX = {
       this.selectItem(N);
       return;
     }
+    s.nd = N.id;
     const b = padBox(N), m = 0.014;
     const nb = [Math.min(b[0], d.minX - m), Math.min(b[1], d.minY - m), Math.max(b[2], d.maxX + m), Math.max(b[3], d.maxY + m)];
     if (nb.some((v, i) => Math.abs(v - b[i]) > 1e-4)) {
@@ -4806,7 +4857,10 @@ const PadX = {
   // prima di spostare: le frecce scelte da sole si staccano dai nodi che restano fermi
   detachSel() {
     const ids = new Set(this.sel.filter(padClosed).map(s => s.id));
-    this.sel.forEach(s => { if (!padConn(s)) return; if (s.a && !ids.has(s.a)) delete s.a; if (s.b && !ids.has(s.b)) delete s.b; });
+    this.sel.forEach(s => {
+      if (s.nd && !ids.has(s.nd)) delete s.nd;
+      if (!padConn(s)) return; if (s.a && !ids.has(s.a)) delete s.a; if (s.b && !ids.has(s.b)) delete s.b;
+    });
   },
   endShape(d) {
     const pg = this.pg(), s = d.shape;
@@ -5113,7 +5167,8 @@ const PadX = {
     const nodes = [n, ...this.subtree(n)];
     const ids = new Set(nodes.map(x => x.id));
     const set = new Set();
-    nodes.forEach(x => { set.add(x); this.contentsOf(x).forEach(o => set.add(o)); });
+    const own = this.inkOwners(pg);
+    nodes.forEach(x => { set.add(x); this.contentsOf(x, own).forEach(o => set.add(o)); });
     pg.strokes.forEach(o => { if (padConn(o) && ids.has(o.a) && ids.has(o.b)) set.add(o); });
     const arrows = new Set([...set].filter(padConn).map(o => o.id));
     pg.strokes.forEach(o => { if (o.on && arrows.has(o.on)) set.add(o); });
@@ -5978,7 +6033,7 @@ const Pad = {
         this.detachSel();
         const n = this.selNode();
         const items = new Set(this.sel);
-        if (n) this.subtree(n).forEach(k => { items.add(k); this.contentsOf(k).forEach(o => items.add(o)); });
+        if (n) { const own = this.claimInk(); [n, ...this.subtree(n)].forEach(k => { items.add(k); this.contentsOf(k, own).forEach(o => items.add(o)); }); }
         const pm = this.prepMove([...items]);
         this.drawing = this.withSnap({ id: e.pointerId, move: true, last: pt, items: pm.items, free: pm.free }, n);
         this.hideSelBar();
@@ -6017,7 +6072,7 @@ const Pad = {
           // v4.74: un nodo si sposta insieme ai suoi rami
           const n = this.selNode();
           const items = new Set(this.sel);
-          if (n) this.subtree(n).forEach(k => { items.add(k); this.contentsOf(k).forEach(o => items.add(o)); });
+          if (n) { const own = this.claimInk(); [n, ...this.subtree(n)].forEach(k => { items.add(k); this.contentsOf(k, own).forEach(o => items.add(o)); }); }
           const pm = this.prepMove([...items]);
           this.drawing = this.withSnap({ id: e.pointerId, move: true, last: pt, start: pt, items: pm.items, free: pm.free, tapNode: n }, n);
           this.hideSelBar();
@@ -6389,7 +6444,7 @@ const Pad = {
       // le copie hanno i loro nomi: le frecce tra nodi copiati restano attaccate alle copie
       const ids = new Map();
       copies.forEach(c2 => { if (c2.id) { const n = uid(); ids.set(c2.id, n); c2.id = n; } });
-      copies.forEach(c2 => { ['a', 'b', 'in', 'on'].forEach(k => { if (c2[k]) { if (ids.has(c2[k])) c2[k] = ids.get(c2[k]); else { delete c2[k]; if (k === 'on') delete c2.off; } } }); });
+      copies.forEach(c2 => { ['a', 'b', 'in', 'on', 'nd'].forEach(k => { if (c2[k]) { if (ids.has(c2[k])) c2[k] = ids.get(c2[k]); else { delete c2[k]; if (k === 'on') delete c2.off; } } }); });
       pg.strokes.push(...copies);
       this.sel = copies;
       this.selNodeId = null;
