@@ -7935,3 +7935,10 @@ html.lowstim .notes { line-height: calc(var(--read-lh, 1.6) + 0.1); }
 .img-shut-ar { color: var(--accent); }
 .notes .img-row > .img-box.img-shut { flex: 0 0 auto; }
 @media print { .img-fold { display: none; } }
+
+/* ---------- v4.99: titoli delle diapositive modificabili ---------- */
+.pres-title-ed { cursor: pointer; border-radius: 8px; }
+.pres-title-ed:hover, .pres-title-ed:focus-visible { background: color-mix(in srgb, var(--accent) 10%, transparent); outline: none; }
+.pres-title-pen { font-size: 0.5em; margin-left: 10px; opacity: 0.35; vertical-align: middle; }
+.pres-title-ed:hover .pres-title-pen { opacity: 0.8; }
+.pres-seltitle { position: fixed; z-index: 300; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3); }

@@ -1642,6 +1642,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.99", title: "Presentazione: titoli delle diapositive a scelta", html: `      <ul>
+        <li><strong>🏷 Usa come titolo</strong>: in ▶ Presenta selezioni una frase della diapositiva (es. “Strutture funzionalmente associate”) e compare il pulsante: diventa il titolo della diapositiva.</li>
+        <li><strong>Tocca il titolo</strong> (c’è la ✎) per scriverlo a mano o per <em>Ripristinare l’automatico</em>.</li>
+        <li>Il titolo del paragrafo resta sopra, piccolo; niente più “(continua)”. Nell’indice (☰) compaiono i tuoi titoli, così fa da <strong>scaletta</strong>. I titoli restano nella sezione e si sincronizzano.</li>
+      </ul>` },
   { v: "4.98", title: "Immagini che si chiudono come i paragrafi", html: `      <ul>
         <li><strong>▾ su ogni immagine</strong> (in alto a sinistra, in Leggi e in Cloze): la chiude e al suo posto resta una riga sottile con la didascalia, <em>▸ 🖼 Striato</em>. Un tocco sulla riga la riapre. La sezione diventa molto più corta per una lettura veloce.</li>
         <li><strong>▴ Chiudi le immagini / ▾ Apri le immagini</strong> (tra gli strumenti sopra il testo, accanto a <em>Riduci tutto</em>): tutte insieme, poi puoi riaprirne solo una.</li>

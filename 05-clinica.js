@@ -6611,8 +6611,13 @@ function presChunk(slide) {
 // nella sezione (presCustom). Se non l’hai mai cambiata parte da quella della Prima passata.
 const presCustomOf = sec => sec.presCustom || sec.fpCustom || null;
 const presModelOf = sec => buildFirstPassModel({ ...sec, fpCustom: presCustomOf(sec) });
+// v4.99: titoli scelti da te per le diapositive (sec.presTitles), legati alla prima parte della diapositiva
+const presTitleKey = md => { const t = String(md || '').replace(/\s+/g, ' ').trim().slice(0, 300); let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return `t${(h >>> 0).toString(36)}`; };
+const presTitlesOf = sec => (sec && sec.presTitles && typeof sec.presTitles === 'object' ? sec.presTitles : {});
+const presCleanTitle = t => String(t || '').replace(/\s+/g, ' ').replace(/^[\s\-–•*:;,.]+|[\s:;,.–-]+$/g, '').replace(/\*\*|__|==/g, '').trim().slice(0, 140);
 function presSlidesFromSec(sec, { withSecCrumb = false } = {}) {
   const model = presModelOf(sec);
+  const custom = presTitlesOf(sec);
   const seen = new Map();
   return model.chunks.map((c, ci) => {
     const first = c.atoms[0];
@@ -6628,10 +6633,14 @@ function presSlidesFromSec(sec, { withSecCrumb = false } = {}) {
     const tk = `${path.join('›')}›${title}`;
     const n = seen.get(tk) || 0;
     seen.set(tk, n + 1);
+    const tkey = presTitleKey(first.md);
+    const own = custom[tkey];
     return {
-      key: `${sec.id}|${tk}#${n}`, secId: sec.id, ci, a0: c.a0, a1: c.a1,
+      key: `${sec.id}|${tk}#${n}`, secId: sec.id, ci, a0: c.a0, a1: c.a1, tkey, autoTitle: title, ownTitle: !!own,
       crumbs: withSecCrumb ? [sec.title, ...path.filter(x => x !== sec.title)] : path.filter(x => x !== sec.title),
-      title: esc(title), more: n > 0,
+      // con un titolo tuo il titoletto del paragrafo resta sopra, tra le briciole
+      ...(own && title !== own && !path.includes(title) && title !== sec.title ? { crumbs: [...(withSecCrumb ? [sec.title, ...path.filter(x => x !== sec.title)] : path.filter(x => x !== sec.title)), title] } : {}),
+      title: esc(own || title), more: !own && n > 0,
       atoms: c.atoms.map(x => x.md),
       steps: c.atoms.map(x => renderMd(x.md))
     };
@@ -6758,7 +6767,7 @@ function viewPresent(kind, a, b) {
   })() : `
     ${s.newSec && P.i > 0 ? `<span class="pres-newsec">Nuova sezione</span>` : ''}
     ${s.crumbs.length ? `<p class="pres-crumbs">${s.crumbs.map(c => esc(c)).join(' › ')}</p>` : ''}
-    <h2 class="pres-title">${s.title}${s.more ? ' <small>(continua)</small>' : ''}</h2>
+    <h2 class="pres-title${s.tkey ? ' pres-title-ed' : ''}" ${s.tkey ? 'data-pr-title tabindex="0" role="button" title="Tocca per cambiare il titolo (oppure seleziona una frase della diapositiva › Usa come titolo)"' : ''}>${s.title}${s.more ? ' <small>(continua)</small>' : ''}${s.tkey ? `<span class="pres-title-pen" aria-hidden="true">✎</span>` : ''}</h2>
     ${weakKeys.has(s.key) && !P.onlyWeak ? '<span class="pres-flag" title="L’ultima volta non lo sapevi">da rivedere</span>' : ''}
     ${explain && P.phase === 'ask' ? `<p class="pres-ask">${s.overview ? 'Quali sono le parti? Dille a voce…' : s.steps.length ? 'Spiegalo a voce come all’esame…' : 'Di’ quello che sai…'}</p>` : ''}
     <div class="pres-steps notes">${s.steps.slice(0, shownSteps).map((h, k) => `<div class="pres-step${!explain && k === shownSteps - 1 ? ' is-new' : ''}">${h}</div>`).join('')}</div>`;
@@ -6796,6 +6805,82 @@ function viewPresent(kind, a, b) {
   $('.pres-step.is-new')?.scrollIntoView({ block: 'nearest' });
   if (P.done && src.gradeSec && $('#presGrade')) gradeBar(src.gradeSec, $('#presGrade'), { mode: 'oral' });
   const rerender = () => { presRerender = true; viewPresent(kind, a, b); const c = $('#presCard'); if (c) c.focus({ preventScroll: true }); };
+  // v4.99: il titolo della diapositiva: scritto da te o preso da una frase selezionata
+  const setSlideTitle = async (sl, t) => {
+    const sec = secById(sl.secId);
+    if (!sec || !sl.tkey) return;
+    const next = { ...presTitlesOf(sec) };
+    const v = presCleanTitle(t);
+    if (v && v !== sl.autoTitle) next[sl.tkey] = v; else delete next[sl.tkey];
+    if (Object.keys(next).length) sec.presTitles = next; else delete sec.presTitles;
+    await saveSection(sec);
+    // le diapositive si rifanno con il nuovo titolo, restando su questa
+    const fresh = presSource(kind, a, b);
+    if (fresh) {
+      const pos = P.i;
+      P.src = fresh; P.all = fresh.slides;
+      P.list = P.onlyWeak ? P.list.map(x => fresh.slides.find(y => y.key === x.key) || x) : fresh.slides;
+      P.i = Math.min(pos, P.list.length - 1);
+    }
+    rerender();
+    toast(v && v !== sl.autoTitle ? 'Titolo della diapositiva cambiato' : 'Titolo automatico ripristinato');
+  };
+  const editTitle = sl => {
+    const sh = openSheet(`
+      <h2>Titolo della diapositiva</h2>
+      <p class="sheet-sub">Un titolo che dica il contenuto: così l’indice (☰) diventa una scaletta. Puoi anche selezionare una frase nella diapositiva e toccare <b>Usa come titolo</b>.</p>
+      <input class="input" id="prTitleIn" value="${esc(presPlain(sl.title))}" maxlength="140" autocomplete="off">
+      <p class="hint">Automatico: ${esc(sl.autoTitle)}</p>
+      <div class="modal-actions">
+        ${sl.ownTitle ? '<button class="btn ghost" type="button" data-prt="auto">Ripristina automatico</button>' : ''}
+        <button class="btn ghost" type="button" data-prt="no">Annulla</button>
+        <button class="btn primary" type="button" data-prt="ok">Salva</button>
+      </div>`, { label: 'Titolo della diapositiva' });
+    const inp = $('#prTitleIn', sh.el);
+    setTimeout(() => { inp.focus(); inp.select(); }, 50);
+    const done = async k => { sh.close(); if (k === 'ok') await setSlideTitle(sl, inp.value); if (k === 'auto') await setSlideTitle(sl, ''); };
+    sh.el.addEventListener('click', e => { const b = e.target.closest('[data-prt]'); if (b) done(b.dataset.prt); });
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); done('ok'); } });
+  };
+  const titleEl = $('[data-pr-title]');
+  if (titleEl) {
+    titleEl.addEventListener('click', e => { e.stopPropagation(); editTitle(s); });
+    titleEl.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); editTitle(s); } });
+  }
+  // selezioni una frase della diapositiva: compare “Usa come titolo”
+  if (s.tkey && !P.done && !splitOn) {
+    let selBtn = null;
+    const hideSel = () => { selBtn?.remove(); selBtn = null; };
+    const onSel = () => {
+      const card2 = $('#presCard');
+      const sel = getSelection();
+      const txt = sel && String(sel).trim();
+      if (!card2 || !txt || txt.length < 2 || !sel.rangeCount || !card2.contains(sel.anchorNode) || !$('.pres-steps', card2)?.contains(sel.anchorNode)) { hideSel(); return; }
+      const r = sel.getRangeAt(0).getBoundingClientRect();
+      if (!selBtn) {
+        selBtn = document.createElement('button');
+        selBtn.type = 'button';
+        selBtn.className = 'btn sm primary pres-seltitle';
+        selBtn.textContent = '🏷 Usa come titolo';
+        selBtn.addEventListener('pointerdown', e => e.preventDefault());
+        selBtn.addEventListener('click', async e => {
+          e.preventDefault(); e.stopPropagation();
+          const t = String(getSelection() || '').trim();
+          hideSel();
+          getSelection().removeAllRanges();
+          if (t) await setSlideTitle(s, t);
+        });
+        document.body.appendChild(selBtn);
+      }
+      const top = Math.min(innerHeight - 50, r.bottom + 10);
+      selBtn.style.top = `${top}px`;
+      selBtn.style.left = `${Math.max(8, Math.min(innerWidth - 190, r.left + r.width / 2 - 85))}px`;
+    };
+    let selT = 0;
+    const onSelSoon = () => { clearTimeout(selT); selT = setTimeout(onSel, 180); };
+    document.addEventListener('selectionchange', onSelSoon);
+    offs.push(() => { document.removeEventListener('selectionchange', onSelSoon); clearTimeout(selT); hideSel(); });
+  }
   const goSlide = i => { P.i = Math.max(0, Math.min(P.list.length - 1, i)); P.step = 0; P.phase = 'ask'; $('#presCard') && ($('#presCard').scrollTop = 0); rerender(); };
   const finish = () => { P.done = true; rerender(); };
   const next = () => {
