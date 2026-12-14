@@ -7743,3 +7743,9 @@ html.lowstim .notes { line-height: calc(var(--read-lh, 1.6) + 0.1); }
 .qh-html-list .qh-dual-t { text-align: left; font-size: 1rem; }
 .qh-sechead .inline { display: inline-flex; align-items: center; gap: 8px; }
 .hm-acts [data-hm="train"].on { background: var(--accent-soft, var(--surface-2)); color: var(--accent); border-color: var(--accent); }
+
+/* v4.82: aprire l’argomento delle domande d’esame */
+.eq-li { display: flex; align-items: center; gap: 6px; }
+.eq-li > .row { flex: 1 1 auto; min-width: 0; }
+.eq-li > .eq-open { flex: 0 0 auto; order: 2; margin-right: 6px; }
+.eq-open-l { text-align: left; }

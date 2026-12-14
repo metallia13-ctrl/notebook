@@ -2634,6 +2634,35 @@ const examQs = () => state.links.filter(l => l.kind === 'examq');
 const eqKey = (q, nbId) => `${nbId || ''}|${foldAccents(q).replace(/[^a-z0-9]+/g, ' ').trim()}`;
 const eqFreq = x => Math.max(1, (x.occ || []).length);
 const eqOfSec = id => examQs().filter(x => (x.secIds || []).includes(id));
+/* v4.82: aprire l’argomento di una domanda d’esame. Si apre sempre in Cloze (niente spoiler);
+   se le pagine collegate sono più di una, prima chiede quale. */
+const eqOpenBtn = (secs, label = '') => secs.length
+  ? `<button type="button" class="link-btn eq-open-l" data-eq-open="${secs.map(s => s.id).join(',')}" title="${secs.length > 1 ? 'Scegli quale pagina aprire, in Cloze' : 'Apri in Cloze'}">${label}${esc(secs.map(s => s.title).join(', '))}${secs.length > 1 ? ` <small class="muted-inline">(${secs.length} pagine)</small>` : ''}</button>`
+  : '';
+async function eqOpenSecs(ids, title = 'Quale pagina apro?') {
+  const secs = (Array.isArray(ids) ? ids : String(ids || '').split(',')).map(id => (typeof id === 'string' ? secById(id) : id)).filter(Boolean);
+  if (!secs.length) { toast('Nessuna sezione collegata a questa domanda'); return; }
+  let sec = secs[0];
+  if (secs.length > 1) {
+    const pick = await actionSheet(title, secs.map(x => ({
+      key: x.id,
+      label: `${x.title}${[nbById(x.notebookId)?.name, groupPathText(x)].filter(Boolean).length ? ` · ${[nbById(x.notebookId)?.name, groupPathText(x)].filter(Boolean).join(' › ')}` : ''}${x.archived ? ' (archiviata)' : ''}`
+    })));
+    if (!pick) return;
+    sec = secById(pick);
+    if (!sec) return;
+  }
+  go(`#/sec/${sec.id}/cloze`);
+}
+// un solo gestore per tutta l’app: vale in elenco, quiz, simulazione e preparazione
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-eq-open]');
+  if (!b) return;
+  e.preventDefault();
+  e.stopPropagation();
+  eqOpenSecs(b.dataset.eqOpen);
+}, true);
+
 function eqSubject(x) { return nbById(x.notebookId)?.name || x.subject || 'Senza materia'; }
 
 /* ---------- Lettura di fogli Excel (.xlsx) e CSV, senza librerie esterne oltre a JSZip ---------- */
@@ -2881,7 +2910,7 @@ function viewExamQ(p1, p2) {
     box.innerHTML = list.slice(0, 400).map(x => {
       const vars = eqVariants(x);
       return `
-      <li><button type="button" class="row" data-eq="${x.id}">
+      <li class="eq-li">${(() => { const ls = (x.secIds || []).map(secById).filter(Boolean); return ls.length ? `<button type="button" class="btn sm ghost eq-open" data-eq-open="${ls.map(z => z.id).join(',')}" title="${ls.length > 1 ? `Apri una delle ${ls.length} pagine collegate, in Cloze` : 'Apri la pagina collegata, in Cloze'}" aria-label="Apri l’argomento in Cloze">📖${ls.length > 1 ? ` ${ls.length}` : ''}</button>` : ''; })()}<button type="button" class="row" data-eq="${x.id}">
         <span class="eq-n" title="Volte che è uscita">${eqFreq(x)}×</span>
         <span class="row-main">
           <span class="row-title eq-q">${esc(x.q)}</span>
@@ -2975,6 +3004,7 @@ function eqSheet(x, preset = {}) {
       ${!isNew && (r.stats?.ok || r.stats?.ko) ? `<p class="hint">Nell’allenamento: la sapevi ${r.stats.ok || 0} volte, non la sapevi ${r.stats.ko || 0}.</p>` : ''}
       <div class="modal-actions">
         ${isNew ? '' : '<button class="btn ghost danger" type="button" data-eqx="del">Elimina</button>'}
+        ${!isNew && (r.secIds || []).some(id => secById(id)) ? `<button class="btn" type="button" data-eqx="open" title="Apri la pagina collegata in Cloze">📖 Apri l’argomento</button>` : ''}
         ${isNew ? '' : `<button class="btn" type="button" data-eqx="outline" title="La frase d’apertura e i punti nell’ordine in cui dirli">${outlineOf(r) ? 'Scaletta ✓' : 'Scaletta per l’orale'}</button>`}
         <button class="btn ghost" type="button" data-eqx="no">Annulla</button>
         <button class="btn primary" type="button" data-eqx="ok">Salva</button>
@@ -3038,6 +3068,7 @@ function eqSheet(x, preset = {}) {
       const k = b.dataset.eqx;
       if (k === 'no') sh.close(false);
       if (k === 'outline') { sh.close(false); await outlineSheet(r); route(); return; }
+      if (k === 'open') { const ids = secIds.filter(id => secById(id)); sh.close(false); setTimeout(() => eqOpenSecs(ids), 60); return; }
       if (k === 'occ') { readOcc(); occ.push({ prof: occ[occ.length - 1]?.prof || '', year: String(new Date().getFullYear()), date: '', src: '', text: '' }); drawOcc(); }
       if (k === 'del') {
         if (!(await modal({ title: 'Eliminare la domanda?', text: 'Sparisce dalla banca su tutti i tuoi dispositivi.', confirm: 'Elimina', danger: true }))) return;
@@ -3382,7 +3413,7 @@ function viewExamSim(key, real) {
             <p class="hint">${esc(eqMeta(it.x))}</p>
             ${vars.length ? `<p class="hint">Chiesta anche come: ${esc(vars.slice(0, 8).join(' • '))}</p>` : ''}
             ${it.x.a ? `<div class="notes">${renderMd(it.x.a)}</div>` : ''}
-            ${secs.length ? `<p class="hint">Da ripassare: ${secs.map(s => `<a href="#/sec/${s.id}/read">${esc(s.title)}</a>`).join(', ')}</p>` : ''}
+            ${secs.length ? `<p class="hint">Da ripassare: ${eqOpenBtn(secs)}</p>` : ''}
           </details>
           <div class="inline es-grade">${res[i] ? `<span class="pill ${res[i] === 'ok' ? 'soft' : 'due'}">${res[i] === 'ok' ? 'La sapevo' : 'Non la sapevo'}</span>` : `<button class="btn sm" type="button" data-esg="ko:${i}">Non la sapevo</button><button class="btn sm primary" type="button" data-esg="ok:${i}">La sapevo</button>`}</div>
         </li>`;
@@ -3427,7 +3458,7 @@ function viewExamQuiz() {
         <p class="lab-q-t">${esc(x.q)}</p>
         ${shown ? `${vars.length ? `<p class="hint">Chiesta anche come: ${esc(vars.slice(0, 8).join(' • '))}</p>` : ''}
           <div class="lab-q-a notes">${x.a ? renderMd(x.a) : '<p class="hint">Nessuna traccia di risposta: aggiungila dalla scheda della domanda, oppure apri l’argomento.</p>'}</div>
-          ${secs.length ? `<p class="hint">Argomento: ${secs.map(s => `<a href="#/sec/${s.id}/read">${esc(s.title)}</a>`).join(', ')}</p>` : ''}
+          ${secs.length ? `<p class="hint">Argomento: ${eqOpenBtn(secs)}</p>` : ''}
           <div class="inline"><button class="btn" type="button" data-qz="no">Non la sapevo</button><button class="btn primary" type="button" data-qz="yes">La sapevo</button></div>`
         : '<button class="btn primary" type="button" data-qz="show">Mostra la traccia</button>'}
       </div>`;
@@ -3776,7 +3807,7 @@ function viewExamPrep(key) {
           <div class="prep-main">
             <p class="prep-q"><span class="eq-n" title="Volte che è uscita">${eqFreq(o.x)}×</span> ${esc(o.x.q)}</p>
             <p class="prep-why">${eqCat(o.x) !== 'Senza categoria' ? `<span class="muted-inline">${esc(eqCat(o.x))}</span> ` : ''}${o.why.map(w => `<span class="chip ${w.bad ? 'bad' : 'good'}">${esc(w.t)}</span>`).join(' ')}</p>
-            ${o.secs.length ? `<p class="prep-secs">${o.secs.map(s => `<a href="#/sec/${s.id}/read">${esc(s.title)}</a>`).join(', ')}${o.guessed ? ' <small class="muted-inline">(trovata dal titolo)</small>' : ''}</p>` : ''}
+            ${o.secs.length ? `<p class="prep-secs">${eqOpenBtn(o.secs, '📖 ')}${o.guessed ? ' <small class="muted-inline">(trovata dal titolo)</small>' : ''}</p>` : ''}
           </div>
           <div class="prep-acts">
             <a class="btn sm" href="#/viva/examq/${o.x.id}" title="Il professore ti fa questa domanda">Interrogami</a>

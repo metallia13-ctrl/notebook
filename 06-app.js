@@ -1639,6 +1639,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.82", title: "Domande d’esame: l’argomento si apre in Cloze", html: `      <ul>
+        <li><strong>Sempre in Cloze</strong>: toccando l’argomento di una domanda d’esame (nell’allenamento, nella simulazione, nell’appello vero e nella preparazione all’esame) la sezione si apre in <em>Cloze</em> invece che in <em>Leggi</em>, così non vedi subito le risposte.</li>
+        <li><strong>Scegli la pagina</strong>: se la domanda è collegata a più sezioni, prima ti chiede quale aprire (con materia e cartella di ognuna).</li>
+        <li><strong>📖 nell’elenco</strong>: accanto a ogni domanda con pagine collegate c’è il pulsante 📖 (col numero, se sono più di una); anche nella scheda della domanda c’è <em>📖 Apri l’argomento</em>.</li>
+      </ul>` },
   { v: "4.81", title: "Schemi e mappe HTML in Allenamento", html: `      <ul>
         <li><strong>🎯 Allenamento su ogni mappa HTML</strong>: nella scheda <em>Mappe HTML</em> di una sezione c’è il pulsante <em>🎯 Allenamento</em>. Toccalo e la mappa entra tra gli esercizi; toccalo di nuovo (<em>In Allenamento</em>) per toglierla.</li>
         <li><strong>In Allenamento</strong>, scheda <em>Visivo &amp; Occludi</em> (e in <em>Tutto</em>), c’è il nuovo blocco <em>Schemi e mappe HTML</em>: filtrabile per materia e con la ricerca, <em>▶ Apri</em> la apre subito a schermo intero, <em>Sezione</em> porta alla sezione.</li>
