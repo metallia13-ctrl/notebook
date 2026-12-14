@@ -1639,6 +1639,12 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.84", title: "Immagini affiancate e accanto al testo", html: `      <ul>
+        <li><strong>⇆ Affianca</strong>: tocca un’immagine nella sezione › <em>⇆ Affianca</em> e scegli l’altra (la successiva, la precedente o un’altra della sezione). Le immagini si mettono una accanto all’altra <strong>alla stessa altezza</strong>, dividendosi la riga. Se l’altra immagine stava più lontano, la sposto io accanto. Per tornare indietro: tocca un’immagine della riga › <em>⇆ Affiancate: separa…</em></li>
+        <li><strong>Accanto al testo</strong>: tocca un’immagine › <em>↔ Dimensione e posizione</em> › <em>A sinistra del testo</em> o <em>A destra del testo</em>, e scegli la larghezza (fino al 70%). Il paragrafo scorre accanto all’immagine e continua sotto.</li>
+        <li><strong>Niente pagina scompaginata</strong>: a differenza di Word, il testo accanto si ferma sempre al titolo successivo, a una tabella o a un riquadro, che ripartono a tutta larghezza; ogni paragrafo richiudibile resta a sé. Sul telefono (schermo stretto) l’immagine torna sopra il testo, intera, e le affiancate vanno a capo se non ci stanno.</li>
+        <li>In <em>Modifica</em>: due immagini sulla stessa riga del testo sono affiancate; in fondo alla didascalia <code>|40r</code> = 40% a destra del testo, <code>|40l</code> = a sinistra.</li>
+      </ul>` },
   { v: "4.83", title: "Domande d’esame: l’argomento si apre in Cloze (anche nel piano)", html: `      <ul>
         <li><strong>Sempre in Cloze</strong>: toccando l’argomento di una domanda d’esame (nell’allenamento, nella simulazione, nell’appello vero, nella preparazione all’esame e nel <em>piano giorno per giorno</em>, e “Apri la sezione” nell’interrogazione) la sezione si apre in <em>Cloze</em> invece che in <em>Leggi</em>, così non vedi subito le risposte.</li>
         <li><strong>Scegli la pagina</strong>: se la domanda è collegata a più sezioni, prima ti chiede quale aprire (con materia e cartella di ognuna).</li>

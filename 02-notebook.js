@@ -8018,6 +8018,14 @@ function prepareImages(article, sec, { cloze = false } = {}) {
   imgs.forEach(img => {
     const box = document.createElement('span');
     box.className = 'img-box';
+    // v4.84: la scatola prende posizione (accanto al testo), larghezza e proporzioni dell’immagine
+    const sd = img.classList.contains('img-fr') ? 'r' : img.classList.contains('img-fl') ? 'l' : '';
+    const ar = img.style.getPropertyValue('--ar');
+    if (ar) box.style.setProperty('--ar', ar);
+    if (sd && !img.closest('.img-row')) {
+      box.classList.add('img-side', `img-side-${sd}`);
+      if (img.style.width) { box.style.width = img.style.width; img.style.width = '100%'; }
+    } else if (img.classList.contains('img-c')) box.classList.add('img-box-c');
     img.replaceWith(box);
     const ph = document.createElement('button');
     ph.type = 'button';

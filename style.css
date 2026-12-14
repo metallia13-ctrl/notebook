@@ -7749,3 +7749,36 @@ html.lowstim .notes { line-height: calc(var(--read-lh, 1.6) + 0.1); }
 .eq-li > .row { flex: 1 1 auto; min-width: 0; }
 .eq-li > .eq-open { flex: 0 0 auto; order: 2; margin-right: 6px; }
 .eq-open-l { text-align: left; }
+
+/* =====================================================================
+   v4.84: immagini affiancate e accanto al testo
+   ===================================================================== */
+/* Affiancate: si dividono la riga in proporzione, così hanno la stessa altezza */
+.notes .img-row { display: flex; align-items: flex-start; gap: 10px; margin: 1em 0; }
+.notes .img-row > img.nb-img,
+.notes .img-row > .img-box { flex: var(--ar, 1) 1 0; min-width: 0; width: auto !important; max-width: none; margin: 0; }
+.notes .img-row > .img-box > img.nb-img { width: 100%; }
+.notes .img-row > .img-box.io.io-notes { width: auto; margin: 0; }
+/* Accanto al testo: il paragrafo scorre di fianco, titoli, tabelle e riquadri ripartono sempre sotto */
+.notes img.nb-img.img-fl, .notes .img-box.img-side-l { float: left; clear: left; margin: 0.25em 1.1em 0.7em 0; }
+.notes img.nb-img.img-fr, .notes .img-box.img-side-r { float: right; clear: right; margin: 0.25em 0 0.7em 1.1em; }
+.notes .img-box.img-side > img.nb-img { width: 100%; }
+.notes .img-box.img-box-c { margin-left: auto; margin-right: auto; }
+.notes, .notes .fold-body { display: flow-root; }
+.notes ul, .notes ol { display: flow-root; }
+.notes h1, .notes h2, .notes h3, .notes h4, .notes h5, .notes h6, .notes hr,
+.notes .fold, .notes .table-wrap, .notes .code-wrap, .notes .ascii-wrap, .notes .img-row,
+.notes .html-embed, .notes .callout, .notes details { clear: both; }
+/* Su schermi stretti niente testo accanto: l’immagine torna sopra, grande, e le affiancate vanno a capo se servono */
+@media (max-width: 640px) {
+  .notes img.nb-img.img-fl, .notes img.nb-img.img-fr,
+  .notes .img-box.img-side { float: none; width: auto !important; max-width: 100%; margin: 1em auto; }
+  .notes img.nb-img.img-fl, .notes img.nb-img.img-fr { width: auto !important; }
+  .notes .img-row { flex-wrap: wrap; }
+  .notes .img-row > img.nb-img, .notes .img-row > .img-box { min-width: 140px; }
+}
+/* anteprima nel foglio Dimensione e posizione */
+.isz-col { display: flow-root; }
+.isz-txt { margin: 0; font-size: 0.86rem; line-height: 1.5; color: var(--muted); }
+.isz-pos { display: flex; flex-wrap: wrap; gap: 4px; margin: 10px 0 4px; }
+.isz-pos .seg-btn.on { background: var(--accent-soft); color: var(--accent); }

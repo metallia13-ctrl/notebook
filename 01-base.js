@@ -10,7 +10,7 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '4.83';
+const APP_VERSION = '4.84';
 
 /* v4.72: registro degli errori. Quello che va storto (errori del programma e messaggi rossi)
    resta annotato su questo dispositivo: lo vedi in Impostazioni → Backup e app e lo puoi copiare. */
@@ -1330,7 +1330,7 @@ function renderMd(md) {
     return `\nNB_CODE_STASH_${id}_END\n`;
   });
   const src = renderXrefs(linkPdfCitations(withHtml)
-    .replace(IMG_MD_RE, (m, alt, id) => { const a = imgAltParse(alt); return `<img class="nb-img${a.center ? ' img-c' : ''}" data-img="${id}" alt="${esc(a.cap)}"${alt !== a.cap ? ` data-alt="${esc(alt)}"` : ''}${a.w ? ` data-w="${a.w}" style="width:${a.w}%"` : ''}>`; }));
+    .replace(IMG_MD_RE, (m, alt, id) => imgTagHtml(alt, id)));
   let src2 = renderMarks(src).replace(clozeRe(), (m, t) => { const [term, hint] = splitHint(t); return `<mark class="cz"${hint ? ` data-hint="${esc(hint)}"` : ''}>${term}</mark>`; })
     // v3.57: note a comparsa, scritte ^[testo della nota]: una ⓘ che si apre con un tocco
     .replace(PNOTE_RE, (m, t) => `<span class="pnote" role="button" tabindex="0" title="Nota" data-pn="${encodeURIComponent(t)}">ⓘ</span>`);
@@ -1356,6 +1356,9 @@ function renderMd(md) {
     if (!isAscii) return `<div class="code-wrap"><pre><code${attrs}>${inner}</code></pre></div>`;
     return `<div class="ascii-wrap"><div class="ascii-bar"><span class="ascii-lbl">Schema ASCII</span><button type="button" class="ascii-cp" data-ascii-copy title="Copia lo schema">Copia</button></div><pre class="ascii-pre"><code${attrs}>${inner}</code></pre></div>`;
   });
+  // v4.84: due o più immagini nello stesso paragrafo = affiancate, alla stessa altezza
+  html = html.replace(/<p>((?:\s*<img [^>]*class="nb-img[^>]*>\s*(?:<br\s*\/?>)?\s*){2,})<\/p>/g,
+    (m, inner) => `<div class="img-row">${inner.replace(/<br\s*\/?>/g, '').replace(/ img-f[lr]/g, '')}</div>`);
   return html.replace(/<table>/g, '<div class="table-wrap"><table>').replace(/<\/table>/g, '</table></div>');
 }
 
@@ -3149,15 +3152,31 @@ const READ_LH = { normal: '1.65', wide: '1.85' };
 const IMG_MD_RE = /!\[([^\]\n]*)\]\(img:([a-z0-9]+)\)/g;
 // v4.66: la dimensione dell’immagine sta in fondo alla didascalia: ![Rene|40](img:ID) = 40% della
 // larghezza, ![Rene|40c](img:ID) = 40% e al centro (come in Obsidian, resta leggibile nel codice)
+// v4.84: ![Rene|40r](img:ID) = 40% a destra del testo, ![Rene|40l](img:ID) = 40% a sinistra del testo.
+// Più immagini sulla stessa riga del testo (senza riga vuota in mezzo) si affiancano.
+const IMG_SIDE_DEFAULT = 40;
 function imgAltParse(alt) {
-  const m = String(alt || '').match(/^(.*?)\|\s*(\d{1,3})\s*%?\s*(c?)\s*$/);
-  if (!m) return { cap: String(alt || ''), w: 0, center: false };
+  const m = String(alt || '').match(/^(.*?)\|\s*(\d{1,3})\s*%?\s*([clr]?)\s*$/i);
+  if (!m) return { cap: String(alt || ''), w: 0, center: false, side: '', pos: '' };
   const w = Math.max(10, Math.min(100, +m[2]));
-  return { cap: m[1].trim(), w: w >= 100 ? 0 : w, center: !!m[3] };
+  const f = m[3].toLowerCase();
+  const side = f === 'l' || f === 'r' ? f : '';
+  return { cap: m[1].trim(), w: side ? Math.min(70, w >= 100 ? IMG_SIDE_DEFAULT : w) : (w >= 100 ? 0 : w), center: f === 'c', side, pos: f };
 }
-function imgAltWith(cap, w, center) {
+// pos: '' (normale), 'c' (al centro), 'l'/'r' (accanto al testo); per compatibilità accetta anche true = centro
+function imgAltWith(cap, w, pos) {
   const c = String(cap || '').replace(/\|/g, '/').trim();
-  return w && w < 100 ? `${c}|${Math.round(w)}${center ? 'c' : ''}` : c;
+  const f = pos === true ? 'c' : (pos === 'c' || pos === 'l' || pos === 'r' ? pos : '');
+  if (f === 'l' || f === 'r') return `${c}|${Math.round(Math.min(70, w && w < 100 ? w : IMG_SIDE_DEFAULT))}${f}`;
+  return w && w < 100 ? `${c}|${Math.round(w)}${f === 'c' ? 'c' : ''}` : c;
+}
+function imgTagHtml(alt, id) {
+  const a = imgAltParse(alt);
+  const im = typeof imageById === 'function' ? imageById(id) : null;
+  const ar = im && im.w && im.h ? Math.round((im.w / im.h) * 1000) / 1000 : 0;
+  const cls = `nb-img${a.center ? ' img-c' : ''}${a.side ? ` img-f${a.side}` : ''}`;
+  const style = [a.w ? `width:${a.w}%` : '', ar ? `--ar:${ar}` : ''].filter(Boolean).join(';');
+  return `<img class="${cls}" data-img="${id}" alt="${esc(a.cap)}"${alt !== a.cap ? ` data-alt="${esc(alt)}"` : ''}${a.w ? ` data-w="${a.w}"` : ''}${style ? ` style="${style}"` : ''}>`;
 }
 const IMG_REF_RE = /\(img:([a-z0-9]+)\)/g;
 const imgUrls = new Map();
@@ -3390,18 +3409,20 @@ function imageSizeSheet(sec, imageId) {
     if (!first) { toast('Questa immagine non è negli appunti della sezione'); resolve(false); return; }
     const cur = imgAltParse(first[1]);
     let w = cur.w || 100;
-    let center = cur.center;
+    let pos = cur.pos || '';
+    const inRow = imgRowInfo(sec.md || '', imageId).row.length > 1;
     const im = imageById(imageId);
     const sh = openSheet(`
-      <h2>Dimensione dell’immagine</h2>
+      <h2>Dimensione e posizione</h2>
       <p class="sheet-sub">Larghezza rispetto al testo della sezione: vale su tutti i dispositivi.</p>
-      <div class="isz-prev"><div class="isz-col"><img class="nb-img" data-img="${imageId}" alt=""></div></div>
+      ${inRow ? '<p class="hint">Questa immagine è affiancata ad altre: nella riga si dividono lo spazio alla stessa altezza, quindi dimensione e posizione valgono quando la separi (⇆ Affianca › Separa).</p>' : ''}
+      <div class="isz-prev"><div class="isz-col"><img class="nb-img" data-img="${imageId}" alt=""><p class="isz-txt">Il testo del paragrafo scorre qui accanto all’immagine, poi continua sotto. Il prossimo titolo riparte sempre a tutta larghezza, così il resto della pagina non si scompone.</p></div></div>
+      <div class="seg sm isz-pos" role="radiogroup" aria-label="Posizione">${[['', 'Normale'], ['c', 'Al centro'], ['l', '◧ A sinistra del testo'], ['r', 'A destra del testo ◨']].map(([v, l]) => `<button type="button" class="seg-btn" data-ipos="${v}" role="radio">${l}</button>`).join('')}</div>
       <div class="isz-row">
         <input type="range" min="15" max="100" step="5" value="${w}" id="iszR" aria-label="Larghezza">
         <b id="iszV">${w}%</b>
       </div>
       <div class="inline isz-pre">${[[30, 'Piccola'], [50, 'Media'], [75, 'Grande'], [100, 'Intera']].map(([v, l]) => `<button type="button" class="btn sm ghost" data-isz="${v}">${l}</button>`).join('')}</div>
-      <label class="check"><input type="checkbox" id="iszC" ${center ? 'checked' : ''}><span>Al centro</span></label>
       ${(sec.md.match(re) || []).length > 1 ? '<p class="hint">L’immagine compare più volte nella sezione: cambia dappertutto.</p>' : ''}
       <div class="modal-actions">
         <button class="btn ghost" type="button" data-iszb="no">Annulla</button>
@@ -3410,28 +3431,131 @@ function imageSizeSheet(sec, imageId) {
     hydrateImages(sh.el);
     const img = $('.isz-col img', sh.el);
     if (im && im.w && im.h) img.style.aspectRatio = `${im.w}/${im.h}`;
+    const side = () => pos === 'l' || pos === 'r';
     const paint = () => {
+      if (side() && w > 70) w = IMG_SIDE_DEFAULT;
       img.style.width = `${w}%`;
-      img.style.marginLeft = center && w < 100 ? 'auto' : '0';
-      img.style.marginRight = center && w < 100 ? 'auto' : '0';
+      img.style.float = side() ? (pos === 'l' ? 'left' : 'right') : 'none';
+      img.style.margin = side() ? (pos === 'l' ? '0 12px 6px 0' : '0 0 6px 12px') : `0 ${pos === 'c' && w < 100 ? 'auto' : '0'}`;
+      if (pos === 'c' && w < 100) { img.style.marginLeft = 'auto'; img.style.marginRight = 'auto'; }
+      $('.isz-txt', sh.el).hidden = !side();
+      $('#iszR', sh.el).max = side() ? '70' : '100';
       $('#iszV', sh.el).textContent = w >= 100 ? 'intera' : `${w}%`;
       $('#iszR', sh.el).value = String(w);
-      $$('[data-isz]', sh.el).forEach(b => b.classList.toggle('on', +b.dataset.isz === w));
+      $$('[data-isz]', sh.el).forEach(b => { b.classList.toggle('on', +b.dataset.isz === w); b.hidden = side() && +b.dataset.isz > 70; });
+      $$('[data-ipos]', sh.el).forEach(b => { const on = b.dataset.ipos === pos; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); });
     };
     paint();
     $('#iszR', sh.el).addEventListener('input', e => { w = +e.target.value; paint(); });
-    $('#iszC', sh.el).addEventListener('change', e => { center = e.target.checked; paint(); });
+
     sh.el.addEventListener('click', async e => {
       const p = e.target.closest('[data-isz]');
       if (p) { w = +p.dataset.isz; paint(); return; }
+      const ps = e.target.closest('[data-ipos]');
+      if (ps) { const was = side(); pos = ps.dataset.ipos; if (side() && !was && w >= 70) w = IMG_SIDE_DEFAULT; paint(); return; }
       const b = e.target.closest('[data-iszb]');
       if (!b) return;
       if (b.dataset.iszb === 'no') { sh.close(false); return; }
-      const next = sec.md.replace(re, (m, alt) => `![${imgAltWith(imgAltParse(alt).cap, w, center)}](img:${imageId})`);
-      if (next !== sec.md) { sec.md = next; await saveSection(sec); toast(w >= 100 ? 'Immagine a larghezza intera' : `Immagine al ${w}%`); }
+      let next = sec.md.replace(re, (m, alt) => `![${imgAltWith(imgAltParse(alt).cap, w, pos)}](img:${imageId})`);
+      // accanto al testo: l’immagine deve stare in un paragrafo suo, subito prima del testo che le scorre accanto
+      if (side()) next = imgOwnParagraph(next, imageId);
+      if (next !== sec.md) { sec.md = next; await saveSection(sec); toast(side() ? `Immagine ${pos === 'l' ? 'a sinistra' : 'a destra'} del testo (${w}%)` : w >= 100 ? 'Immagine a larghezza intera' : `Immagine al ${w}%`); }
       sh.close(true);
     });
   });
+}
+/* v4.84: immagini affiancate. Nel testo stanno sulla stessa riga (o su righe vicine senza riga vuota). */
+function imgTokens(md) {
+  const out = [];
+  const re = new RegExp(IMG_MD_RE.source, 'g');
+  let m;
+  while ((m = re.exec(md))) out.push({ id: m[2], alt: m[1], start: m.index, end: m.index + m[0].length, raw: m[0] });
+  return out;
+}
+// la riga di immagini (consecutive, separate solo da spazi o da un a capo) che contiene la prima comparsa di id
+function imgRowInfo(md, id) {
+  const toks = imgTokens(md);
+  const i = toks.findIndex(t => t.id === id);
+  if (i < 0) return { toks, i, row: [] };
+  const joined = (a, b) => /^[ \t]*(\r?\n)?[ \t]*$/.test(md.slice(a.end, b.start));
+  let a = i, b = i;
+  while (a > 0 && joined(toks[a - 1], toks[a])) a--;
+  while (b < toks.length - 1 && joined(toks[b], toks[b + 1])) b++;
+  return { toks, i, row: toks.slice(a, b + 1) };
+}
+// mette l’immagine in un paragrafo tutto suo (righe vuote prima e dopo)
+function imgOwnParagraph(md, id) {
+  const t = imgTokens(md).find(x => x.id === id);
+  if (!t) return md;
+  const before = md.slice(0, t.start).replace(/[ \t]+$/, '');
+  const after = md.slice(t.end).replace(/^[ \t]+/, '');
+  const pre = !before ? '' : /\n\s*\n$/.test(before) ? before : `${before.replace(/\n*$/, '')}\n\n`;
+  const post = !after ? '' : /^\s*\n\s*\n/.test(after) ? after : `\n\n${after.replace(/^\n*/, '')}`;
+  return pre + t.raw + post;
+}
+async function imageRowFlow(sec, imageId) {
+  const md = sec.md || '';
+  const info = imgRowInfo(md, imageId);
+  if (info.i < 0) { toast('Questa immagine non è negli appunti della sezione'); return false; }
+  const cap = t => imgAltParse(t.alt).cap || `immagine ${info.toks.indexOf(t) + 1}`;
+  const plain = t => `![${imgAltWith(imgAltParse(t.alt).cap, 0, '')}](img:${t.id})`;
+  if (info.row.length > 1) {
+    const ch = await actionSheet(`${info.row.length} immagini affiancate`, [
+      { key: 'one', label: 'Togli solo questa dalla riga (va sotto)' },
+      { key: 'all', label: 'Separa tutte: una sotto l’altra' }
+    ]);
+    if (!ch) return false;
+    const a = info.row[0].start, b = info.row[info.row.length - 1].end;
+    let block;
+    if (ch === 'all') block = info.row.map(t => t.raw).join('\n\n');
+    else {
+      const rest = info.row.filter(t => t !== info.toks[info.i]);
+      block = `${rest.map(t => t.raw).join(' ')}\n\n${info.toks[info.i].raw}`;
+    }
+    sec.md = md.slice(0, a) + block + md.slice(b);
+    await saveSection(sec);
+    toast(ch === 'all' ? 'Immagini separate' : 'Immagine tolta dalla riga');
+    return true;
+  }
+  const me = info.toks[info.i];
+  const others = info.toks.filter(t => t.id !== me.id);
+  const near = [info.toks[info.i + 1], info.toks[info.i - 1]].filter(t => t && t.id !== me.id);
+  const opts = [...near, ...others.filter(t => !near.includes(t))].slice(0, 12).map(t => {
+    const k = info.toks.indexOf(t);
+    const between = k > info.i ? md.slice(me.end, t.start) : md.slice(t.end, me.start);
+    const moved = between.trim() ? ' (la sposto qui)' : '';
+    return { key: String(k), label: `${k === info.i + 1 ? 'Con la successiva' : k === info.i - 1 ? 'Con la precedente' : 'Con'}: ${cap(t)}${moved}` };
+  });
+  if (!opts.length) { toast('Nella sezione non ci sono altre immagini da affiancare'); return false; }
+  const pick = await actionSheet('Affianca a quale immagine?', opts);
+  if (pick === null || pick === undefined || pick === false) return false;
+  const other = info.toks[+pick];
+  if (!other) return false;
+  // tolgo l’altra immagine da dove sta (con la sua riga, se era da sola) e la metto accanto a questa, nell’ordine del testo
+  const first = info.toks.indexOf(other) < info.i ? other : me;
+  const second = first === me ? other : me;
+  let s0 = other.start, e0 = other.end;
+  const lineStart = md.lastIndexOf('\n', s0 - 1) + 1;
+  const lineEnd = md.indexOf('\n', e0) < 0 ? md.length : md.indexOf('\n', e0);
+  if (!md.slice(lineStart, s0).trim() && !md.slice(e0, lineEnd).trim()) { s0 = lineStart; e0 = Math.min(md.length, lineEnd + 1); }
+  let out = md.slice(0, s0) + md.slice(e0);
+  const meAt = out.indexOf(me.raw);
+  if (meAt < 0) return false;
+  const pair = `${plain(first)} ${plain(second)}`;
+  out = out.slice(0, meAt) + pair + out.slice(meAt + me.raw.length);
+  sec.md = imgOwnParagraphRaw(out.replace(/\n{3,}/g, '\n\n'), pair);
+  await saveSection(sec);
+  toast('Immagini affiancate: per separarle tocca un’immagine › ⇆');
+  return true;
+}
+function imgOwnParagraphRaw(md, raw) {
+  const at = md.indexOf(raw);
+  if (at < 0) return md;
+  const before = md.slice(0, at).replace(/[ \t]+$/, '');
+  const after = md.slice(at + raw.length).replace(/^[ \t]+/, '');
+  const pre = !before ? '' : /\n\s*\n$/.test(before) ? before : `${before.replace(/\n*$/, '')}\n\n`;
+  const post = !after ? '' : /^\s*\n\s*\n/.test(after) ? after : `\n\n${after.replace(/^\n*/, '')}`;
+  return pre + raw + post;
 }
 function currentSectionContext() {
   const m = location.hash.match(/^#\/sec\/([^/]+)/);
@@ -3448,7 +3572,8 @@ function openLightbox(imageId) {
       <div class="lb-actions">
         ${ctx ? '<button class="btn" data-lb="io">Crea image occlusion</button>' : ''}
         ${ctx && ctx.sectionId && typeof moveImageFlow === 'function' ? '<button class="btn" data-lb="move" title="Sposta questa immagine in un altro paragrafo o sezione">↕ Sposta</button>' : ''}
-        ${ctx && ctx.sectionId && new RegExp(`\\(img:${imageId}\\)`).test((secById(ctx.sectionId) || {}).md || '') ? '<button class="btn" data-lb="size" title="Più piccola o più grande nella sezione">↔ Dimensione</button>' : ''}
+        ${ctx && ctx.sectionId && new RegExp(`\\(img:${imageId}\\)`).test((secById(ctx.sectionId) || {}).md || '') ? '<button class="btn" data-lb="size" title="Più piccola o più grande, al centro o accanto al testo">↔ Dimensione e posizione</button>' : ''}
+        ${ctx && ctx.sectionId && imageRefs((secById(ctx.sectionId) || {}).md).length > 1 && imageRefs((secById(ctx.sectionId) || {}).md).includes(imageId) ? `<button class="btn" data-lb="row" title="Metti questa immagine accanto a un’altra, alla stessa altezza">⇆ ${imgRowInfo((secById(ctx.sectionId) || {}).md || '', imageId).row.length > 1 ? 'Affiancate: separa…' : 'Affianca'}</button>` : ''}
         ${ctx && ctx.sectionId && typeof cropSectionImage === 'function' && new RegExp(`\\(img:${imageId}\\)`).test((secById(ctx.sectionId) || {}).md || '') ? `<button class="btn" data-lb="crop" title="Tieni solo una parte dell’immagine (l’originale resta da parte)">✂ ${imgCropOf(secById(ctx.sectionId))[imageId] ? 'Cambia il ritaglio' : 'Ritaglia'}</button>` : ''}
         ${ctx && ctx.sectionId && typeof openImageInkEditor === 'function' ? `<button class="btn" data-lb="ink">✏️ ${imgInkOf(secById(ctx.sectionId))[imageId] ? 'Modifica le scritte' : 'Scrivi sull’immagine'}</button>` : ''}
         ${ctx && ctx.sectionId ? `<button class="btn" data-lb="labels">${(labelSets(secById(ctx.sectionId) || {})[imageId]?.masks || []).length ? 'Rimetti le etichette' : 'Ritaglia le etichette'}</button>` : ''}
@@ -3471,6 +3596,12 @@ function openLightbox(imageId) {
     const sec = secById(ctx.sectionId);
     close();
     if (sec && await imageSizeSheet(sec, imageId)) route();
+  };
+  const rw = $('[data-lb="row"]', root);
+  if (rw) rw.onclick = async () => {
+    const sec = secById(ctx.sectionId);
+    close();
+    if (sec && await imageRowFlow(sec, imageId)) route();
   };
   const ik = $('[data-lb="ink"]', root);
   if (ik) ik.onclick = async () => {
