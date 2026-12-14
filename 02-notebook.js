@@ -16390,23 +16390,59 @@ async function storeHtmlFile(file, notebookId) {
   return { id: im.id, name: htmlTitleOf(text, file.name), file: file.name, size: blob.size, added: now };
 }
 // dalla pagina del notebook o di una cartella: ogni file diventa una sezione
-async function addHtmlSections(nb, groupId) {
+async function addHtmlSections(nb, groupId, { train = false, stay = false } = {}) {
   const files = await chooseHtmlFiles(true);
-  if (!files.length) return;
+  if (!files.length) return [];
   const made = [];
   for (const f of files) {
     try {
       const rec = await storeHtmlFile(f, nb.id);
+      if (train) rec.train = true;
       const sec = newSection(nb.id, { title: rec.name, groupId: groupId || null, source: rec.file });
       sec.htmls = [rec];
       await saveSection(sec);
       made.push(sec);
     } catch (err) { toast(err.message || `Non riesco a leggere “${f.name}”`, 'err'); }
   }
-  if (!made.length) return;
-  if (made.length === 1) { go(`#/sec/${made[0].id}/html`); return; }
+  if (!made.length) return made;
+  if (stay) return made;
+  if (made.length === 1) { go(`#/sec/${made[0].id}/html`); return made; }
   toast(`${made.length} mappe HTML aggiunte, una per sezione`);
   route();
+  return made;
+}
+
+/* v4.81: schemi e mappe HTML in 🎯 Allenamento. Una mappa HTML con “train” compare
+   in Allenamento (scheda Visivo) e da lì si apre a schermo intero. */
+const htmlTrainItems = () => liveSecs().flatMap(sec => htmlsOf(sec).filter(h => h.train).map(h => ({ sec, h })));
+function openHtmlTraining(secId, hId) {
+  try { sessionStorage.setItem(`nb-html:${secId}`, hId); sessionStorage.setItem('nb-html-full', hId); } catch { /* niente */ }
+  go(`#/sec/${secId}/html`);
+}
+// Carica uno o più file HTML direttamente da Allenamento: scegli materia e cartella
+async function addTrainingHtmlFlow(nbId = '') {
+  const nbs = state.notebooks.filter(n => !n.kind).sort((a, b) => a.name.localeCompare(b.name, 'it'));
+  if (!nbs.length) { toast('Crea prima un notebook per la materia'); return []; }
+  let nb = nbId ? nbById(nbId) : null;
+  if (!nb || nb.kind) {
+    const pick = nbs.length === 1 ? nbs[0].id : await actionSheet('In quale materia metti lo schema?', nbs.map(n => ({ key: n.id, label: n.name })));
+    nb = pick ? nbById(pick) : null;
+  }
+  if (!nb) return [];
+  let groupId = null;
+  const groups = groupsOf(nb);
+  if (groups.length) {
+    const pathName = g => [...groupAncestors(nb, g), g].map(x => x.name).join(' › ');
+    const to = await actionSheet(`In quale cartella di ${nb.name}?`, [
+      { key: '__top', label: `Direttamente nel notebook ${nb.name}` },
+      ...[...groups].sort((a, b) => pathName(a).localeCompare(pathName(b), 'it', { numeric: true })).map(g => ({ key: g.id, label: pathName(g) }))
+    ]);
+    if (!to) return [];
+    groupId = to === '__top' ? null : to;
+  }
+  const made = await addHtmlSections(nb, groupId, { train: true, stay: true });
+  if (made.length) toast(made.length === 1 ? `Schema aggiunto in ${nb.name} e in Allenamento` : `${made.length} schemi aggiunti in ${nb.name} e in Allenamento (una sezione ciascuno)`);
+  return made;
 }
 function downloadHtmlOf(h) {
   const im = imageById(h.id);
@@ -16494,6 +16530,7 @@ function modeHtml(sec, body, { inPanel = false } = {}) {
         ${list.length > 1 ? `<select class="input hm-sel" data-hm-sel aria-label="Mappa">${list.map((x, k) => `<option value="${k}" ${k === hi ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>` : (h.name !== sec.title || inPanel ? `<b class="hm-name">${esc(h.name)}</b>` : '')}
         <span class="hm-acts">
           <button class="btn sm" type="button" data-hm="full" aria-pressed="false" ${im && im.blob ? '' : 'disabled'}>⛶ Schermo intero</button>
+          <button class="btn sm ${h.train ? 'on' : 'ghost'}" type="button" data-hm="train" aria-pressed="${!!h.train}" title="${h.train ? 'È in 🎯 Allenamento: tocca per toglierla' : 'Metti questa mappa in 🎯 Allenamento, tra gli esercizi visivi'}">🎯 ${h.train ? 'In Allenamento' : 'Allenamento'}</button>
           <button class="btn sm ghost" type="button" data-hm="add">＋ Aggiungi</button>
           <button class="btn sm ghost" type="button" data-hm="more">Altro ▾</button>
         </span>
@@ -16509,7 +16546,10 @@ function modeHtml(sec, body, { inPanel = false } = {}) {
     if (fr && im && im.blob) {
       im.blob.text().then(t => { if (fr.isConnected) fr.srcdoc = prepareHtmlSrcdoc(t, h.id); }).catch(() => toast('Non riesco ad aprire il file', 'err'));
     }
-    if (full) setFull(true);
+    // aperta da 🎯 Allenamento: parte già a schermo intero
+    let wantFull = false;
+    try { wantFull = sessionStorage.getItem('nb-html-full') === h.id; if (wantFull) sessionStorage.removeItem('nb-html-full'); } catch { /* niente */ }
+    if (full || (wantFull && !inPanel && im && im.blob)) setFull(true);
   };
   body.addEventListener('change', e => {
     if (!e.target.matches('[data-hm-sel]')) return;
@@ -16525,6 +16565,14 @@ function modeHtml(sec, body, { inPanel = false } = {}) {
     if (act === 'add') return add();
     if (act === 'full') return setFull(!full);
     if (act === 'exit') return setFull(false);
+    if (act === 'train' && h) {
+      h.train = !h.train;
+      if (!h.train) delete h.train;
+      sec.htmls = [...list];
+      await saveSection(sec);
+      toast(h.train ? '🎯 Aggiunta ad Allenamento (Visivo & Occludi)' : 'Tolta da Allenamento');
+      return draw();
+    }
     if (act === 'sync') { if (typeof Sync.run === 'function') await Sync.run(); else scheduleSync(); return draw(); }
     if (act !== 'more' || !h) return;
     const choice = await actionSheet(h.name, [

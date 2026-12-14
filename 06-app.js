@@ -1639,6 +1639,12 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.81", title: "Schemi e mappe HTML in Allenamento", html: `      <ul>
+        <li><strong>🎯 Allenamento su ogni mappa HTML</strong>: nella scheda <em>Mappe HTML</em> di una sezione c’è il pulsante <em>🎯 Allenamento</em>. Toccalo e la mappa entra tra gli esercizi; toccalo di nuovo (<em>In Allenamento</em>) per toglierla.</li>
+        <li><strong>In Allenamento</strong>, scheda <em>Visivo &amp; Occludi</em> (e in <em>Tutto</em>), c’è il nuovo blocco <em>Schemi e mappe HTML</em>: filtrabile per materia e con la ricerca, <em>▶ Apri</em> la apre subito a schermo intero, <em>Sezione</em> porta alla sezione.</li>
+        <li><strong>＋ Carica</strong> direttamente da Allenamento: scegli materia e cartella, e ogni file HTML diventa una sezione già messa in Allenamento.</li>
+        <li>Anche <em>🎯 Proponimi un esercizio</em> può proporti uno schema HTML.</li>
+      </ul>` },
   { v: "4.80", title: "Archivio delle sezioni: unisci senza eliminare", html: `      <ul>
         <li><strong>🗄 Archivia le originali quando unisci</strong>: in <em>🔀 Unisci</em> scegli cosa fare delle sezioni di partenza: <em>🗄 Archivia</em> (ora è la scelta predefinita), <em>Tieni con [Unita]</em> oppure <em>Elimina</em>. L’app ricorda l’ultima scelta. Per eliminare serve un secondo tocco di conferma.</li>
         <li><strong>Fuori dai piedi, ma non perse</strong>: le sezioni archiviate non compaiono più negli elenchi, nelle cartelle, nei ripassi, nelle ricerche, nei quiz e nei suggerimenti, ma restano salvate e si sincronizzano con Drive.</li>
@@ -7774,6 +7780,11 @@ function viewQuizHub(tabParam = '') {
     }
     labelItems.sort((a, b) => (b.due - a.due) || ((b.sec.updated || 0) - (a.sec.updated || 0)));
 
+    // 1b. Schemi e mappe HTML messi in Allenamento (v4.81)
+    const htmlItems = htmlTrainItems()
+      .filter(({ sec, h }) => (!nbFilter || sec.notebookId === nbFilter) && matchTokens(`${h.name} ${sec.title} ${whereOf(sec)} ${tagsOf(sec).join(' ')} schemi mappe html`, qRaw))
+      .sort((a, b) => (isDue(b.sec) - isDue(a.sec)) || a.h.name.localeCompare(b.h.name, 'it'));
+
     // 2. Flashcard a occlusione
     const ioScope = nbFilter ? `io-${nbFilter}` : 'io-all';
     const ioCards = state.cards.filter(c => !c.suspended && c.type === 'occlusion' && (!nbFilter || c.notebookId === nbFilter));
@@ -7864,7 +7875,7 @@ function viewQuizHub(tabParam = '') {
       .sort((a, b) => (isDue(b) - isDue(a)) || ((b.updated || 0) - (a.updated || 0)));
 
     return {
-      labelItems, ioScope, ioCards, ioCnt, ioGroups, pdfOccs, mapSecs,
+      labelItems, htmlItems, ioScope, ioCards, ioCnt, ioGroups, pdfOccs, mapSecs,
       dqNbs, dqFolders, dqSecs, qSecs, allEq, clozeSecs, weakSecs,
       cardScope, allCards, allCardsCnt,
       anatCount, atlasCount, pharmaCount, cnQuizReady, labCount, casesList, recallSecs
@@ -7904,6 +7915,11 @@ function viewQuizHub(tabParam = '') {
       priority: 3,
       msg: `Etichette sullo schema di “${x.sec.title}”`,
       run: () => startLabels(x.sec, x.imgId)
+    }));
+    d.htmlItems.slice(0, 8).forEach(x => cands.push({
+      priority: x.sec && isDue(x.sec) ? 2 : 3,
+      msg: `Schema HTML “${x.h.name}”`,
+      run: () => openHtmlTraining(x.sec.id, x.h.id)
     }));
     d.pdfOccs.slice(0, 6).forEach(x => cands.push({
       priority: 3,
@@ -7988,6 +8004,30 @@ function viewQuizHub(tabParam = '') {
               <span class="qh-vis-s">${esc(secSub(it.sec))}${it.due ? ' · <b class="qh-due-txt">oggi</b>' : ''}</span>
             </span>
           </button>`).join('')}</div>` : '<p class="hint">Nessuno schema con etichette in questa selezione. Aprilo in una sezione con immagini e tocca “Etichette” per crearlo.</p>'}
+      </section>`);
+
+    // Schemi e mappe HTML (v4.81)
+    const hShow = compact ? d.htmlItems.slice(0, 6) : d.htmlItems;
+    parts.push(`
+      <section class="qh-sec">
+        <div class="qh-sechead">
+          <h2>Schemi e mappe HTML <span class="muted-inline">(${d.htmlItems.length})</span></h2>
+          <span class="inline">
+            ${compact && d.htmlItems.length > hShow.length ? '<button type="button" class="link-btn" data-qtab="visual">Vedi tutti →</button>' : ''}
+            <button type="button" class="btn sm ghost" data-qh-html-add title="Carica uno o più file HTML: ognuno diventa una sezione della materia scelta ed entra in Allenamento">＋ Carica</button>
+          </span>
+        </div>
+        ${hShow.length ? `<ul class="list qh-html-list">${hShow.map(({ sec, h }) => `
+          <li class="qh-dual-row">
+            <div class="qh-dual-main">
+              <button type="button" class="qh-dual-t link-btn" data-qh-html="${sec.id}:${h.id}">${esc(h.name)}</button>
+              <span class="row-sub">${esc([h.name !== sec.title ? sec.title : '', whereOf(sec)].filter(Boolean).join(' · '))}${isDue(sec) ? ' · <b class="qh-due-txt">oggi</b>' : ''}</span>
+            </div>
+            <div class="inline">
+              <button type="button" class="btn sm primary" data-qh-html="${sec.id}:${h.id}" title="Apri a schermo intero">▶ Apri</button>
+              <a class="btn sm ghost" href="#/sec/${sec.id}/read" title="Vai alla sezione">Sezione</a>
+            </div>
+          </li>`).join('')}</ul>` : `<p class="hint">${quizHubState.q ? 'Nessuno schema HTML con questa ricerca.' : 'Nessuno schema HTML qui. Con <b>＋ Carica</b> ne aggiungi uno nuovo, oppure apri una mappa HTML in una sezione e tocca <b>🎯 Allenamento</b>.'}</p>`}
       </section>`);
 
     // Occludi: Flashcard a occlusione + PDF con Occludi
@@ -8249,13 +8289,13 @@ function viewQuizHub(tabParam = '') {
   const draw = () => {
     const d = collect(quizHubState.nb, quizHubState.q);
     curData = d;
-    const visCount = d.labelItems.length + d.ioCards.length + d.pdfOccs.length + d.mapSecs.length;
+    const visCount = d.labelItems.length + d.htmlItems.length + d.ioCards.length + d.pdfOccs.length + d.mapSecs.length;
     const quizCount = d.qSecs.length + d.allEq.length;
     const recCount = d.clozeSecs.length + d.allCards.length + (typeof viasAll === 'function' ? viasAll().filter(v => !quizHubState.nb || v.notebookId === quizHubState.nb).length : 0);
     const clinCount = d.casesList.length + d.cnQuizReady + d.labCount;
 
     const nbLabel = quizHubState.nb ? nbById(quizHubState.nb)?.name : 'tutte le materie';
-    $('#qhLede').textContent = `${nbLabel}: ${d.labelItems.length} schemi con etichette · ${d.ioCards.length} flashcard occlusioni · ${d.pdfOccs.length} PDF con occlusioni · ${d.clozeSecs.length} cloze · ${d.qSecs.length} sezioni con domande.`;
+    $('#qhLede').textContent = `${nbLabel}: ${d.labelItems.length} schemi con etichette · ${d.htmlItems.length} schemi HTML · ${d.ioCards.length} flashcard occlusioni · ${d.pdfOccs.length} PDF con occlusioni · ${d.clozeSecs.length} cloze · ${d.qSecs.length} sezioni con domande.`;
 
     const tabs = [
       ['all', 'Tutto'],
@@ -8309,6 +8349,17 @@ function viewQuizHub(tabParam = '') {
     if (lbl) {
       const s = secById(lbl.dataset.qhLabel);
       if (s) startLabels(s, lbl.dataset.qhImg || null);
+      return;
+    }
+    const hb = e.target.closest('[data-qh-html]');
+    if (hb) {
+      const [sid, hid] = hb.dataset.qhHtml.split(':');
+      openHtmlTraining(sid, hid);
+      return;
+    }
+    const ha = e.target.closest('[data-qh-html-add]');
+    if (ha) {
+      addTrainingHtmlFlow(quizHubState.nb).then(made => { if (made && made.length && location.hash.startsWith('#/quiz')) draw(); });
       return;
     }
     const mpr = e.target.closest('[data-qh-map-rebuild]');
