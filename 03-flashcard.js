@@ -10,7 +10,7 @@ function viewReview(onlyExam = false) {
   const t = todayStr();
   const ex = examRec();
   if (onlyExam && !ex) onlyExam = false;
-  const pool = onlyExam ? state.sections.filter(s => inExam(s, ex)) : state.sections;
+  const pool = onlyExam ? liveSecs().filter(s => inExam(s, ex)) : liveSecs();
   const due = pool.filter(isDue).sort(sortDue);
   const dueAds = dueAddonsOf(pool);
   const upAds = [];
@@ -22,7 +22,7 @@ function viewReview(onlyExam = false) {
   upAds.sort((a, b) => (a.addon.srs.due < b.addon.srs.due ? -1 : a.addon.srs.due > b.addon.srs.due ? 1 : 0));
   const upcoming = pool.filter(s => s.srs?.due && s.srs.due > t).sort(sortDue).slice(0, 12);
   const fresh = pool.filter(s => !s.studyhub && !s.srs?.due && s.md.trim()).sort((a, b) => a.order - b.order);
-  const linked = state.sections.filter(s => s.studyhub).length;
+  const linked = liveSecs().filter(s => s.studyhub).length;
   const cc = cardCounts(state.cards);
   const cardsNow = cc.n + cc.l + cc.r;
   const addonRow = ({ sec: s, addon: a }) => `
@@ -64,7 +64,7 @@ function viewReview(onlyExam = false) {
         <p class="hint">Aprile e usa “Pianifica il primo ripasso” quando le hai studiate.</p>
         <ul class="list">${fresh.map(s => sectionRow(s, { showNb: true })).join('')}</ul>
       </details>` : ''}
-    ${!state.sections.length ? `
+    ${!liveSecs().length ? `
       <div class="empty">
         <p>Importa del materiale e pianifica il primo ripasso: le sezioni da rivedere compariranno qui.</p>
         <a class="btn primary" href="#/import">Importa</a>
@@ -1627,7 +1627,7 @@ function dueIndex() {
   const today = todayStr();
   const map = {};
   const slot = d => (map[d] || (map[d] = { secs: [], cards: 0, cardNb: {} }));
-  for (const s of state.sections) {
+  for (const s of liveSecs()) {
     if (s.studyhub || !s.srs?.due) continue;
     slot(s.srs.due < today ? today : s.srs.due).secs.push(s);
   }
@@ -1642,7 +1642,7 @@ function dueIndex() {
   return map;
 }
 function weakSections() {
-  return state.sections
+  return liveSecs()
     .map(s => {
       const h = (s.srs?.history || []).slice(-6);
       const again = h.filter(x => x.q < 3).length;
@@ -1722,7 +1722,7 @@ function viewCalendar() {
   const ws = weakSections();
   const wc = weakCards();
   const leeches = state.cards.filter(c => !c.suspended && isLeech(c)).sort((a, b) => (b.srs?.lapses || 0) - (a.srs?.lapses || 0));
-  const czAll = state.sections.flatMap(s => czWeakOf(s).map(w => ({ s, w }))).sort((a, b) => b.w.bad - a.w.bad);
+  const czAll = liveSecs().flatMap(s => czWeakOf(s).map(w => ({ s, w }))).sort((a, b) => b.w.bad - a.w.bad);
   const exams = (statsMerged().exams || []).slice(-5).reverse();
 
   setView(`
@@ -2042,7 +2042,7 @@ function examBannerHtml(where) {
   if (!ex) return '';
   const cc = cardCounts(state.cards.filter(c => inExam(c, ex)));
   const nCards = cc.n + cc.l + cc.r;
-  const nSecs = state.sections.filter(s => inExam(s, ex) && isDue(s)).length;
+  const nSecs = liveSecs().filter(s => inExam(s, ex) && isDue(s)).length;
   const left = examDaysLeft(ex);
   return `
     <div class="exam-mode">

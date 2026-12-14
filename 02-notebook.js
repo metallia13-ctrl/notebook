@@ -42,7 +42,7 @@ function nextActions() {
 }
 function nowCardHtml() {
   const list = nextActions();
-  if (!list.length) return state.sections.length ? '<div class="now-card done"><span class="now-main"><span class="now-k">Adesso</span><span class="now-t">Per oggi sei a posto</span><span class="now-s">Niente in scadenza: puoi fermarti, oppure studiare qualcosa di nuovo.</span></span></div>' : '';
+  if (!list.length) return liveSecs().length ? '<div class="now-card done"><span class="now-main"><span class="now-k">Adesso</span><span class="now-t">Per oggi sei a posto</span><span class="now-s">Niente in scadenza: puoi fermarti, oppure studiare qualcosa di nuovo.</span></span></div>' : '';
   const a = list[nowSkip % list.length];
   return `<div class="now-card">
     <span class="now-main"><span class="now-k">Adesso${list.length > 1 ? ` · ${(nowSkip % list.length) + 1} di ${list.length}` : ''}</span><span class="now-t">${esc(a.t)}</span><span class="now-s">${esc(a.s)}</span></span>
@@ -235,6 +235,7 @@ function viewNotebook(id, folderId = '') {
           ${groups.length ? `<h2 class="sub nb-sub">Sezioni <span class="muted-inline">(${loose.length})</span></h2>` : ''}
           <ul class="list sec-list">${loose.map(s => sectionRow(s)).join('')}</ul>
         </section>` : ''}
+      ${archivedSecsOf(nb.id).length ? `<a class="arch-row" href="#/archivio/${nb.id}" title="Sezioni messe da parte (per esempio le originali dopo un’unione): non compaiono negli elenchi, nei ripassi e nelle ricerche">🗄 Archivio <span class="muted-inline">· ${archivedSecsOf(nb.id).length} ${archivedSecsOf(nb.id).length === 1 ? 'sezione' : 'sezioni'}</span></a>` : ''}
       ${!secs.length && !groups.length ? `
         <div class="empty">
           <p>Notebook vuoto. Importa testo o un PDF, carica una mappa HTML, oppure scrivi una sezione a mano. Con le cartelle raggruppi le sezioni come sul computer: dentro una cartella puoi metterne altre, quante vuoi.</p>
@@ -385,7 +386,7 @@ function viewNotebook(id, folderId = '') {
         confirm: 'Elimina', danger: true
       });
       if (!ok) return;
-      for (const s of secs.filter(x => x.groupId === g.id)) { s.groupId = parent ? parent.id : null; await saveSection(s); }
+      for (const s of [...secs, ...archivedSecsOf(id)].filter(x => x.groupId === g.id)) { s.groupId = parent ? parent.id : null; await saveSection(s); }
       kids.forEach(k => { if (parent) k.parentId = parent.id; else delete k.parentId; });
       nb.groups = groups.filter(x => x.id !== g.id);
       await saveNotebook(nb);
@@ -406,14 +407,15 @@ function viewNotebook(id, folderId = '') {
   const deleteNb = async () => {
     const ok = await modal({
       title: 'Eliminare il notebook?',
-      text: `Verranno eliminate anche le sue ${secs.length} sezioni e ${nbCards.length} flashcard. L’operazione non si può annullare.`,
+      text: `Verranno eliminate anche le sue ${secs.length} sezioni${archivedSecsOf(id).length ? ` (più ${archivedSecsOf(id).length} in archivio)` : ''} e ${nbCards.length} flashcard. L’operazione non si può annullare.`,
       confirm: 'Elimina', danger: true
     });
     if (!ok) return;
-    const refs = [...secs.flatMap(x => imageRefs(x.md)), ...nbCards.flatMap(cardImageRefs), ...state.images.filter(i => i.notebookId === id).map(i => i.id)];
+    const allNbSecs = [...secs, ...archivedSecsOf(id)];
+    const refs = [...allNbSecs.flatMap(x => imageRefs(x.md)), ...nbCards.flatMap(cardImageRefs), ...state.images.filter(i => i.notebookId === id).map(i => i.id)];
     await removeRecords([
       { store: 'notebooks', rec: nb },
-      ...secs.map(s => ({ store: 'sections', rec: s })),
+      ...allNbSecs.map(s => ({ store: 'sections', rec: s })),
       ...nbCards.map(c => ({ store: 'cards', rec: c }))
     ]);
     await removeOrphanImages(refs);
@@ -428,6 +430,7 @@ function viewNotebook(id, folderId = '') {
       { key: 'print', label: 'Stampa o salva in PDF' },
       { key: 'graph', label: 'Mappa dei collegamenti (sezioni, lezioni, domande d’esame)' },
       ...(secs.length >= 2 ? [{ key: 'merge', label: '🔀 Unisci più sezioni (con AI o manuale)' }] : []),
+      ...(archivedSecsOf(nb.id).length ? [{ key: 'archive', label: `🗄 Archivio (${archivedSecsOf(nb.id).length} ${archivedSecsOf(nb.id).length === 1 ? 'sezione' : 'sezioni'})` }] : []),
       { key: 'compare', label: 'Tabella di confronto tra sezioni' },
       { key: 'ask', label: 'Chiedi alle fonti di questo notebook' },
       { key: 'formato', label: 'Controlla il formato degli appunti' },
@@ -438,6 +441,7 @@ function viewNotebook(id, folderId = '') {
     if (choice === 'listen') Playlist.start(nbReadingOrder(nb), nb.name);
     if (choice === 'graph') go(`#/graph/${nb.id}`);
     if (choice === 'merge') mergeSectionsFlow({ nb });
+    if (choice === 'archive') go(`#/archivio/${nb.id}`);
     if (choice === 'compare') compareFlow(nb);
     if (choice === 'ask') go(`#/ask/${nb.id}`);
     if (choice === 'formato') go(`#/formato/${nb.id}`);
@@ -507,6 +511,7 @@ function bindSectionSelect(nb, btn) {
     <button type="button" class="btn sm ghost" data-ss="none">Nessuna</button>
     <button type="button" class="btn sm primary" data-ss="move">📁 Sposta in…</button>
     <button type="button" class="btn sm ghost" data-ss="tag"># Tag…</button>
+    <button type="button" class="btn sm ghost" data-ss="arch" title="Toglile dalla vista senza eliminarle: le ritrovi in 🗄 Archivio">🗄 Archivia</button>
     <button type="button" class="btn sm danger-solid" data-ss="del">Elimina</button>
     <button type="button" class="btn sm ghost" data-ss="end">Fine</button>`;
   document.body.append(bar);
@@ -528,7 +533,7 @@ function bindSectionSelect(nb, btn) {
     document.body.classList.toggle('cs-on', on);
     bar.hidden = !on;
     $('.cs-n', bar).textContent = `${picked.size} ${picked.size === 1 ? 'selezionata' : 'selezionate'}`;
-    ['move', 'tag', 'del'].forEach(k => { $(`[data-ss="${k}"]`, bar).disabled = !picked.size; });
+    ['move', 'tag', 'arch', 'del'].forEach(k => { $(`[data-ss="${k}"]`, bar).disabled = !picked.size; });
     btn.textContent = on ? 'Fine selezione' : '☑ Seleziona';
     btn.setAttribute('aria-pressed', String(on));
   };
@@ -595,6 +600,13 @@ function bindSectionSelect(nb, btn) {
     if (k === 'tag') {
       const done = await tagSectionsFlow(list);
       if (done) { set(false); route(); }
+      return;
+    }
+    if (k === 'arch') {
+      const n = await archiveSections(list);
+      if (n) toast(`${n === 1 ? 'Sezione archiviata' : `${n} sezioni archiviate`}: le ritrovi in 🗄 Archivio`);
+      set(false);
+      route();
       return;
     }
     if (k === 'del') {
@@ -1496,7 +1508,8 @@ function viewSection(id, mode) {
       ${semSec && semeiMetaBits(sec).length ? `<p class="meta case-meta">${esc(semeiMetaBits(sec).join(' · '))}</p>` : ''}
       ${spCfg && specialMetaBits(sec).length ? `<p class="meta case-meta">${esc(specialMetaBits(sec).join(' · '))}</p>` : ''}
       ${spCfg && (sec.sp?.links || []).map(secById).filter(Boolean).length ? `<p class="meta sp-linked">Collegata a: ${(sec.sp.links || []).map(secById).filter(Boolean).map(x => `<a href="#/sec/${x.id}/read">${esc(x.title)}</a>`).join(', ')}</p>` : ''}
-      <p class="meta">${esc(srsLabel(sec))}</p>
+      ${archiveBannerHtml(sec)}
+      ${sec.archived ? '' : `<p class="meta">${esc(srsLabel(sec))}</p>`}
       ${sec.incomplete ? `<button class="inc-chip" type="button" data-act="inc" title="Cosa manca">⚠ Incompleta${incompleteNote(sec) ? `: ${esc(incompleteNote(sec).slice(0, 60))}${incompleteNote(sec).length > 60 ? '…' : ''}` : ''}</button>` : ''}
       ${tagChips(tagsOf(sec))}
       <div class="sec-extra">
@@ -1512,7 +1525,7 @@ function viewSection(id, mode) {
         ${sec.md.trim() ? `<a class="btn sm" href="#/presenta/sec/${sec.id}" title="La sezione come diapositive, un titolo alla volta: i punti compaiono uno per volta, oppure “Spiega prima” per allenare l’orale">▶ Presenta</a>` : ''}
         ${sec.md.trim() || (typeof outlineOf === 'function' && outlineOf(sec)) ? `<a class="btn sm" href="#/scaletta/sec/${sec.id}" title="Ripeti a voce seguendo solo la scaletta: la tua, oppure creata sul momento dai titoli o dall’AI">📋 Scaletta</a>` : ''}
         ${Focus.on() ? '' : '<button class="btn sm" type="button" data-act="focus" title="Un obiettivo e un timer: il menu sparisce finché non hai finito">🎯 Fuoco</button>'}
-        ${nb && secsOf(nb.id).length >= 2 ? '<button class="btn sm" type="button" data-act="merge-sec" title="Unisci questa sezione con una o più sezioni doppie o correlate">🔀 Unisci</button>' : ''}
+        ${nb && !sec.archived && secsOf(nb.id).length >= 2 ? '<button class="btn sm" type="button" data-act="merge-sec" title="Unisci questa sezione con una o più sezioni doppie o correlate">🔀 Unisci</button>' : ''}
         ${(sec.studyhub || sec.srs?.due || (sec.srs?.history && sec.srs.history.length) || addReviewsOf(sec).length || sec.md.trim()) ? '<button class="btn sm" type="button" data-act="srs-manage" title="Gestisci il ripasso o crea un ripasso a parte per nuove aggiunte">↺ Ripasso</button>' : ''}
         ${imageRefs(sec.md).some(x => imageById(x)) ? `<button class="btn sm" type="button" data-act="labels" title="Rimetti le etichette sugli schemi">Etichette${labelImages(sec).length ? ` (${labelImages(sec).length})` : ''}</button>` : ''}
         ${secLinksOf(sec).map(l => `<a class="btn sm ghost sec-link" href="${esc(safeUrl(l.url))}" target="_blank" rel="noopener noreferrer" title="${esc(l.url)}">↗ ${esc(l.title)}</a>`).join('')}
@@ -1540,6 +1553,7 @@ function viewSection(id, mode) {
       </nav>` : ''}
   `);
   on('[data-act="merge-sec"]', 'click', () => mergeSectionsFlow({ nb, primarySec: sec }));
+  if (sec.archived) bindArchiveBanner(sec);
   on('[data-act="sec-tags"]', 'click', async () => { if (await secTagsSheet(sec)) route(); });
   on('[data-act="srs-manage"]', 'click', () => resetSectionReview(sec));
   on('[data-act="labels"]', 'click', () => startLabels(sec));
@@ -2414,7 +2428,7 @@ function modeRead(sec, body) {
         Playlist.start(order.slice(Math.max(0, order.indexOf(sec))), nb ? nb.name : '');
       });
     }
-    const bl = [...backlinksOf(sec), ...state.sections.filter(x => x.id !== sec.id && (x.sp?.links || []).includes(sec.id))].filter((x, i, a) => a.indexOf(x) === i);
+    const bl = [...backlinksOf(sec), ...liveSecs().filter(x => x.id !== sec.id && (x.sp?.links || []).includes(sec.id))].filter((x, i, a) => a.indexOf(x) === i);
     if (bl.length) notesEl.insertAdjacentHTML('afterend', `<h2 class="sub backlinks">Pagine che rimandano qui</h2><ul class="list">${bl.map(s => sectionRow(s, { showNb: true })).join('')}</ul>`);
   }
   on('[data-act="studied"]', 'click', async () => { if (await markStudiedInStudyHub(sec)) route(); }, body);
@@ -3986,6 +4000,154 @@ async function transferSectionExtras(target, secondaries, { deleteSecondaries = 
   return stats;
 }
 
+/* =====================================================================
+   v4.80: Archivio delle sezioni. Una sezione archiviata resta salvata e
+   sincronizzata con Drive, ma esce da elenchi, cartelle, ripassi, ricerche,
+   quiz e suggerimenti. Si ritrova in 🗄 Archivio del suo notebook, da cui
+   si apre, si ripristina o si elimina.
+   ===================================================================== */
+async function archiveSections(list, { into = null } = {}) {
+  let n = 0;
+  for (const s of list) {
+    if (!s || s.archived) continue;
+    s.archived = Date.now();
+    if (into && into.id !== s.id) s.archivedInto = into.id; else delete s.archivedInto;
+    await saveSection(s);
+    n++;
+  }
+  return n;
+}
+async function restoreSection(s) {
+  if (!s || !s.archived) return false;
+  delete s.archived;
+  delete s.archivedInto;
+  // la cartella in cui stava potrebbe non esserci più: allora torna direttamente nel notebook
+  const nb = nbById(s.notebookId);
+  if (s.groupId && !groupsOf(nb).some(g => g.id === s.groupId)) s.groupId = null;
+  s.order = secsOf(s.notebookId).reduce((m, x) => Math.max(m, x.order || 0), 0) + 1;
+  await saveSection(s);
+  return true;
+}
+function archiveBannerHtml(sec) {
+  if (!sec || !sec.archived) return '';
+  const into = sec.archivedInto ? secById(sec.archivedInto) : null;
+  const when = new Date(sec.archived).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' });
+  return `<div class="arch-banner" role="note">
+    <span class="arch-banner-t">🗄 <b>Sezione archiviata</b> il ${esc(when)}${into ? ` · unita in <a href="#/sec/${into.id}/read">${esc(into.title)}</a>${into.archived ? ' (archiviata anche lei)' : ''}` : ''}. Non compare negli elenchi, nei ripassi e nelle ricerche.</span>
+    <span class="arch-banner-a">
+      <a class="btn sm ghost" href="#/archivio/${sec.notebookId}">Archivio</a>
+      <button class="btn sm" type="button" data-act="arch-restore">↩ Ripristina</button>
+      <button class="btn sm ghost danger" type="button" data-act="arch-del">Elimina</button>
+    </span>
+  </div>`;
+}
+function bindArchiveBanner(sec) {
+  on('[data-act="arch-restore"]', 'click', async () => {
+    if (await restoreSection(sec)) { toast('Sezione ripristinata: è di nuovo tra le altre'); route(); }
+  });
+  on('[data-act="arch-del"]', 'click', async () => {
+    const nCards = cardsOfSection(sec.id).length;
+    const ok = await modal({
+      title: 'Eliminare la sezione archiviata?',
+      text: `“${sec.title}” sparisce su tutti i tuoi dispositivi${nCards ? `, con ${nCards === 1 ? 'la sua flashcard' : `le sue ${nCards} flashcard`}` : ''}. L’operazione non si può annullare.`,
+      confirm: 'Elimina', danger: true
+    });
+    if (!ok) return;
+    const nbId = sec.notebookId;
+    await deleteSection(sec.id);
+    toast('Sezione eliminata');
+    go(archivedSecsOf(nbId).length ? `#/archivio/${nbId}` : `#/nb/${nbId}`);
+  });
+}
+function viewArchive(nbId) {
+  const nb = nbById(nbId);
+  if (!nb) return notFound('Questo notebook');
+  const list = archivedSecsOf(nb.id);
+  const fmt = t => new Date(t).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' });
+  const words = md => (aiText(stripCloze(md || '')).match(/[A-Za-zÀ-ÿ0-9]+/g) || []).length;
+  const row = s => {
+    const into = s.archivedInto ? secById(s.archivedInto) : null;
+    const nCards = cardsOfSection(s.id).length;
+    const bits = [
+      `archiviata il ${fmt(s.archived)}`,
+      groupPathText(s) ? `era in ${groupPathText(s)}` : '',
+      `${words(s.md)} parole`,
+      nCards ? `${nCards} flashcard` : ''
+    ].filter(Boolean);
+    return `<li class="arch-item" data-id="${s.id}" data-q="${esc(foldAccents(`${s.title} ${groupPathText(s)} ${into ? into.title : ''}`))}">
+      <a class="row" href="#/sec/${s.id}/read">
+        <span class="row-main">
+          <span class="row-title">${esc(s.title)}</span>
+          <span class="row-sub">${esc(bits.join(' · '))}</span>
+          ${into ? `<span class="row-sub arch-into">🔀 Unita in: ${esc(into.title)}${into.archived ? ' (archiviata)' : ''}</span>` : ''}
+        </span>
+      </a>
+      <span class="arch-acts">
+        ${into ? `<a class="btn sm ghost" href="#/sec/${into.id}/read" title="Apri la sezione in cui è stata unita">Apri l’unita</a>` : ''}
+        <button class="btn sm" type="button" data-arch="restore" title="Rimettila tra le sezioni, nella cartella in cui stava">↩ Ripristina</button>
+        <button class="btn sm ghost danger" type="button" data-arch="del" aria-label="Elimina ${esc(s.title)}">Elimina</button>
+      </span>
+    </li>`;
+  };
+  setView(`
+    <a class="back" href="#/nb/${nb.id}">${esc(nb.name)}</a>
+    <header class="page-head">
+      <div>
+        <h1>🗄 Archivio</h1>
+        <p class="lede">${list.length ? `${list.length} ${list.length === 1 ? 'sezione messa' : 'sezioni messe'} da parte in ${esc(nb.name)}. Non compaiono negli elenchi, nei ripassi, nelle ricerche e nei quiz, ma restano salvate e sincronizzate: aprile per ricontrollarle o copiarne il testo, ripristinale se ti servono di nuovo.` : 'L’archivio di questo notebook è vuoto.'}</p>
+      </div>
+    </header>
+    ${list.length > 6 ? '<input type="search" class="input search" id="archQ" placeholder="Cerca nell’archivio…" aria-label="Cerca nell’archivio">' : ''}
+    ${list.length ? `<ul class="list arch-list" id="archList">${list.map(row).join('')}</ul>
+      <p class="hint" id="archNone" hidden>Nessuna sezione archiviata con questo titolo.</p>
+      <div class="arch-foot"><button class="btn ghost danger" type="button" data-arch="empty">Svuota l’archivio (${list.length})</button></div>`
+      : `<div class="empty"><p>Quando unisci delle sezioni puoi scegliere <b>🗄 Archivia</b> per le originali; puoi anche archiviare sezioni a mano con <b>☑ Seleziona</b> nel notebook.</p><a class="btn" href="#/nb/${nb.id}">Torna al notebook</a></div>`}
+  `);
+  const q = $('#archQ');
+  if (q) q.addEventListener('input', () => {
+    const k = foldAccents(q.value.trim());
+    let n = 0;
+    $$('#archList .arch-item').forEach(li => { const show = !k || li.dataset.q.includes(k); li.hidden = !show; if (show) n++; });
+    $('#archNone').hidden = n > 0;
+  });
+  const listEl = $('#archList');
+  if (listEl) listEl.addEventListener('click', async e => {
+    const b = e.target.closest('[data-arch]');
+    if (!b) return;
+    const s = secById(b.closest('.arch-item')?.dataset.id);
+    if (!s) return;
+    if (b.dataset.arch === 'restore') {
+      if (await restoreSection(s)) { toast(`“${s.title}” è di nuovo tra le sezioni`); route(); }
+      return;
+    }
+    if (b.dataset.arch === 'del') {
+      const nCards = cardsOfSection(s.id).length;
+      const ok = await modal({
+        title: 'Eliminare la sezione archiviata?',
+        text: `“${s.title}” sparisce su tutti i tuoi dispositivi${nCards ? `, con ${nCards === 1 ? 'la sua flashcard' : `le sue ${nCards} flashcard`}` : ''}. L’operazione non si può annullare.`,
+        confirm: 'Elimina', danger: true
+      });
+      if (!ok) return;
+      await deleteSection(s.id);
+      toast('Sezione eliminata');
+      route();
+    }
+  });
+  on('[data-arch="empty"]', 'click', async () => {
+    const all = archivedSecsOf(nb.id);
+    const nCards = all.reduce((a, s) => a + cardsOfSection(s.id).length, 0);
+    const ok = await modal({
+      title: `Eliminare ${all.length === 1 ? 'la sezione archiviata' : `tutte le ${all.length} sezioni archiviate`}?`,
+      text: `${nCards ? `Verranno eliminate anche ${nCards === 1 ? '1 flashcard' : `${nCards} flashcard`} rimaste su di loro. ` : ''}Spariscono su tutti i tuoi dispositivi e non si può annullare.`,
+      confirm: 'Svuota', danger: true
+    });
+    if (!ok) return;
+    for (const s of all) await deleteSection(s.id);
+    toast('Archivio svuotato');
+    go(`#/nb/${nb.id}`);
+  });
+}
+
 // Flusso completo per unire 2 o più sezioni (AI merge, schema o accoda manuale)
 function mergeSectionsFlow({ nb, folder = null, primarySec = null } = {}) {
   if (!nb) return;
@@ -4000,7 +4162,29 @@ function mergeSectionsFlow({ nb, folder = null, primarySec = null } = {}) {
   let schemaId = '';
   let keepHeads = !!S().fmtKeepHeads;
   let extra = '';
-  let deleteSecondaries = false; // disattiva di default per sicurezza
+  // v4.80: cosa fare delle sezioni originali dopo l’unione: archiviarle (predefinito), lasciarle visibili con [Unita] o eliminarle
+  let secFate = (() => { try { const v = localStorage.getItem('nb-merge-fate'); return v === 'mark' || v === 'delete' ? v : 'archive'; } catch { return 'archive'; } })();
+  const FATE_HINT = {
+    archive: 'Le originali spariscono dagli elenchi, dai ripassi e dalle ricerche ma restano salvate (e sincronizzate) in <b>🗄 Archivio</b> del notebook: se noti un errore puoi riaprirle, copiarne il testo o ripristinarle. Flashcard, PDF, domande, mappe e fogli del Blocco note passano comunque alla sezione finale.',
+    mark: 'Le originali restano visibili dove sono, con <b>[Unita]</b> davanti al titolo. Flashcard e PDF passano comunque alla sezione finale.',
+    delete: 'Le originali vengono eliminate su tutti i dispositivi, dopo aver spostato flashcard, PDF, domande, mappe e fogli del Blocco note. Non si può annullare.'
+  };
+  const fateHtml = (name, n) => `
+    <span class="lbl">${n === 1 ? 'La sezione originale' : 'Le sezioni originali'}, dopo l’unione</span>
+    <div class="seg sm mg-fate" role="radiogroup" aria-label="Cosa fare delle sezioni originali">
+      <label class="seg-btn ${secFate === 'archive' ? 'on' : ''}"><input type="radio" name="${name}" value="archive" ${secFate === 'archive' ? 'checked' : ''}> 🗄 Archivia</label>
+      <label class="seg-btn ${secFate === 'mark' ? 'on' : ''}"><input type="radio" name="${name}" value="mark" ${secFate === 'mark' ? 'checked' : ''}> Tieni con [Unita]</label>
+      <label class="seg-btn ${secFate === 'delete' ? 'on' : ''}"><input type="radio" name="${name}" value="delete" ${secFate === 'delete' ? 'checked' : ''}> Elimina</label>
+    </div>
+    <p class="hint mg-fate-hint">${FATE_HINT[secFate]}</p>`;
+  const bindFate = (root, name) => root.addEventListener('change', e => {
+    if (e.target.name !== name) return;
+    secFate = e.target.value;
+    try { localStorage.setItem('nb-merge-fate', secFate); } catch { /* niente */ }
+    $$(`input[name="${name}"]`, root).forEach(r => r.closest('.seg-btn')?.classList.toggle('on', r.checked));
+    const h = $('.mg-fate-hint', root);
+    if (h) h.innerHTML = FATE_HINT[secFate];
+  });
   let customTitle = primarySec ? primarySec.title : '';
   let titleTouched = false;
   let qText = '';
@@ -4058,10 +4242,7 @@ function mergeSectionsFlow({ nb, folder = null, primarySec = null } = {}) {
           <label class="field"><span>Indicazioni extra per l’AI <small class="muted-inline">(facoltativo)</small></span>
             <input class="input" id="mgExtra" value="${esc(extra)}" placeholder="Es. Dai priorità alle definizioni della prima sezione; metti le vie in tabella"></label>
         </div>
-        <div class="mg-safe">
-          <label class="check"><input type="checkbox" id="mgDelSec" ${deleteSecondaries ? 'checked' : ''}><span>Elimina subito le sezioni secondarie dopo l’unione</span></label>
-          <p class="hint">Lasciandola disattiva (consigliato), le sezioni secondarie restano intatte con prefisso <b>[Unita]</b> nel titolo, mentre flashcard e PDF vengono spostati nella sezione finale: quando sei sicura, potrai eliminare le <b>[Unita]</b> senza perdere nulla.</p>
-        </div>
+        <div class="mg-safe">${fateHtml('mgFate1', 2)}</div>
       </div>
       <p class="err-line" id="mgErr" hidden></p>
       <div class="modal-actions">
@@ -4079,7 +4260,7 @@ function mergeSectionsFlow({ nb, folder = null, primarySec = null } = {}) {
       if (destId !== '__new' && !picked.has(destId)) destId = sel[0]?.id || '';
       destEl.innerHTML = [
         ...sel.map(s => `<option value="${s.id}" ${s.id === destId ? 'selected' : ''}>${esc(s.title)}${s.studyhub || s.srs?.due ? ' (con ripasso)' : ''}</option>`),
-        '<option value="__new"' + (destId === '__new' ? ' selected' : '') + '>＋ Crea una nuova sezione (tieni tutte le originali con [Unita])</option>'
+        '<option value="__new"' + (destId === '__new' ? ' selected' : '') + '>＋ Crea una nuova sezione (tutte le scelte diventano originali)</option>'
       ].join('');
       if (!titleTouched) {
         const dSec = secById(destId);
@@ -4143,9 +4324,9 @@ function mergeSectionsFlow({ nb, folder = null, primarySec = null } = {}) {
       if (e.target.name === 'mgMode') syncMode();
       if (e.target.id === 'mgKeep') keepHeads = e.target.checked;
       if (e.target.id === 'mgSchema') schemaId = e.target.value;
-      if (e.target.id === 'mgDelSec') deleteSecondaries = e.target.checked;
     });
     $('#mgExtra', sh.el)?.addEventListener('input', e => { extra = e.target.value; });
+    bindFate(sh.el, 'mgFate1');
 
     sh.el.addEventListener('click', async e => {
       const dup = e.target.closest('[data-mgdup]');
@@ -4271,8 +4452,7 @@ function mergeSectionsFlow({ nb, folder = null, primarySec = null } = {}) {
         </div>
       </div>` : ''}
       <div class="mg-safe-summary">
-        <label class="check"><input type="checkbox" id="mgDel2" ${deleteSecondaries ? 'checked' : ''}><span>Elimina ${secondaries.length === 1 ? 'la sezione secondaria' : `le ${secondaries.length} sezioni secondarie`} dopo l’unione</span></label>
-        <p class="hint" id="mgDelHint">${deleteSecondaries ? 'Le sezioni secondarie verranno eliminate (flashcard, PDF, domande, mappe e blocchi note vengono comunque trasferiti prima).' : 'Le sezioni secondarie restano intatte con prefisso <b>[Unita]</b> nel titolo (flashcard e PDF sono già spostati nella sezione finale, quindi potrai eliminare le [Unita] senza rischi).'}</p>
+        ${fateHtml('mgFate2', secondaries.length)}
       </div>
       <div class="modal-actions">
         <button type="button" class="btn ghost" data-mpv="no">Annulla</button>
@@ -4292,11 +4472,10 @@ function mergeSectionsFlow({ nb, folder = null, primarySec = null } = {}) {
       if (!cb) return;
       if (cb.checked) addonPicked.add(+cb.value); else addonPicked.delete(+cb.value);
     });
-    $('#mgDel2', sh.el).addEventListener('change', e => {
-      deleteSecondaries = e.target.checked;
-      $('#mgDelHint', sh.el).innerHTML = deleteSecondaries
-        ? 'Le sezioni secondarie verranno eliminate (flashcard, PDF, domande, mappe e blocchi note vengono comunque trasferiti prima).'
-        : 'Le sezioni secondarie restano intatte con prefisso <b>[Unita]</b> nel titolo (flashcard e PDF sono già spostati nella sezione finale, quindi potrai eliminare le [Unita] senza rischi).';
+    bindFate($('.mg-safe-summary', sh.el), 'mgFate2');
+    $('.mg-safe-summary', sh.el).addEventListener('change', () => {
+      const okBtn = $('[data-mpv="ok"]', sh.el);
+      if (okBtn && okBtn.dataset.armed === '1') { delete okBtn.dataset.armed; okBtn.classList.replace('danger-solid', 'primary'); okBtn.textContent = 'Applica fusione'; }
     });
 
     sh.el.addEventListener('click', async e => {
@@ -4332,6 +4511,13 @@ function mergeSectionsFlow({ nb, folder = null, primarySec = null } = {}) {
       if (k === 'ok') {
         const taCode = $('#mgCodeTa', prevEl);
         if (taCode) curMd = taCode.value;
+        if (secFate === 'delete' && b.dataset.armed !== '1') {
+          b.dataset.armed = '1';
+          b.classList.replace('primary', 'danger-solid');
+          b.textContent = `Conferma: unisci ed elimina ${secondaries.length === 1 ? 'l’originale' : `le ${secondaries.length} originali`}`;
+          toast('Eliminare non si può annullare: tocca di nuovo per confermare, oppure scegli 🗄 Archivia');
+          return;
+        }
         b.disabled = true;
         b.textContent = 'Applico la fusione…';
         let target = primary;
@@ -4342,6 +4528,7 @@ function mergeSectionsFlow({ nb, folder = null, primarySec = null } = {}) {
           target.md = curMd;
         }
         const secToMerge = primary ? ordered.slice(1) : ordered;
+        const deleteSecondaries = secFate === 'delete';
         const stats = await transferSectionExtras(target, secToMerge, { deleteSecondaries });
 
         let addonCreated = false;
@@ -4366,10 +4553,12 @@ function mergeSectionsFlow({ nb, folder = null, primarySec = null } = {}) {
 
         await saveSection(target);
 
-        for (const s of secToMerge) {
-          if (deleteSecondaries) {
-            await deleteSection(s.id);
-          } else {
+        if (deleteSecondaries) {
+          for (const s of secToMerge) await deleteSection(s.id);
+        } else if (secFate === 'archive') {
+          await archiveSections(secToMerge, { into: target });
+        } else {
+          for (const s of secToMerge) {
             if (!/^\[Unita\]\s*/i.test(s.title)) {
               s.title = `[Unita] ${s.title}`;
               await saveSection(s);
@@ -4387,7 +4576,7 @@ function mergeSectionsFlow({ nb, folder = null, primarySec = null } = {}) {
 
         done = true;
         sh.close(null);
-        toast(`Sezioni unite in “${target.title}”${movedBits.length ? ` (+${movedBits.join(', ')})` : ''}${addonCreated ? ' · ripasso a parte creato' : ''}${deleteSecondaries ? '' : ' · originali segnate [Unita]'}`);
+        toast(`Sezioni unite in “${target.title}”${movedBits.length ? ` (+${movedBits.join(', ')})` : ''}${addonCreated ? ' · ripasso a parte creato' : ''}${secFate === 'archive' ? ' · originali in 🗄 Archivio' : secFate === 'mark' ? ' · originali segnate [Unita]' : ''}`);
         go(`#/sec/${target.id}/read`);
       }
     });
@@ -6627,7 +6816,7 @@ async function moveBlockFlow(sec, selText, occurrence) {
   if (!r0) { toast('Non ritrovo il testo selezionato negli appunti: prova a selezionarne un pezzo più corto', 'err'); return false; }
   const blk = moveRangeOf(sec.md, r0.start, r0.end);
   if (!blk.text.trim()) return false;
-  const others = state.sections.filter(s => s.id !== sec.id)
+  const others = liveSecs().filter(s => s.id !== sec.id)
     .sort((a, b) => (b.notebookId === sec.notebookId) - (a.notebookId === sec.notebookId) || (b.updated || 0) - (a.updated || 0));
   const where = s => [nbById(s.notebookId)?.name, groupPathText(s)].filter(Boolean).join(' › ');
   return new Promise(resolve => {
@@ -11452,7 +11641,7 @@ function rlSummaryHtml(s) {
    Il collegamento sta nella sezione (sec.pdfRefs), così si sincronizza con lei.
    ===================================================================== */
 const pdfRefsOf = sec => (Array.isArray(sec.pdfRefs) ? sec.pdfRefs : []).filter(r => pdfById(r.pdfId));
-const refsOfBookmark = (pdfId, bmId) => state.sections.filter(s => (s.pdfRefs || []).some(r => r.pdfId === pdfId && r.bmId === bmId));
+const refsOfBookmark = (pdfId, bmId) => liveSecs().filter(s => (s.pdfRefs || []).some(r => r.pdfId === pdfId && r.bmId === bmId));
 // pagine di un segnalibro: dalla sua fino a quella prima del segnalibro dopo
 function bmRange(meta, b) {
   const next = (meta.bookmarks || []).filter(x => x.page > b.page).sort((x, y) => x.page - y.page)[0];
@@ -11476,7 +11665,7 @@ async function newSectionForRef(nbId, groupId, title) {
 const guessSection = (title, nbId) => {
   const f = foldAccents(title || '').trim();
   if (!f) return null;
-  const pool = state.sections.filter(s => !nbId || s.notebookId === nbId);
+  const pool = liveSecs().filter(s => !nbId || s.notebookId === nbId);
   return pool.find(s => foldAccents(s.title).trim() === f) || pool.find(s => { const t = foldAccents(s.title).trim(); return t.length > 3 && (f.includes(t) || t.includes(f)); }) || null;
 };
 
@@ -11487,7 +11676,7 @@ function pdfBmLinkSheet(meta, b) {
     const guess = guessSection(b.title, meta.notebookId);
     const nb = nbById(meta.notebookId) || state.notebooks.find(n => !n.kind) || state.notebooks[0];
     const where = s => [nbById(s.notebookId)?.name, groupPathText(s)].filter(Boolean).join(' › ');
-    const all = state.sections.slice().sort((x, y) => (x.notebookId === meta.notebookId ? 0 : 1) - (y.notebookId === meta.notebookId ? 0 : 1) || x.title.localeCompare(y.title, 'it'));
+    const all = liveSecs().slice().sort((x, y) => (x.notebookId === meta.notebookId ? 0 : 1) - (y.notebookId === meta.notebookId ? 0 : 1) || x.title.localeCompare(y.title, 'it'));
     let pick = guess;
     const sh = openSheet(`
       <h2>Collega “${esc(b.title)}”</h2>
@@ -11612,7 +11801,7 @@ function pdfBmBulkSheet(meta) {
       list.innerHTML = specials.join('') + (hits.map(s => `<li><button type="button" class="row ${cur === s.id ? 'on' : ''}" data-bbpick="${s.id}"><span class="row-main"><span class="row-title">${esc(s.title)}</span>${groupPathText(s) ? `<span class="row-sub">${esc(groupPathText(s))}</span>` : ''}</span></button></li>`).join('') || (!specials.length ? '<li class="hint">Nessuna sezione trovata.</li>' : ''));
     };
     const draw = () => {
-      secs = state.sections.filter(s => s.notebookId === nbId).sort((a, b) => a.title.localeCompare(b.title, 'it'));
+      secs = liveSecs().filter(s => s.notebookId === nbId).sort((a, b) => a.title.localeCompare(b.title, 'it'));
       rows.innerHTML = bms.map(b => {
         const rg = bmRange(meta, b);
         const linked = refsOfBookmark(meta.id, b.id).find(s => s.notebookId === nbId);
@@ -13912,7 +14101,7 @@ function pickSectionSheet(title, preferId = '') {
   return new Promise(resolve => {
     const pref = secById(preferId);
     const where = s => [nbById(s.notebookId)?.name, groupPathText(s)].filter(Boolean).join(' › ');
-    const all = state.sections.slice().sort((a, b) => (b.id === preferId) - (a.id === preferId) || (pref ? (b.notebookId === pref.notebookId) - (a.notebookId === pref.notebookId) : 0) || (b.updated || 0) - (a.updated || 0));
+    const all = liveSecs().slice().sort((a, b) => (b.id === preferId) - (a.id === preferId) || (pref ? (b.notebookId === pref.notebookId) - (a.notebookId === pref.notebookId) : 0) || (b.updated || 0) - (a.updated || 0));
     const sh = openSheet(`
       <h2>${esc(title)}</h2>
       <input type="search" class="input search" id="psQ" placeholder="Cerca una sezione" aria-label="Cerca una sezione">
@@ -15124,7 +15313,7 @@ function setupWysiwyg(box, ta, tools, opts = {}) {
 /* ---------- Pagina “Da completare” ---------- */
 function viewIncomplete() {
   const cnb = casesNb();
-  const secs = state.sections.filter(s => s.incomplete);
+  const secs = liveSecs().filter(s => s.incomplete);
   const cases = secs.filter(s => cnb && s.notebookId === cnb.id);
   const others = secs.filter(s => !cnb || s.notebookId !== cnb.id);
   const notes = clinicalNotes().filter(n => n.incomplete);

@@ -1639,6 +1639,12 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.80", title: "Archivio delle sezioni: unisci senza eliminare", html: `      <ul>
+        <li><strong>🗄 Archivia le originali quando unisci</strong>: in <em>🔀 Unisci</em> scegli cosa fare delle sezioni di partenza: <em>🗄 Archivia</em> (ora è la scelta predefinita), <em>Tieni con [Unita]</em> oppure <em>Elimina</em>. L’app ricorda l’ultima scelta. Per eliminare serve un secondo tocco di conferma.</li>
+        <li><strong>Fuori dai piedi, ma non perse</strong>: le sezioni archiviate non compaiono più negli elenchi, nelle cartelle, nei ripassi, nelle ricerche, nei quiz e nei suggerimenti, ma restano salvate e si sincronizzano con Drive.</li>
+        <li><strong>Dove ritrovarle</strong>: in fondo al notebook c’è <em>🗄 Archivio</em> (anche da <em>Altro ⋯</em>). Per ognuna vedi quando l’hai archiviata e in quale sezione è stata unita; puoi aprirla per ricontrollarla, <em>↩ Ripristinarla</em> (torna nella sua cartella) o eliminarla. C’è anche <em>Svuota l’archivio</em>.</li>
+        <li><strong>Archivia anche a mano</strong>: con <em>☑ Seleziona</em> nel notebook ora c’è il pulsante <em>🗄 Archivia</em>, utile anche per le vecchie sezioni [Unita].</li>
+      </ul>` },
   { v: "4.79", title: "Collegamenti delle mappe che si vedono e tengono", html: `      <ul>
         <li><strong>Linee a mano che collegano davvero</strong>: una linea dritta tracciata da una casella a un’altra (con le forme in modalità “a mano”, o con la penna) diventa un collegamento, e la casella non si allarga più per inglobarla. Con le forme, una linea che parte da una casella e finisce nel vuoto resta attaccata alla casella.</li>
         <li><strong>Aggancio più facile</strong>: le linee si agganciano anche se finiscono appena fuori dalla casella. Mentre tracci una linea, le caselle a cui si aggancerà si accendono.</li>
@@ -2834,7 +2840,7 @@ const Split = {
         ...state.pdfs
       ].filter((p, i, a) => p && a.indexOf(p) === i && !(m && m[1] === 'pdf' && p.id === m[2]));
       const refPage = id => { const r = here && pdfRefsOf(here).find(x => x.pdfId === id); return r ? r.from : 0; };
-      const secs = [...state.sections].filter(s => !(m && m[1] === 'sec' && s.id === m[2]))
+      const secs = [...liveSecs()].filter(s => !(m && m[1] === 'sec' && s.id === m[2]))
         .sort((a, b) => (b.notebookId === hereNb) - (a.notebookId === hereNb) || (b.updated || 0) - (a.updated || 0));
       const where = s => [nbById(s.notebookId)?.name, groupPathText(s)].filter(Boolean).join(' › ');
       let tab = here && pdfs.length ? 'pdf' : 'sec';
@@ -2885,7 +2891,7 @@ const Split = {
         }
         if (tab === 'map') {
           // prima la sezione che stai leggendo (o quella del PDF), poi quelle con mappe
-          const cands = [...(here ? [here] : []), ...state.sections.filter(s => s !== here).sort((a, b) => mapsOf(b).length - mapsOf(a).length || (b.updated || 0) - (a.updated || 0))];
+          const cands = [...(here ? [here] : []), ...liveSecs().filter(s => s !== here).sort((a, b) => mapsOf(b).length - mapsOf(a).length || (b.updated || 0) - (a.updated || 0))];
           const hits = cands.filter(s => matchTokens(`${s.title} ${where(s)}`, q)).slice(0, 60);
           list.innerHTML = hits.map(s => { const n = mapsOf(s).length; return `<li><button type="button" class="row" data-spi="map:${s.id}"><span class="row-main"><span class="row-title">${esc(s.title)}</span><span class="row-sub">${esc(where(s))} · ${n ? `${n} ${n === 1 ? 'mappa' : 'mappe'}` : 'nessuna mappa: la crei lì'}${s === here ? ' · quella che stai leggendo' : ''}</span></span></button></li>`; }).join('') || '<li class="hint">Nessuna sezione trovata.</li>';
           return;
@@ -3025,7 +3031,7 @@ const CmdPalette = {
     if (!q) {
       const r = Resume.target();
       if (r) out.push({ kind: 'Riprendi', title: r.sec.title, sub: nbById(r.sec.notebookId)?.name || '', fn: () => Resume.go() });
-      [...state.sections].sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 6).forEach(s => {
+      [...liveSecs()].sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 6).forEach(s => {
         out.push({ kind: 'Recente', title: s.title, sub: [nbById(s.notebookId)?.name, groupPathText(s)].filter(Boolean).join(' › '), href: `#/sec/${s.id}/${openMode(s)}` });
       });
       ['quiz', 'pad', 'split', 'examq', 'clinic', 'lab', 'viva'].forEach(k => {
@@ -3056,7 +3062,7 @@ const CmdPalette = {
     }
     // Sezioni
     let sc = 0;
-    for (const s of state.sections) {
+    for (const s of liveSecs()) {
       const where = [nbById(s.notebookId)?.name, groupPathText(s)].filter(Boolean).join(' › ');
       if (foldAccents(`${s.title} ${where}`).includes(q)) {
         out.push({ kind: 'Sezione', title: s.title, sub: where, href: `#/sec/${s.id}/${openMode(s)}` });
@@ -7755,7 +7761,7 @@ function viewQuizHub(tabParam = '') {
 
     // 1. Etichette sugli schemi (anche da Atlanti quando filtro = tutte le materie)
     const labelItems = [];
-    for (const s of state.sections) {
+    for (const s of liveSecs()) {
       if (nbFilter && s.notebookId !== nbFilter) continue;
       const imgs = labelImages(s);
       if (!imgs.length) continue;
@@ -7797,7 +7803,7 @@ function viewQuizHub(tabParam = '') {
     }).filter(Boolean).sort((a, b) => (b.pdf.updated || 0) - (a.pdf.updated || 0));
 
     // 4. Mappe mentali (quiz)
-    const mapSecs = state.sections.filter(s => matchStudySec(s) && mapsOf(s).length > 0)
+    const mapSecs = liveSecs().filter(s => matchStudySec(s) && mapsOf(s).length > 0)
       .sort((a, b) => (isDue(b) - isDue(a)) || ((b.updated || 0) - (a.updated || 0)));
 
     // 5. Quiz di discriminazione (per materia / cartelle / sezioni)
@@ -7813,22 +7819,22 @@ function viewQuizHub(tabParam = '') {
         dqFolders.push({ nb, g, path, count: usable.length });
       });
     });
-    const dqSecs = state.sections.filter(s => matchStudySec(s) && aiText(s.md || '').trim().length > 60)
+    const dqSecs = liveSecs().filter(s => matchStudySec(s) && aiText(s.md || '').trim().length > 60)
       .sort((a, b) => (isDue(b) - isDue(a)) || ((b.updated || 0) - (a.updated || 0)));
 
     // 6. Domande per il richiamo nelle sezioni
-    const qSecs = state.sections.filter(s => matchStudySec(s) && (s.questions || []).length > 0)
+    const qSecs = liveSecs().filter(s => matchStudySec(s) && (s.questions || []).length > 0)
       .sort((a, b) => (isDue(b) - isDue(a)) || ((b.questions || []).length - (a.questions || []).length));
 
     // 7. Banca domande d'esame
     const allEq = examQs().filter(x => !nbFilter || x.notebookId === nbFilter);
 
     // 8. Cloze + Punti deboli
-    const clozeSecs = state.sections.filter(s => matchStudySec(s) && clozeOf(s) > 0)
+    const clozeSecs = liveSecs().filter(s => matchStudySec(s) && clozeOf(s) > 0)
       .map(s => ({ sec: s, n: clozeOf(s), weak: czWeakOf(s).length, due: isDue(s) }))
       .sort((a, b) => (b.due - a.due) || (b.weak - a.weak) || ((b.sec.updated || 0) - (a.sec.updated || 0)));
 
-    const weakSecs = state.sections.filter(s => matchStudySec(s) && czWeakOf(s).length > 0)
+    const weakSecs = liveSecs().filter(s => matchStudySec(s) && czWeakOf(s).length > 0)
       .map(s => ({ sec: s, weak: czWeakOf(s).length, due: isDue(s) }))
       .sort((a, b) => (b.due - a.due) || (b.weak - a.weak));
 
@@ -7854,7 +7860,7 @@ function viewQuizHub(tabParam = '') {
     }).sort((a, b) => (b.updated || 0) - (a.updated || 0));
 
     // Sezioni pronte per Orale / Pagina bianca / Interrogazione
-    const recallSecs = state.sections.filter(s => matchStudySec(s) && aiText(s.md || '').trim().length > 80)
+    const recallSecs = liveSecs().filter(s => matchStudySec(s) && aiText(s.md || '').trim().length > 80)
       .sort((a, b) => (isDue(b) - isDue(a)) || ((b.updated || 0) - (a.updated || 0)));
 
     return {

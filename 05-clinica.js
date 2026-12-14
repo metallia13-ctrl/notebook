@@ -829,7 +829,7 @@ function specialSheet(cfg, sec = null) {
       const q = e.target.value;
       const f = q.trim();
       const where = x => [nbById(x.notebookId)?.name, groupPathText(x)].filter(Boolean).join(' › ');
-      const hits = f ? state.sections.filter(x => x.id !== sec?.id && !links.includes(x.id) && !SPECIALS[nbById(x.notebookId)?.kind] && matchTokens(`${x.title} ${where(x)}`, q)).slice(0, 20) : [];
+      const hits = f ? liveSecs().filter(x => x.id !== sec?.id && !links.includes(x.id) && !SPECIALS[nbById(x.notebookId)?.kind] && matchTokens(`${x.title} ${where(x)}`, q)).slice(0, 20) : [];
       $('#spLinkRes', sh.el).innerHTML = hits.map(x => `<li><button type="button" class="row" data-linkto="${x.id}"><span class="row-main"><span class="row-title">${esc(x.title)}</span><span class="row-sub">${esc(where(x))}</span></span></button></li>`).join('') || (f ? '<li class="hint">Nessuna sezione con questo titolo.</li>' : '');
     });
     // il titolo proposto segue la data finché non lo cambi tu
@@ -2947,7 +2947,7 @@ function eqSheet(x, preset = {}) {
     const isNew = !x;
     const r = x || { id: uid(), kind: 'examq', notebookId: preset.notebookId || '', q: '', a: '', secIds: preset.secIds || [], occ: [{ prof: '', year: String(new Date().getFullYear()), date: '', src: '', text: '' }], tags: [], created: Date.now() };
     const nbs = state.notebooks.filter(n => !n.kind);
-    const secsOfNb = id => state.sections.filter(s => s.notebookId === id).sort((a, b) => a.title.localeCompare(b.title, 'it'));
+    const secsOfNb = id => liveSecs().filter(s => s.notebookId === id).sort((a, b) => a.title.localeCompare(b.title, 'it'));
     const catsAll = [...new Set(examQs().map(y => y.cat).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'it'));
     let occ = (r.occ || []).map(o => ({ ...o }));
     let secIds = [...(r.secIds || [])];
@@ -2986,7 +2986,7 @@ function eqSheet(x, preset = {}) {
       const nbId = $('#eqNbS', sh.el).value;
       const pool = nbId
         ? secsOfNb(nbId)
-        : state.sections.filter(s => nbById(s.notebookId) && !nbById(s.notebookId).kind).sort((a, b) => a.title.localeCompare(b.title, 'it'));
+        : liveSecs().filter(s => nbById(s.notebookId) && !nbById(s.notebookId).kind).sort((a, b) => a.title.localeCompare(b.title, 'it'));
       const subOf = s => (nbId ? groupPathText(s) : [nbById(s.notebookId)?.name, groupPathText(s)].filter(Boolean).join(' › '));
       const q = eqSecQ.value;
       const hits = pool.filter(s => !secIds.includes(s.id) && matchTokens(`${s.title} ${subOf(s)}`, q)).slice(0, 40);
@@ -3167,7 +3167,7 @@ async function eqImportFlow() {
     if (row.topic) row.topic.split(/[;|]/).map(t => t.trim()).filter(Boolean).forEach(t => { const s = guessSection(t, nbId || null); if (s) out.add(s.id); });
     if ($('#imAuto', sh.el).checked && nbId) {
       const fq = ` ${foldAccents(`${row.q} ${row.orig}`).replace(/[^a-z0-9]+/g, ' ')} `;
-      state.sections.filter(s => s.notebookId === nbId).forEach(s => {
+      liveSecs().filter(s => s.notebookId === nbId).forEach(s => {
         const t = foldAccents(s.title).replace(/[^a-z0-9]+/g, ' ').trim();
         if (t.length > 4 && fq.includes(` ${t} `) && out.size < 3) out.add(s.id);
       });
@@ -3482,7 +3482,7 @@ function eqGuessSecs(x, max = 2) {
 /* ---------- v4.16: Riscansione di tutti i notebook per collegare le sezioni alle domande d’esame ---------- */
 function eqScanSections(qs, { allNbs = true, onlyEmpty = true, includeBody = false, max = 3 } = {}) {
   const norm = t => foldAccents(String(t || '')).replace(/[^a-z0-9]+/g, ' ').trim();
-  const secIdx = state.sections.map(s => {
+  const secIdx = liveSecs().map(s => {
     const heads = [];
     const md = String(s.md || '');
     const re = /^#{1,4}\s+(.+)$/gm;
@@ -5241,7 +5241,7 @@ function labApplyBase(x, { onlyEmpty = true } = {}) {
 function updateIncBadge() {
   const b = document.getElementById('incBadge');
   if (!b) return;
-  const n = state.sections.filter(x => x.incomplete).length + state.links.filter(l => (l.kind === 'clinical' || l.kind === 'lab') && l.incomplete).length;
+  const n = liveSecs().filter(x => x.incomplete).length + state.links.filter(l => (l.kind === 'clinical' || l.kind === 'lab') && l.incomplete).length;
   b.hidden = !n;
   b.textContent = n > 99 ? '99+' : String(n);
 }
@@ -8805,7 +8805,7 @@ const Capture = {
 // scegli una sezione (con la ricerca); restituisce l’id o null
 function pickSection({ title = 'Scegli la sezione', pre = '' } = {}) {
   return new Promise(resolve => {
-    const all = state.sections.filter(s => nbById(s.notebookId) && !nbById(s.notebookId).kind);
+    const all = liveSecs().filter(s => nbById(s.notebookId) && !nbById(s.notebookId).kind);
     const sh = openSheet(`
       <h2>${esc(title)}</h2>
       <input type="search" class="input search" id="psQ" placeholder="Cerca per titolo o cartella…" aria-label="Cerca una sezione">
@@ -8891,7 +8891,7 @@ const askStems = t => [...new Set((foldAccents(String(t || '')).match(/[a-z0-9]{
 const askState = { scope: '', hist: [] };
 async function askChunks(scope) {
   const out = [];
-  const secs = scope ? secsOf(scope) : state.sections.filter(s => nbById(s.notebookId));
+  const secs = scope ? secsOf(scope) : liveSecs().filter(s => nbById(s.notebookId));
   secs.forEach(s => {
     const parts = String(s.md || '').split(/\n(?=#{2,3}\s)/);
     parts.forEach(p => {
@@ -9316,7 +9316,7 @@ function clipPlaces(c) {
     if (t.has(clipWord(nb.name))) out.push({ k: 'Notebook', name: nb.name, href: `#/nb/${nb.id}` });
     groupsOf(nb).forEach(g => { if (t.has(clipWord(g.name))) out.push({ k: 'Cartella', name: `${nb.name} › ${[...groupAncestors(nb, g), g].map(x => x.name).join(' › ')}`, href: `#/nb/${nb.id}/${g.id}` }); });
   });
-  state.sections.forEach(s => { if ([s.title, ...tagsOf(s)].some(x => t.has(clipWord(x)))) out.push({ k: 'Sezione', name: s.title, href: `#/sec/${s.id}` }); });
+  liveSecs().forEach(s => { if ([s.title, ...tagsOf(s)].some(x => t.has(clipWord(x)))) out.push({ k: 'Sezione', name: s.title, href: `#/sec/${s.id}` }); });
   return out.slice(0, 40);
 }
 // i tag che conviene usare: quelli già usati, i notebook, le cartelle, le specialità delle note cliniche

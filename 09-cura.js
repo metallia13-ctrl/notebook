@@ -92,7 +92,7 @@ async function gentleSpread({ keepCards = 10, keepSecs = 1, days = 3, examNew = 
     out.cards.push([c.id, prev, c.srs.due]);
   });
   if (rest.length) await saveCards(rest);
-  const secs = state.sections.filter(isDue).sort((a, b) => sortDue(a, b) || (b.srs.lapses || 0) - (a.srs.lapses || 0));
+  const secs = liveSecs().filter(isDue).sort((a, b) => sortDue(a, b) || (b.srs.lapses || 0) - (a.srs.lapses || 0));
   const restS = secs.slice(keepSecs);
   const dayS = spreadDays(restS.length, days);
   restS.forEach((s, i) => {
@@ -161,7 +161,7 @@ function careItems() {
   const old = cc.r + cc.l;
   if (old) out.push({ t: 'Le flashcard più fragili', s: `quelle che rischi di dimenticare · ${minsTxt(old * 0.3)}`, acts: [['Inizia', '#/study/all/ripassa', 'primary'], ['🎧 A occhi chiusi', '#/ascolta/all', '']] });
   else if (state.cards.some(c => c.srs && c.srs.state === 'review')) out.push({ t: 'Flashcard', s: 'per oggi non ce n’è da ripassare', done: true });
-  const sec = state.sections.filter(isDue).sort(sortDue)[0];
+  const sec = liveSecs().filter(isDue).sort(sortDue)[0];
   if (sec) out.push({ t: `Rivedi “${sec.title}”`, s: 'a diapositive, un pezzo alla volta, senza contare quanto manca', acts: [['Apri', `#/presenta/sec/${sec.id}`, out.length ? '' : 'primary']] });
   const ex = typeof eqPrepOf === 'function' ? examTodayPick() : null;
   if (ex) {
@@ -197,7 +197,7 @@ const Restart = {
     if (gap < 2) return null;
     const now = Date.now();
     const dueCards = state.cards.filter(c => !c.suspended && c.srs && c.srs.state === 'review' && c.srs.due <= now).length;
-    const dueSecs = state.sections.filter(isDue).length;
+    const dueSecs = liveSecs().filter(isDue).length;
     if (dueCards < 20 && dueSecs < 3) return null;
     return { gap, last, dueCards, dueSecs };
   },
@@ -327,14 +327,14 @@ const Micro = {
       if (ex.kind === 'rev') out.push({ t: `Ripeti a voce: ${q}`, s: 'solo la scaletta, per l’esame', href: `#/scaletta/eq/${ex.o.x.id}`, goal: `Scaletta: ${q}` });
       else out.push({ t: `Comincia “${q}”`, s: 'le prime diapositive e basta', href: `#/presenta/sec/${ex.o.secs[0].id}`, goal: q });
     }
-    const due = state.sections.filter(isDue).sort(sortDue)[0];
+    const due = liveSecs().filter(isDue).sort(sortDue)[0];
     if (due) out.push({ t: `Rivedi “${due.title}”`, s: 'a diapositive, un pezzo alla volta', href: `#/presenta/sec/${due.id}`, goal: due.title });
     const r = Resume.target();
     if (r && (!due || r.sec.id !== due.id)) out.push({ t: `Continua “${r.sec.title}”`, s: 'da dove eri rimasta', href: '#/resume', goal: r.sec.title });
     if (cc.l || cc.r) out.push({ t: 'Ascolta le flashcard a occhi chiusi', s: 'rispondi a mente, anche sdraiata', href: '#/ascolta/all', goal: 'Flashcard a voce' });
     if (out.length < 2) {
-      const studied = state.sections.filter(s => s.srs && (s.srs.history || []).length && !s.studyhub);
-      const pick = studied.length ? studied[Math.floor(Math.random() * studied.length)] : state.sections[0];
+      const studied = liveSecs().filter(s => s.srs && (s.srs.history || []).length && !s.studyhub);
+      const pick = studied.length ? studied[Math.floor(Math.random() * studied.length)] : liveSecs()[0];
       if (pick && !out.some(o => o.href.endsWith(pick.id))) out.push({ t: `Rivedi “${pick.title}”`, s: 'una sezione già studiata, a diapositive', href: `#/presenta/sec/${pick.id}`, goal: pick.title });
     }
     return out.slice(0, 4);

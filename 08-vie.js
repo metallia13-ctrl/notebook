@@ -34,7 +34,7 @@ const viaHas = (v, key) => {
 };
 const viaFieldsOf = v => VIA_FIELDS.filter(f => viaHas(v, f[0]));
 const viaDue = v => !v.srs || !v.srs.due || v.srs.due <= todayStr();
-const viaSecs = v => (v.secs || []).map(pid => state.sections.find(s => s.packId === pid && (!v.notebookId || s.notebookId === v.notebookId))).filter(Boolean);
+const viaSecs = v => (v.secs || []).map(pid => liveSecs().find(s => s.packId === pid && (!v.notebookId || s.notebookId === v.notebookId))).filter(Boolean);
 function viaScope() {
   return viasAll().filter(v => !viaState.nb || v.notebookId === viaState.nb);
 }

@@ -462,7 +462,7 @@ const Schemas = {
     if (!view) return;
     const nbFilter = (typeof quizHubState !== 'undefined' && quizHubState.nb) || '';
     const qRaw = (typeof quizHubState !== 'undefined' && quizHubState.q) || '';
-    const all = state.sections.flatMap(sec => {
+    const all = liveSecs().flatMap(sec => {
       if (nbFilter && sec.notebookId !== nbFilter) return [];
       const nb = nbById(sec.notebookId);
       return this.listOf(sec)

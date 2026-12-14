@@ -10,7 +10,7 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '4.79';
+const APP_VERSION = '4.80';
 
 /* v4.72: registro degli errori. Quello che va storto (errori del programma e messaggi rossi)
    resta annotato su questo dispositivo: lo vedi in Impostazioni → Backup e app e lo puoi copiare. */
@@ -327,13 +327,19 @@ let cleanups = [];
 const isTyping = () => { const a = document.activeElement; return !!a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable); };
 const nbById = id => state.notebooks.find(n => n.id === id);
 const secById = id => state.sections.find(s => s.id === id);
-const secsOf = nbId => state.sections.filter(s => s.notebookId === nbId).sort((a, b) => a.order - b.order);
-const isDue = s => !s.studyhub && !!(s.srs && s.srs.due && s.srs.due <= todayStr());
+// v4.80: le sezioni archiviate (es. le originali dopo un’unione) restano salvate e sincronizzate,
+// ma non compaiono negli elenchi, nei ripassi, nelle ricerche e nei quiz: le trovi in 🗄 Archivio
+const isArchived = s => !!(s && s.archived);
+const liveSecs = () => state.sections.filter(s => !s.archived);
+const secsOf = nbId => state.sections.filter(s => s.notebookId === nbId && !s.archived).sort((a, b) => a.order - b.order);
+const archivedSecsOf = nbId => state.sections.filter(s => s.notebookId === nbId && s.archived).sort((a, b) => (b.archived || 0) - (a.archived || 0));
+const isDue = s => !s.archived && !s.studyhub && !!(s.srs && s.srs.due && s.srs.due <= todayStr());
 const addReviewsOf = s => (s && Array.isArray(s.addReviews) ? s.addReviews : []);
 const isAddonDue = a => !!(a && a.srs && a.srs.due && a.srs.due <= todayStr());
 const dueAddonsOf = (pool = state.sections) => {
   const out = [];
   for (const sec of pool) {
+    if (sec.archived) continue;
     for (const addon of addReviewsOf(sec)) {
       if (isAddonDue(addon)) out.push({ sec, addon });
     }
@@ -2091,7 +2097,7 @@ function modal({ title, text = '', input = false, multiline = false, allowEmpty 
 }
 
 function updateBadge() {
-  const dueN = state.sections.filter(isDue).length + dueAddonsOf(state.sections).length;
+  const dueN = liveSecs().filter(isDue).length + dueAddonsOf(liveSecs()).length;
   const b = $('#dueBadge');
   if (b) {
     b.textContent = dueN;
@@ -2222,7 +2228,7 @@ function route() {
     : p0 === 'pdf' || p0 === 'pdfs' ? 'pdfs'
     : p0 === 'tag' || p0 === 'exam' || p0 === 'graph' ? 'notebooks'
     : (p0 === 'viva' && (p1 === 'exam' || p1 === 'examq')) || (p0 === 'scaletta' && p1 === 'eq') ? 'examq'
-    : p0 === 'scaletta' || p0 === 'presenta' ? 'notebooks'
+    : p0 === 'scaletta' || p0 === 'presenta' || p0 === 'archivio' ? 'notebooks'
     : ['deck', 'card', 'study', 'ascolta'].includes(p0) ? 'cards'
     : p0 === 'vie' ? 'quiz' : p0;
   $$('.nav a').forEach(a => {
@@ -2279,6 +2285,7 @@ function route() {
     case 'fs': { FullScreen.toggle(); if (history.length > 1) history.back(); else location.replace('#/notebooks'); return; }
     case 'resume': location.replace('#/notebooks'); setTimeout(() => Resume.go(), 0); return;
     case 'pad': return viewPadArchive();
+    case 'archivio': return viewArchive(p1);
     case 'split': location.replace('#/notebooks'); setTimeout(() => Split.pick(), 0); return;
     case 'incomplete': return viewIncomplete();
     case 'vie': return viewVie(p1, p2);
@@ -4162,7 +4169,7 @@ function searchResultsHtml(q, filter = 'all', nbId = '') {
   }
   const wantSec = filter === 'all' || filter === 'sources' || filter === 'sec';
   const wantCard = filter === 'all' || filter === 'card';
-  const secs = wantSec ? state.sections.filter(s => (!nbId || s.notebookId === nbId) && matchTokens(`${s.title}\n${groupPathText(s)}\n${stripMarks(stripCloze(s.md || ''))}\n${htmlsOf(s).map(h => h.name).join('\n')}`, q)).slice(0, 80) : [];
+  const secs = wantSec ? liveSecs().filter(s => (!nbId || s.notebookId === nbId) && matchTokens(`${s.title}\n${groupPathText(s)}\n${stripMarks(stripCloze(s.md || ''))}\n${htmlsOf(s).map(h => h.name).join('\n')}`, q)).slice(0, 80) : [];
   const cards = wantCard ? state.cards.filter(c => (!nbId || c.notebookId === nbId) && matchTokens(`${c.front || ''}\n${c.back || ''}\n${c.note || ''}`, q)).slice(0, 60) : [];
   if (!secs.length && !cards.length) return '';
   return `
@@ -4321,7 +4328,7 @@ const parseTags = s => [...new Set(String(s || '').split(/[,;\n]/).map(normTag).
 const tagsOf = x => (x && Array.isArray(x.tags) ? x.tags : []);
 function allTags() {
   const n = new Map();
-  [...state.sections, ...state.cards, ...state.links.filter(l => l.kind === 'clip')].forEach(x => tagsOf(x).forEach(t => n.set(t, (n.get(t) || 0) + 1)));
+  [...liveSecs(), ...state.cards, ...state.links.filter(l => l.kind === 'clip')].forEach(x => tagsOf(x).forEach(t => n.set(t, (n.get(t) || 0) + 1)));
   return [...n.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 }
 function tagChips(tags, { link = true } = {}) {
@@ -4470,7 +4477,7 @@ function viewTag(name) {
       ${tags.length ? `<div class="tag-cloud big">${tags.map(([x, n]) => `<a class="tag" href="#/tag/${encodeURIComponent(x)}">#${esc(x)} <small>${n}</small></a>`).join('')}</div>` : ''}`);
     return;
   }
-  const secs = state.sections.filter(s => tagsOf(s).includes(t)).sort((a, b) => a.title.localeCompare(b.title));
+  const secs = liveSecs().filter(s => tagsOf(s).includes(t)).sort((a, b) => a.title.localeCompare(b.title));
   const cards = state.cards.filter(c => tagsOf(c).includes(t));
   const clipsT = state.links.filter(l => l.kind === 'clip' && tagsOf(l).includes(t));
   const toStudy = cardCounts(cards.filter(c => !c.suspended));
@@ -4488,7 +4495,7 @@ function viewTag(name) {
 
 /* ---------- Collegamenti tra pagine: [[Titolo]] o [[Titolo|testo]] ---------- */
 const XREF_RE = /\[\[([^\[\]\n|]+?)(?:\|([^\[\]\n]+?))?\]\]/g;
-const secByTitle = t => { const k = String(t || '').trim().toLowerCase(); return k ? state.sections.find(s => s.title.trim().toLowerCase() === k) : null; };
+const secByTitle = t => { const k = String(t || '').trim().toLowerCase(); return k ? liveSecs().find(s => s.title.trim().toLowerCase() === k) : null; };
 function renderXrefs(src) {
   return src.replace(XREF_RE, (m, t, label) => {
     const s = secByTitle(t);
@@ -4502,7 +4509,7 @@ const lowerMd = s => { const c = lowerMemo.get(s); if (c && c.md === s.md) retur
 function backlinksOf(sec) {
   const k = sec.title.trim().toLowerCase();
   if (!k) return [];
-  return state.sections.filter(s => s.id !== sec.id && (s.md || '').includes('[[') && lowerMd(s).includes('[[' + k)
+  return liveSecs().filter(s => s.id !== sec.id && (s.md || '').includes('[[') && lowerMd(s).includes('[[' + k)
     && [...s.md.matchAll(XREF_RE)].some(m => m[1].trim().toLowerCase() === k));
 }
 async function renameXrefs(oldTitle, newTitle, skipId) {
@@ -4518,7 +4525,7 @@ async function renameXrefs(oldTitle, newTitle, skipId) {
 }
 function sectionPickerSheet(title = 'Collega una pagina', exceptId = null) {
   return new Promise(resolve => {
-    const all = state.sections.filter(s => s.id !== exceptId).sort((a, b) => a.title.localeCompare(b.title));
+    const all = liveSecs().filter(s => s.id !== exceptId).sort((a, b) => a.title.localeCompare(b.title));
     const where = s => [nbById(s.notebookId)?.name, groupPathText(s)].filter(Boolean).join(' › ');
     const sh = openSheet(`
       <h2>${esc(title)}</h2>
