@@ -8051,7 +8051,7 @@ function prepareImages(article, sec, { cloze = false } = {}) {
       mv.type = 'button';
       mv.className = 'img-mv-btn';
       mv.textContent = '↕ Sposta';
-      mv.title = 'Sposta questa immagine in un altro paragrafo o sezione (oppure trascinala su un paragrafo)';
+      mv.title = 'Su, giù, in cima al paragrafo, accanto al testo, in un’altra sezione o elimina (oppure trascinala su un paragrafo)';
       mv.setAttribute('aria-label', 'Sposta immagine');
       mv.addEventListener('click', e => {
         e.preventDefault();
@@ -13985,7 +13985,7 @@ async function moveImageToTarget(sec, imgId, occ, target) {
   return true;
 }
 
-async function moveImageFlow(sec, imgId, occ = 0) {
+async function moveImageElsewhereFlow(sec, imgId, occ = 0) {
   if (!sec || !imgId) return false;
   const target = await pickParagraphForImage(sec, { defaultHeading: 'Figure dal PDF', title: 'Dove spostare questa immagine?', allowOtherSec: true });
   if (!target) return false;
@@ -14020,6 +14020,262 @@ async function moveImageFlow(sec, imgId, occ = 0) {
     return true;
   }
   return moveImageToTarget(sec, imgId, occ, target);
+}
+
+/* =====================================================================
+   v4.95: ↕ Sposta apre i comandi dell’immagine: su, giù, in cima o in fondo
+   al paragrafo (subito, con la pagina visibile dietro), accanto al testo,
+   in un altro paragrafo o sezione, elimina dagli appunti
+   ===================================================================== */
+const IMV_MARK = '\u0001';
+// blocchi del Markdown con la loro posizione: paragrafi separati da righe vuote, titoli a sé, codice intero
+function mdBlockSpans(md) {
+  const src = String(md || '');
+  const spans = [];
+  let pos = 0, cur = null, fence = false;
+  const flush = () => { if (cur) { spans.push(cur); cur = null; } };
+  for (const l of src.split('\n')) {
+    const s0 = pos, e0 = pos + l.length;
+    pos = e0 + 1;
+    const isFence = /^\s*(```|~~~)/.test(l);
+    if (!fence && !isFence && !l.trim()) { flush(); continue; }
+    if (!fence && !isFence && /^#{1,6}\s/.test(l)) { flush(); spans.push({ start: s0, end: e0, head: true }); continue; }
+    if (isFence) fence = !fence;
+    if (!cur) cur = { start: s0, end: e0, head: false }; else cur.end = e0;
+  }
+  flush();
+  return spans.map(b => ({ ...b, text: src.slice(b.start, b.end) }));
+}
+const imvTokRe = id => new RegExp(`!\\[[^\\]\\n]*\\]\\(img:${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)`, 'g');
+// segna l’occ-esima comparsa dell’immagine, così la ritrovo dopo ogni spostamento
+function imvMark(md, id, occ) {
+  let n = 0, done = false;
+  return String(md || '').replace(imvTokRe(id), m => {
+    if (done || n++ !== occ) return m;
+    done = true;
+    return m.slice(0, -1) + IMV_MARK + ')';
+  });
+}
+function imvUnmark(md, id) {
+  const at = md.indexOf(IMV_MARK);
+  const before = at < 0 ? '' : md.slice(0, at);
+  const occ = (before.match(imvTokRe(id)) || []).length;
+  return { md: md.split(IMV_MARK).join(''), occ: at < 0 ? 0 : occ };
+}
+// il token segnato: posizione e testo
+function imvFind(md) {
+  const at = md.indexOf(IMV_MARK);
+  if (at < 0) return null;
+  const start = md.lastIndexOf('![', at);
+  return start < 0 ? null : { start, end: at + 2, raw: md.slice(start, at + 2) };
+}
+// toglie il token dal suo punto: se era da solo sulla riga (anche come voce d’elenco), toglie la riga
+function imvCut(md, t) {
+  const ls = md.lastIndexOf('\n', t.start - 1) + 1;
+  const leIdx = md.indexOf('\n', t.end);
+  const le = leIdx < 0 ? md.length : leIdx;
+  if (/^\s*(?:[-*+]\s+)?$/.test(md.slice(ls, t.start)) && /^\s*$/.test(md.slice(t.end, le))) {
+    return md.slice(0, ls) + md.slice(leIdx < 0 ? md.length : leIdx + 1);
+  }
+  const a = md.slice(0, t.start).replace(/[ \t]+$/, '');
+  const b = md.slice(t.end).replace(/^[ \t]+/, '');
+  return a + (a && b && !/\n$/.test(a) && !/^\n/.test(b) ? ' ' : '') + b;
+}
+const imvTidy = md => md.replace(/\n{3,}/g, '\n\n').replace(/^\n+/, '');
+// un passo su (dir = -1) o giù (+1). Restituisce il nuovo Markdown (ancora segnato) o null se è già al limite.
+function imvStep(md, dir) {
+  const t = imvFind(md);
+  if (!t) return null;
+  const spans = mdBlockSpans(md);
+  const bi = spans.findIndex(b => b.start <= t.start && t.end <= b.end);
+  if (bi < 0) return null;
+  const b = spans[bi];
+  const toks = [];
+  const re = new RegExp(`!\\[[^\\]\\n]*\\]\\(img:[a-z0-9]+${IMV_MARK}?\\)`, 'g');
+  let m;
+  while ((m = re.exec(b.text))) toks.push({ start: b.start + m.index, end: b.start + m.index + m[0].length, raw: m[0] });
+  const onlyImgs = !b.text.replace(re, '').trim();
+  if (onlyImgs && toks.length > 1) {
+    // immagini affiancate: prima scambia nella riga, poi esce dalla riga
+    const k = toks.findIndex(x => x.start === t.start);
+    const o = toks[k + dir];
+    if (o) {
+      const [p, q] = dir < 0 ? [o, toks[k]] : [toks[k], o];
+      return md.slice(0, p.start) + q.raw + md.slice(p.end, q.start) + p.raw + md.slice(q.end);
+    }
+  }
+  if (onlyImgs && toks.length === 1) {
+    // da sola: scambia con il blocco vicino (testo, titolo o altra immagine)
+    const nb = spans[bi + dir];
+    if (!nb) return null;
+    const [p, q] = dir < 0 ? [nb, b] : [b, nb];
+    return md.slice(0, p.start) + q.text + md.slice(p.end, q.start) + p.text + md.slice(q.end);
+  }
+  // dentro un paragrafo di testo (o all’inizio/fine di una riga di immagini): esce e va subito prima o dopo
+  if (dir < 0) {
+    const cut = imvCut(md, t);
+    return imvTidy(`${cut.slice(0, b.start)}${t.raw}\n\n${cut.slice(b.start)}`);
+  }
+  const withIns = `${md.slice(0, b.end)}\n\n${t.raw}${md.slice(b.end)}`;
+  return imvTidy(imvCut(withIns, t));
+}
+// in cima (dir = -1) o in fondo (+1) al paragrafo in cui si trova: subito dopo il titolo, o prima del titolo seguente
+function imvEdge(md, dir) {
+  const t = imvFind(md);
+  if (!t) return null;
+  const spans = mdBlockSpans(md);
+  const bi = spans.findIndex(b => b.start <= t.start && t.end <= b.end);
+  if (bi < 0) return null;
+  let at;
+  if (dir < 0) {
+    let h = -1;
+    for (let i = bi - 1; i >= 0; i--) if (spans[i].head) { h = i; break; }
+    const first = spans[h + 1];
+    if (!first || first === spans[bi] && spans[bi].text.trim() === t.raw) return null;
+    at = first.start;
+    const cut = imvCut(md, t);
+    return imvTidy(`${cut.slice(0, at)}${t.raw}\n\n${cut.slice(at)}`);
+  }
+  let n = spans.length;
+  for (let i = bi + 1; i < spans.length; i++) if (spans[i].head) { n = i; break; }
+  const last = spans[n - 1];
+  if (last === spans[bi] && spans[bi].text.trim() === t.raw) return null;
+  at = last.end;
+  return imvTidy(imvCut(`${md.slice(0, at)}\n\n${t.raw}${md.slice(at)}`, t));
+}
+// che posizione ha l’immagine: n-esimo blocco del suo paragrafo
+function imvWhere(md) {
+  const t = imvFind(md);
+  if (!t) return '';
+  const spans = mdBlockSpans(md);
+  const bi = spans.findIndex(b => b.start <= t.start && t.end <= b.end);
+  let h = -1;
+  for (let i = bi - 1; i >= 0; i--) if (spans[i].head) { h = i; break; }
+  let n = spans.length;
+  for (let i = bi + 1; i < spans.length; i++) if (spans[i].head) { n = i; break; }
+  const title = h >= 0 ? spans[h].text.replace(/^#+\s*/, '').replace(/\*\*|__|==|`/g, '').trim() : '';
+  return `${title ? `“${title.slice(0, 50)}”` : 'Inizio della sezione'} · blocco ${bi - h} di ${n - h - 1}`;
+}
+// porta in vista l’immagine (sopra il pannello dei comandi)
+function imvReveal(id, occ, sheetEl) {
+  const go = () => {
+    const imgs = $$(`#view img.nb-img[data-img="${id}"]`).filter(i => i.closest('.notes'));
+    const img = imgs[Math.min(occ, imgs.length - 1)];
+    if (!img) return;
+    const box = img.closest('.img-box') || img;
+    $$('.imv-on').forEach(x => x.classList.remove('imv-on'));
+    box.classList.add('imv-on');
+    const r = box.getBoundingClientRect();
+    const top = sheetEl && sheetEl.isConnected ? sheetEl.getBoundingClientRect().top : window.innerHeight;
+    const room = Math.max(120, top - 70);
+    const want = r.height < room ? 70 + (room - r.height) / 2 : 70;
+    window.scrollBy({ top: r.top - want, behavior: 'auto' });
+  };
+  requestAnimationFrame(go);
+  setTimeout(go, 350);
+}
+async function moveImageFlow(sec, imgId, occ = 0) {
+  if (!sec || !imgId) return false;
+  if (!imvTokRe(imgId).test(sec.md || '')) { toast('Immagine non trovata negli appunti', 'err'); return false; }
+  const orig = sec.md;
+  let marked = imvMark(sec.md, imgId, occ);
+  let changed = false;
+  let after = null;
+  const im = imageById(imgId);
+  const sh = openSheet(`
+    <h2>Sposta l’immagine</h2>
+    <p class="sheet-sub imv-where" id="imvWhere"></p>
+    <div class="imv-pad">
+      <button type="button" class="btn" data-imv="top" title="Prima del testo del paragrafo">⇈ In cima</button>
+      <button type="button" class="btn primary" data-imv="up" title="Su di un blocco (Alt+↑)">↑ Su</button>
+      <button type="button" class="btn primary" data-imv="down" title="Giù di un blocco (Alt+↓)">↓ Giù</button>
+      <button type="button" class="btn" data-imv="bottom" title="Dopo l’ultimo blocco del paragrafo">⇊ In fondo</button>
+    </div>
+    <p class="hint imv-hint">Le frecce la spostano subito: la vedi muoversi nella pagina. Per metterla <strong>di fianco al testo</strong>: ⇈ In cima, poi ◧ Accanto al testo.</p>
+    <div class="as-list">
+      <button type="button" class="as-item" data-imv="side">◧ Accanto al testo e dimensione…</button>
+      <button type="button" class="as-item" data-imv="row">⇆ Affianca a un’altra immagine…</button>
+      <button type="button" class="as-item" data-imv="else">📑 In un altro paragrafo o sezione…</button>
+      <button type="button" class="as-item danger" data-imv="del">🗑 Elimina dagli appunti</button>
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn ghost" data-imv="undo" disabled>↶ Annulla</button>
+      <button type="button" class="btn primary" data-imv="done">Fatto</button>
+    </div>`, {
+    label: 'Sposta l’immagine',
+    onClose: () => {
+      document.removeEventListener('keydown', onKey, true);
+      $$('.imv-on').forEach(x => x.classList.remove('imv-on'));
+      if (after) { after(); return; }
+      if (changed) toast('Immagine spostata', '', { label: 'Annulla', fn: async () => { sec.md = orig; await saveSection(sec); const y = window.scrollY; route(); window.scrollTo(0, y); } });
+    }
+  });
+  sh.el.closest('.overlay')?.classList.add('imv-ov');
+  sh.el.classList.add('imv-sheet');
+  const paint = () => {
+    $('#imvWhere', sh.el).textContent = `${im && im.name ? `${im.name} · ` : ''}${imvWhere(marked)}`;
+    $('[data-imv="up"]', sh.el).disabled = imvStep(marked, -1) === null;
+    $('[data-imv="down"]', sh.el).disabled = imvStep(marked, 1) === null;
+    $('[data-imv="top"]', sh.el).disabled = imvEdge(marked, -1) === null;
+    $('[data-imv="bottom"]', sh.el).disabled = imvEdge(marked, 1) === null;
+    $('[data-imv="undo"]', sh.el).disabled = !changed;
+  };
+  let busy = false;
+  const apply = async next => {
+    if (next === null || busy) return;
+    busy = true;
+    marked = next;
+    const u = imvUnmark(marked, imgId);
+    sec.md = u.md;
+    changed = sec.md !== orig;
+    await saveSection(sec);
+    const y = window.scrollY;
+    route();
+    window.scrollTo(0, y);
+    paint();
+    imvReveal(imgId, u.occ, sh.el);
+    busy = false;
+  };
+  const onKey = e => {
+    if (!e.altKey || !sh.el.isConnected) return;
+    if (e.key === 'ArrowUp') { e.preventDefault(); apply(imvStep(marked, -1)); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); apply(imvStep(marked, 1)); }
+  };
+  document.addEventListener('keydown', onKey, true);
+  paint();
+  imvReveal(imgId, occ, sh.el);
+  sh.el.addEventListener('click', async e => {
+    const b = e.target.closest('[data-imv]');
+    if (!b || b.disabled) return;
+    const k = b.dataset.imv;
+    const cur = () => imvUnmark(marked, imgId).occ;
+    if (k === 'up') return apply(imvStep(marked, -1));
+    if (k === 'down') return apply(imvStep(marked, 1));
+    if (k === 'top') return apply(imvEdge(marked, -1));
+    if (k === 'bottom') return apply(imvEdge(marked, 1));
+    if (k === 'undo') { marked = imvMark(orig, imgId, occ); return apply(marked); }
+    if (k === 'done') { sh.close(true); return; }
+    if (k === 'side') { after = async () => { if (await imageSizeSheet(sec, imgId)) { const y = window.scrollY; route(); window.scrollTo(0, y); } }; sh.close(true); return; }
+    if (k === 'row') { after = async () => { if (await imageRowFlow(sec, imgId)) { const y = window.scrollY; route(); window.scrollTo(0, y); } }; sh.close(true); return; }
+    if (k === 'else') { const o = cur(); after = () => moveImageElsewhereFlow(sec, imgId, o); sh.close(true); return; }
+    if (k === 'del') {
+      const o = cur();
+      after = async () => {
+        const before = sec.md;
+        const mk = imvMark(sec.md, imgId, o);
+        const t = imvFind(mk);
+        if (!t) { toast('Immagine non trovata negli appunti', 'err'); return; }
+        sec.md = imvTidy(imvCut(mk, t)).split(IMV_MARK).join('');
+        await saveSection(sec);
+        const y = window.scrollY;
+        route();
+        window.scrollTo(0, y);
+        toast('Immagine tolta dagli appunti', '', { label: 'Annulla', fn: async () => { sec.md = before; await saveSection(sec); const yy = window.scrollY; route(); window.scrollTo(0, yy); } });
+      };
+      sh.close(true);
+    }
+  });
+  return true;
 }
 
 // aggiunge immagini in fondo alla sezione, sotto un titolo (creato se manca)

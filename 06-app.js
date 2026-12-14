@@ -1642,6 +1642,13 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.95", title: "Immagini: su, giù, in cima ed elimina", html: `      <ul>
+        <li><strong>↕ Sposta</strong> su un’immagine ora apre i comandi in basso, con la pagina visibile dietro: <em>↑ Su</em> e <em>↓ Giù</em> la spostano subito di un blocco (un paragrafo di testo o un’altra immagine) e la vedi muoversi; <em>⇈ In cima</em> la mette prima del testo del paragrafo, <em>⇊ In fondo</em> dopo l’ultimo blocco. Sulla tastiera: Alt+↑ e Alt+↓.</li>
+        <li>Nelle immagini <strong>affiancate</strong> le frecce prima cambiano l’ordine nella riga, poi la fanno uscire.</li>
+        <li><strong>Di fianco al testo</strong> in due tocchi: <em>⇈ In cima</em>, poi <em>◧ Accanto al testo e dimensione…</em></li>
+        <li><strong>🗑 Elimina dagli appunti</strong>: toglie l’immagine dalla sezione (con <em>Annulla</em> nel messaggio). Dallo stesso pannello anche <em>⇆ Affianca</em> e <em>In un altro paragrafo o sezione</em>.</li>
+        <li><em>↶ Annulla</em> nel pannello riporta l’immagine dov’era quando l’hai aperto.</li>
+      </ul>` },
   { v: "4.94", title: "Suoni più naturali e regolabili", html: `      <ul>
         <li><strong>Rumore generato in continuo</strong>: prima era un pezzo di 12 secondi ripetuto, con un piccolo calo di volume a ogni giro (un “respiro” regolare che l’orecchio nota anche senza accorgersene). Ora non si ripete mai.</li>
         <li><strong>Tono: più cupo ↔ più chiaro</strong>: mentre suona, regoli quanto è profondo; l’app lo ricorda per ogni suono. Il marrone parte più cupo di prima, come nei video.</li>

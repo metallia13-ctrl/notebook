@@ -10,7 +10,7 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '4.94';
+const APP_VERSION = '4.95';
 
 /* v4.72: registro degli errori. Quello che va storto (errori del programma e messaggi rossi)
    resta annotato su questo dispositivo: lo vedi in Impostazioni → Backup e app e lo puoi copiare. */
@@ -3625,7 +3625,7 @@ function openLightbox(imageId) {
       <div class="lb-img"><img class="nb-img" data-img="${imageId}" alt=""></div>
       <div class="lb-actions">
         ${ctx ? '<button class="btn" data-lb="io">Crea image occlusion</button>' : ''}
-        ${ctx && ctx.sectionId && typeof moveImageFlow === 'function' ? '<button class="btn" data-lb="move" title="Sposta questa immagine in un altro paragrafo o sezione">↕ Sposta</button>' : ''}
+        ${ctx && ctx.sectionId && typeof moveImageFlow === 'function' ? '<button class="btn" data-lb="move" title="Su, giù, in cima al paragrafo, in un’altra sezione o elimina">↕ Sposta</button>' : ''}
         ${ctx && ctx.sectionId && new RegExp(`\\(img:${imageId}\\)`).test((secById(ctx.sectionId) || {}).md || '') ? '<button class="btn" data-lb="size" title="Più piccola o più grande, al centro o accanto al testo">↔ Dimensione e posizione</button>' : ''}
         ${ctx && ctx.sectionId && imageRefs((secById(ctx.sectionId) || {}).md).length > 1 && imageRefs((secById(ctx.sectionId) || {}).md).includes(imageId) ? `<button class="btn" data-lb="row" title="Metti questa immagine accanto a un’altra, alla stessa altezza">⇆ ${imgRowInfo((secById(ctx.sectionId) || {}).md || '', imageId).row.length > 1 ? 'Affiancate: separa…' : 'Affianca'}</button>` : ''}
         ${ctx && ctx.sectionId && typeof cropSectionImage === 'function' && new RegExp(`\\(img:${imageId}\\)`).test((secById(ctx.sectionId) || {}).md || '') ? `<button class="btn" data-lb="crop" title="Tieni solo una parte dell’immagine (l’originale resta da parte)">✂ ${imgCropOf(secById(ctx.sectionId))[imageId] ? 'Cambia il ritaglio' : 'Ritaglia'}</button>` : ''}
