@@ -1642,6 +1642,15 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.94", title: "Suoni più naturali e regolabili", html: `      <ul>
+        <li><strong>Rumore generato in continuo</strong>: prima era un pezzo di 12 secondi ripetuto, con un piccolo calo di volume a ogni giro (un “respiro” regolare che l’orecchio nota anche senza accorgersene). Ora non si ripete mai.</li>
+        <li><strong>Tono: più cupo ↔ più chiaro</strong>: mentre suona, regoli quanto è profondo; l’app lo ricorda per ogni suono. Il marrone parte più cupo di prima, come nei video.</li>
+        <li><strong>In cuffia: centrale ↔ avvolgente</strong>: prima i due lati erano del tutto diversi (sensazione di “pressione”); ora parte più centrale e lo regoli tu.</li>
+      </ul>` },
+  { v: "4.93", title: "Suoni: i tuoi file audio e YouTube con il tuo account", html: `      <ul>
+        <li><strong>I tuoi file audio</strong> in 🎧 Suoni: carica mp3, m4a, ogg o wav; restano sul dispositivo, suonano in ciclo, continuano a schermo spento e usano volume e timer.</li>
+        <li><strong>YouTube con il tuo account</strong>: il lettore usa l’account con cui hai fatto l’accesso a YouTube in Chrome, così con Premium niente pubblicità. C’è il link per accedere.</li>
+      </ul>` },
   { v: "4.92", title: "Trova doppioni, Suoni e Pausa nella barra laterale", html: `      <ul>
         <li>Corretto: <strong>Trova doppioni</strong>, <strong>Suoni</strong> e <strong>Pausa</strong> ora sono anche nella barra laterale, tra gli Strumenti (puoi nasconderli da Impostazioni › Barra laterale, come le altre voci).</li>
       </ul>` },
@@ -8722,12 +8731,73 @@ const AMB_SOUNDS = [
   { k: 'waves', n: 'Onde', d: 'Il mare che va e viene, lento.' },
   { k: 'fan', n: 'Ventilatore', d: 'Un soffio basso e uniforme, come un ventilatore o un aereo.' }
 ];
+// v4.94: il rumore si genera in continuo (mai uguale, nessuna giunzione che “respira”)
+const AMB_WORKLET = `
+class NoiseGen extends AudioWorkletProcessor {
+  static get parameterDescriptors() { return [{ name: 'width', defaultValue: 0.35, minValue: 0, maxValue: 1 }]; }
+  constructor(o) {
+    super();
+    this.kind = (o.processorOptions || {}).kind || 'brown';
+    this.st = [0, 1].map(() => ({ last: 0, b: [0, 0, 0, 0, 0, 0, 0] }));
+    this.drop = 0; this.dropAmp = 0; this.dropLen = 1;
+  }
+  one(s) {
+    const w = Math.random() * 2 - 1;
+    if (this.kind === 'white') return w * 0.25;
+    if (this.kind === 'pink' || this.kind === 'rain') {
+      const b = s.b;
+      b[0] = 0.99886 * b[0] + w * 0.0555179; b[1] = 0.99332 * b[1] + w * 0.0750759; b[2] = 0.969 * b[2] + w * 0.153852;
+      b[3] = 0.8665 * b[3] + w * 0.3104856; b[4] = 0.55 * b[4] + w * 0.5329522; b[5] = -0.7616 * b[5] - w * 0.016898;
+      const v = (b[0] + b[1] + b[2] + b[3] + b[4] + b[5] + b[6] + w * 0.5362) * 0.075; b[6] = w * 0.115926;
+      return v;
+    }
+    s.last = (s.last + 0.02 * w) / 1.02;
+    return s.last * 2.6;
+  }
+  process(inputs, outputs, params) {
+    const out = outputs[0], L = out[0], R = out[1] || out[0];
+    const wd = params.width[0], norm = 1 / Math.sqrt((1 - wd) * (1 - wd) + wd * wd);
+    for (let i = 0; i < L.length; i++) {
+      let a = this.one(this.st[0]), b = this.one(this.st[1]);
+      if (this.kind === 'rain') {
+        // gocce vicine a caso
+        if (this.drop <= 0 && Math.random() < 9 / sampleRate) { this.drop = this.dropLen = 300 + Math.floor(Math.random() * 900); this.dropAmp = 0.1 + Math.random() * 0.25; }
+        if (this.drop > 0) { const d = (Math.random() * 2 - 1) * this.dropAmp * Math.exp(-(this.dropLen - this.drop) / (this.dropLen / 5)); a += d; b += d * 0.6; this.drop--; }
+      }
+      L[i] = Math.tanh(a);
+      if (R !== L) R[i] = Math.tanh(((1 - wd) * a + wd * b) * norm);
+    }
+    return true;
+  }
+}
+registerProcessor('nb-noise', NoiseGen);`;
+// tono predefinito di ogni suono (taglio degli acuti, in Hz): più basso = più cupo
+const AMB_TONE = { brown: 700, pink: 3500, white: 9000, rain: 6000, waves: 900, fan: 520 };
 const Ambient = {
-  ctx: null, src: [], gain: null, el: null, kind: '', timerT: 0, endsAt: 0,
-  prefs() { try { return { vol: 0.5, min: 0, yt: [], ...JSON.parse(localStorage.getItem('nb-amb') || '{}') }; } catch { return { vol: 0.5, min: 0, yt: [] }; } },
+  ctx: null, src: [], gain: null, el: null, kind: '', timerT: 0, endsAt: 0, lp: null, gen: null, wlReady: null,
+  prefs() { try { return { vol: 0.5, min: 0, yt: [], tone: {}, width: 0.35, ...JSON.parse(localStorage.getItem('nb-amb') || '{}') }; } catch { return { vol: 0.5, min: 0, yt: [], tone: {}, width: 0.35 }; } },
+  toneOf(kind) { const t = (this.prefs().tone || {})[kind]; return t || AMB_TONE[kind] || 2000; },
+  setTone(hz) {
+    if (!this.kind || this.kind.startsWith('file:')) return;
+    const tone = { ...(this.prefs().tone || {}), [this.kind]: hz };
+    this.setPrefs({ tone });
+    if (this.lp && this.ctx) this.lp.frequency.setTargetAtTime(hz, this.ctx.currentTime, 0.08);
+  },
+  setWidth(w) {
+    this.setPrefs({ width: w });
+    if (this.gen && this.gen.parameters) { try { this.gen.parameters.get('width').setTargetAtTime(w, this.ctx.currentTime, 0.05); } catch { /* niente */ } }
+  },
+  async worklet() {
+    if (!this.ctx.audioWorklet) return false;
+    if (!this.wlReady) {
+      const url = URL.createObjectURL(new Blob([AMB_WORKLET], { type: 'application/javascript' }));
+      this.wlReady = this.ctx.audioWorklet.addModule(url).then(() => true, () => false);
+    }
+    return this.wlReady;
+  },
   setPrefs(ch) { const p = { ...this.prefs(), ...ch }; try { localStorage.setItem('nb-amb', JSON.stringify(p)); } catch { /* niente */ } return p; },
   buffer(kind) {
-    const ctx = this.ctx, sr = ctx.sampleRate, sec = 12, n = sr * sec, fade = sr;
+    const ctx = this.ctx, sr = ctx.sampleRate, sec = 40, n = sr * sec, fade = sr * 2;
     const b = ctx.createBuffer(2, n, sr);
     for (let ch = 0; ch < 2; ch++) {
       const d = b.getChannelData(ch);
@@ -8751,7 +8821,7 @@ const Ambient = {
         }
       }
       // giunzione del giro senza scatto: la fine sfuma nell’inizio
-      for (let i = 0; i < fade; i++) { const t = i / fade; d[n - fade + i] = d[n - fade + i] * (1 - t) + d[i] * t; }
+      for (let i = 0; i < fade; i++) { const t = (i / fade) * Math.PI / 2; d[n - fade + i] = d[n - fade + i] * Math.cos(t) + d[i] * Math.sin(t); }
     }
     return b;
   },
@@ -8777,24 +8847,35 @@ const Ambient = {
       }
     } catch { out = ctx.destination; }
     this.gain.connect(out);
-    const s = ctx.createBufferSource();
-    s.buffer = this.buffer(kind === 'rain' ? 'rain' : kind === 'waves' || kind === 'fan' ? 'brown' : kind);
-    s.loop = true;
+    const base = kind === 'rain' ? 'rain' : kind === 'waves' || kind === 'fan' ? 'brown' : kind;
+    let s;
+    if (await this.worklet()) {
+      s = new AudioWorkletNode(ctx, 'nb-noise', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { kind: base } });
+      try { s.parameters.get('width').value = this.prefs().width; } catch { /* niente */ }
+      this.gen = s;
+    } else {
+      s = ctx.createBufferSource();
+      s.buffer = this.buffer(base);
+      s.loop = true;
+      s.start();
+      this.gen = null;
+    }
     let node = s;
-    if (kind === 'fan') { const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 520; lp.Q.value = 0.4; s.connect(lp); node = lp; }
-    if (kind === 'rain') { const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 350; s.connect(hp); node = hp; }
+    if (kind === 'rain') { const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 350; node.connect(hp); node = hp; }
     if (kind === 'waves') {
       // il volume sale e scende lentamente, come le onde
       const g2 = ctx.createGain(); g2.gain.value = 0.55;
       const lfo = ctx.createOscillator(); lfo.frequency.value = 0.085;
       const depth = ctx.createGain(); depth.gain.value = 0.45;
       lfo.connect(depth); depth.connect(g2.gain); lfo.start();
-      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900;
-      s.connect(lp); lp.connect(g2); node = g2;
+      node.connect(g2); node = g2;
       this.src.push(lfo);
     }
+    // il tono: taglia gli acuti, regolabile (più cupo ↔ più chiaro)
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 0.5; lp.frequency.value = this.toneOf(kind);
+    node.connect(lp); node = lp;
+    this.lp = lp;
     node.connect(this.gain);
-    s.start();
     this.src.push(s);
     this.kind = kind;
     const vol = this.prefs().vol;
@@ -8803,15 +8884,17 @@ const Ambient = {
     this.armTimer();
     this.pill();
   },
-  setVol(v) { this.setPrefs({ vol: v }); if (this.gain && this.ctx) this.gain.gain.setTargetAtTime(v * 0.9, this.ctx.currentTime, 0.1); },
+  setVol(v) { this.setPrefs({ vol: v }); if (this.gain && this.ctx) this.gain.gain.setTargetAtTime(v * 0.9, this.ctx.currentTime, 0.1); if (this.fileEl) this.fileEl.volume = Math.min(1, v); },
   stop(quick = false) {
     clearTimeout(this.timerT); this.endsAt = 0;
     const src = this.src; this.src = [];
     const g = this.gain; this.gain = null;
-    const done = () => { src.forEach(x => { try { x.stop(); } catch { /* niente */ } }); try { g && g.disconnect(); } catch { /* niente */ } };
+    const done = () => { src.forEach(x => { try { if (x.stop) x.stop(); x.disconnect(); } catch { /* niente */ } }); try { g && g.disconnect(); } catch { /* niente */ } };
+    this.gen = null; this.lp = null;
     if (g && this.ctx && !quick) { g.gain.setTargetAtTime(0, this.ctx.currentTime, 0.4); setTimeout(done, 1500); } else done();
     this.kind = '';
     if (this.el && !quick) { try { this.el.pause(); } catch { /* niente */ } }
+    if (this.fileEl) { try { this.fileEl.pause(); } catch { /* niente */ } }
     if ('mediaSession' in navigator && !quick) navigator.mediaSession.playbackState = 'none';
     this.pill();
   },
@@ -8829,7 +8912,7 @@ const Ambient = {
       navigator.mediaSession.playbackState = 'playing';
       navigator.mediaSession.setActionHandler('pause', () => this.stop());
       navigator.mediaSession.setActionHandler('stop', () => this.stop());
-      navigator.mediaSession.setActionHandler('play', () => { if (this.lastKind) this.play(this.lastKind); });
+      navigator.mediaSession.setActionHandler('play', () => { if (this.lastKind && !this.lastKind.startsWith('file:')) this.play(this.lastKind); else if (this.fileEl) this.fileEl.play().then(() => { this.kind = this.lastKind; this.pill(); }).catch(() => {}); });
     } catch { /* niente */ }
     this.lastKind = this.kind || this.lastKind;
   },
@@ -8839,9 +8922,26 @@ const Ambient = {
     const on = !!this.kind || this.ytOpen();
     if (!on) { p?.remove(); return; }
     if (!p) { p = document.createElement('div'); p.id = 'ambPill'; p.className = 'amb-pill'; document.body.appendChild(p); }
-    const name = this.kind ? (AMB_SOUNDS.find(x => x.k === this.kind)?.n || '') : 'YouTube';
+    const name = this.kind ? (this.kind.startsWith('file:') ? this.fileName : (AMB_SOUNDS.find(x => x.k === this.kind)?.n || '')) : 'YouTube';
     p.innerHTML = `<a href="#/suoni" class="amb-pill-t" title="Suoni per studiare">🎧 ${esc(name)}</a><button type="button" class="amb-pill-x" aria-label="Spegni il suono">■</button>`;
     p.querySelector('.amb-pill-x').onclick = () => { if (this.kind) this.stop(); if (this.ytOpen()) this.ytClose(); };
+  },
+  // ---- v4.93: i tuoi file audio (mp3, m4a…): un elemento audio vero, che su Android va anche a schermo spento ----
+  fileEl: null, fileUrl: '', fileName: '',
+  async playFile(rec) {
+    this.stop(true);
+    if (this.ytOpen()) this.ytClose();
+    if (!this.fileEl) { this.fileEl = document.createElement('audio'); this.fileEl.loop = true; this.fileEl.setAttribute('playsinline', ''); this.fileEl.hidden = true; document.body.appendChild(this.fileEl); }
+    if (this.fileUrl) URL.revokeObjectURL(this.fileUrl);
+    this.fileUrl = URL.createObjectURL(rec.blob);
+    this.fileEl.src = this.fileUrl;
+    this.fileEl.volume = Math.min(1, this.prefs().vol);
+    try { await this.fileEl.play(); } catch (e) { toast('Non riesco a riprodurre questo file', 'err'); return; }
+    this.kind = `file:${rec.id}`;
+    this.fileName = rec.name;
+    this.media(rec.name);
+    this.armTimer();
+    this.pill();
   },
   // ---- YouTube: un lettore piccolo che resta aperto mentre studi ----
   ytId(u) {
@@ -8854,31 +8954,40 @@ const Ambient = {
     let box = document.getElementById('ambYt');
     if (!box) { box = document.createElement('div'); box.id = 'ambYt'; box.className = 'amb-yt'; document.body.appendChild(box); }
     box.innerHTML = `<div class="amb-yt-bar"><span>${esc(title || 'YouTube')}</span><button type="button" data-yt="min" aria-label="Rimpicciolisci">▁</button><button type="button" data-yt="x" aria-label="Chiudi">✕</button></div>
-      <iframe src="https://www.youtube-nocookie.com/embed/${id}?autoplay=1&loop=1&playlist=${id}&playsinline=1&rel=0" title="${esc(title || 'YouTube')}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>`;
+      <iframe src="https://www.youtube.com/embed/${id}?autoplay=1&loop=1&playlist=${id}&playsinline=1&rel=0" title="${esc(title || 'YouTube')}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>`;
     box.onclick = e => { const b = e.target.closest('[data-yt]'); if (!b) return; if (b.dataset.yt === 'x') this.ytClose(); else box.classList.toggle('min'); };
     this.pill();
   },
   ytClose() { document.getElementById('ambYt')?.remove(); this.pill(); }
 };
 
-function viewSounds() {
+async function viewSounds() {
   const p = Ambient.prefs();
   const yt = p.yt || [];
+  const files = DB.db && DB.db.objectStoreNames.contains('sounds') ? (await DB.all('sounds')).sort((a, b) => (b.at || 0) - (a.at || 0)) : [];
+  if (!location.hash.startsWith('#/suoni')) return;
   setView(`
     <header class="page-head"><div>
       <h1>🎧 Suoni per studiare</h1>
-      <p class="lede">Rumori di sottofondo generati qui, senza internet e senza pubblicità: continuano mentre giri per l’app (e di solito anche a schermo spento, con i comandi nella tendina di Android). Così il telefono resta lontano.</p>
+      <p class="lede">Rumori di sottofondo generati qui in continuo (mai uguali, nessun giro che si ripete), senza internet e senza pubblicità. Con <b>Tono</b> lo rendi più cupo o più chiaro finché ti piace (l’app lo ricorda per ogni suono): continuano mentre giri per l’app (e di solito anche a schermo spento, con i comandi nella tendina di Android). Così il telefono resta lontano.</p>
     </div></header>
     <div class="amb-grid">${AMB_SOUNDS.map(x => `<button type="button" class="amb-card ${Ambient.kind === x.k ? 'on' : ''}" data-amb="${x.k}" aria-pressed="${Ambient.kind === x.k}">
       <span class="amb-n">${Ambient.kind === x.k ? '⏸ ' : '▶ '}${esc(x.n)}</span><span class="amb-d">${esc(x.d)}</span></button>`).join('')}</div>
     <div class="amb-ctl">
       <label class="field"><span>Volume</span><input type="range" id="ambVol" min="0.05" max="1" step="0.05" value="${p.vol}"></label>
+      ${Ambient.kind && !Ambient.kind.startsWith('file:') ? `<label class="field"><span>Tono: più cupo ↔ più chiaro <small class="muted-inline" id="ambToneV">${Math.round(Ambient.toneOf(Ambient.kind))} Hz</small></span><input type="range" id="ambTone" min="0" max="100" step="1" value="${Math.round(100 * Math.log(Ambient.toneOf(Ambient.kind) / 120) / Math.log(12000 / 120))}"></label>
+      <label class="field"><span>In cuffia: centrale ↔ avvolgente</span><input type="range" id="ambWidth" min="0" max="1" step="0.05" value="${p.width}"></label>` : ''}
       <label class="field"><span>Spegni dopo</span>
         <select class="input" id="ambMin">${[[0, 'Mai'], [25, '25 minuti'], [50, '50 minuti'], [90, '1 ora e mezza'], [120, '2 ore']].map(([v, l]) => `<option value="${v}" ${p.min === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       ${Ambient.kind ? '<button type="button" class="btn" data-amb-stop>■ Spegni</button>' : ''}
     </div>
+    <h2 class="amb-h2">I tuoi file audio</h2>
+    <p class="hint">Carica un tuo file audio (mp3, m4a, ogg, wav): resta su questo dispositivo, suona in ciclo, continua anche a schermo spento e usa volume e timer qui sopra.</p>
+    <div class="amb-yt-add"><label class="btn"><input type="file" id="ambFile" accept="audio/*" multiple hidden>＋ Carica file audio</label></div>
+    ${files.length ? `<ul class="list amb-yt-list">${files.map(f => `<li><button type="button" class="row ${Ambient.kind === `file:${f.id}` ? 'on' : ''}" data-fl-play="${f.id}"><span class="row-main"><span class="row-title">${Ambient.kind === `file:${f.id}` ? '⏸' : '▶'} ${esc(f.name)}</span><span class="row-sub">${(f.blob.size / 1048576).toFixed(1)} MB</span></span></button><button type="button" class="btn sm ghost" data-fl-del="${f.id}" aria-label="Elimina ${esc(f.name)}">✕</button></li>`).join('')}</ul>` : ''}
     <h2 class="amb-h2">Da YouTube</h2>
-    <p class="hint">Incolla il link di un video (rumore marrone, lo-fi, pioggia…): si apre in un piccolo lettore che resta in un angolo mentre studi; puoi rimpicciolirlo. YouTube si ferma se spegni lo schermo o esci dall’app (i suoni qui sopra no).</p>
+    <p class="hint">Incolla il link di un video: si apre in un piccolo lettore che resta in un angolo mentre studi; puoi rimpicciolirlo. Usa l’account YouTube con cui hai fatto l’accesso in Chrome: con Premium niente pubblicità. YouTube però non permette di continuare a schermo spento o fuori dall’app nei lettori dentro altri siti (anche con Premium): per quello usa i suoni qui sopra o un tuo file.</p>
+    <p class="hint"><a href="https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F" target="_blank" rel="noopener">Accedi a YouTube in Chrome ↗</a> (solo la prima volta; poi torna qui).</p>
     <div class="amb-yt-add"><input class="input" id="ambYtU" placeholder="https://www.youtube.com/watch?v=…" inputmode="url" autocomplete="off"><input class="input" id="ambYtN" placeholder="Nome (facoltativo)"><button type="button" class="btn primary" data-yt-add>▶ Riproduci e salva</button></div>
     ${yt.length ? `<ul class="list amb-yt-list">${yt.map((v, i) => `<li><button type="button" class="row" data-yt-play="${i}"><span class="row-main"><span class="row-title">▶ ${esc(v.n || 'Video')}</span><span class="row-sub">youtube.com/watch?v=${esc(v.id)}</span></span></button><button type="button" class="btn sm ghost" data-yt-del="${i}" aria-label="Togli ${esc(v.n || 'video')}">✕</button></li>`).join('')}</ul>` : ''}
   `);
@@ -8899,10 +9008,38 @@ function viewSounds() {
     }
     const pl = e.target.closest('[data-yt-play]');
     if (pl) { const x = (Ambient.prefs().yt || [])[+pl.dataset.ytPlay]; if (x) Ambient.ytPlay(x.id, x.n); viewSounds(); return; }
+    const fp = e.target.closest('[data-fl-play]');
+    if (fp) {
+      if (Ambient.kind === `file:${fp.dataset.flPlay}`) { Ambient.stop(); viewSounds(); return; }
+      const rec = await DB.run('sounds', 'readonly', tx => tx.objectStore('sounds').get(fp.dataset.flPlay));
+      if (rec) await Ambient.playFile(rec);
+      viewSounds();
+      return;
+    }
+    const fd = e.target.closest('[data-fl-del]');
+    if (fd) {
+      if (Ambient.kind === `file:${fd.dataset.flDel}`) Ambient.stop();
+      await DB.run('sounds', 'readwrite', tx => tx.objectStore('sounds').delete(fd.dataset.flDel));
+      viewSounds();
+      return;
+    }
     const dl = e.target.closest('[data-yt-del]');
     if (dl) { const list = (Ambient.prefs().yt || []).slice(); list.splice(+dl.dataset.ytDel, 1); Ambient.setPrefs({ yt: list }); viewSounds(); }
   };
   $('#ambVol').addEventListener('input', e => Ambient.setVol(+e.target.value));
+  $('#ambTone')?.addEventListener('input', e => { const hz = Math.round(120 * Math.pow(12000 / 120, +e.target.value / 100)); Ambient.setTone(hz); const v2 = $('#ambToneV'); if (v2) v2.textContent = `${hz} Hz`; });
+  $('#ambWidth')?.addEventListener('input', e => Ambient.setWidth(+e.target.value));
+  $('#ambFile')?.addEventListener('change', async e => {
+    const fs = [...e.target.files];
+    let n = 0;
+    for (const f of fs) {
+      if (!/^audio\//.test(f.type) && !/\.(mp3|m4a|aac|ogg|oga|opus|wav|flac|webm)$/i.test(f.name)) continue;
+      await DB.run('sounds', 'readwrite', tx => tx.objectStore('sounds').put({ id: uid(), name: f.name.replace(/\.[^.]+$/, ''), blob: f, at: Date.now() }));
+      n++;
+    }
+    if (n) toast(n === 1 ? 'File audio aggiunto' : `${n} file audio aggiunti`); else toast('Nessun file audio riconosciuto', 'err');
+    viewSounds();
+  });
   $('#ambMin').addEventListener('change', e => { Ambient.setPrefs({ min: +e.target.value }); if (Ambient.kind) Ambient.armTimer(); });
 }
 

@@ -10,7 +10,7 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '4.92';
+const APP_VERSION = '4.94';
 
 /* v4.72: registro degli errori. Quello che va storto (errori del programma e messaggi rossi)
    resta annotato su questo dispositivo: lo vedi in Impostazioni → Backup e app e lo puoi copiare. */
@@ -197,7 +197,7 @@ const DB = {
   db: null,
   open() {
     return new Promise((resolve, reject) => {
-      const req = indexedDB.open(DB_NAME, 9);
+      const req = indexedDB.open(DB_NAME, 10);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains('notebooks')) db.createObjectStore('notebooks', { keyPath: 'id' });
@@ -222,6 +222,8 @@ const DB = {
         // v8 (app 4.67): il testo riconosciuto con l’OCR nelle pagine scansionate, solo su questo dispositivo
         if (!db.objectStoreNames.contains('pdfocr')) db.createObjectStore('pdfocr', { keyPath: 'id' });
         // v9 (app 4.87): le versioni precedenti delle sezioni, solo su questo dispositivo
+        // v10 (app 4.93): i file audio caricati per studiare (solo su questo dispositivo)
+        if (!db.objectStoreNames.contains('sounds')) db.createObjectStore('sounds', { keyPath: 'id' });
         if (!db.objectStoreNames.contains('versions')) {
           const v = db.createObjectStore('versions', { keyPath: 'id' });
           v.createIndex('secId', 'secId');
