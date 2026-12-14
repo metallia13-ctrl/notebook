@@ -1231,6 +1231,7 @@ const MORE_ITEMS = [
   ['pad', 'Blocco note', 'Tutte le pagine scritte a mano (blocco note e fogli nei PDF), divise per cartelle'],
   ['fs', 'Schermo intero', 'Nasconde le barre del tablet, in alto e in basso'],
   ['split', 'Affianca', 'Una sezione o un PDF di fianco, per confrontare due cose'],
+  ['doppioni', 'Trova i doppioni', 'Sezioni doppie da unire (anche scritte con parole diverse) e frasi ripetute dentro le sezioni'],
   ['search', 'Cerca ovunque', 'Appunti, flashcard, testo dei PDF, glossario, note cliniche'],
   ['studyhub', 'StudyHub', 'Il tuo planner, aperto qui accanto senza lasciare il Notebook'],
   ['calendar', 'Calendario', 'Ripassi in programma, tempo di studio, punti deboli'],
@@ -1639,6 +1640,33 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.90", title: "🔤 La mappa scritta a mano diventa testo", html: `      <ul>
+        <li><strong>Nuovo nel Blocco note: 🔤 Trascrivi</strong> (con lo strumento Forme). L’AI (Gemini o Claude, con la tua chiave) legge la scritta a mano di ogni nodo e delle frecce e ti mostra la mappa come <strong>elenco annidato</strong>: il nodo centrale, i rami a livelli, tra parentesi la scritta sulla freccia. Le abbreviazioni restano come le hai scritte.</li>
+        <li>Con un nodo scelto trascrive solo lui e i suoi rami. Puoi correggere il testo, <strong>copiarlo</strong> o metterlo <strong>in fondo alla sezione aperta</strong> (sotto “Mappa (trascritta)”; il testo di prima resta in 🕘 Versioni).</li>
+        <li>La trascrizione resta salvata con la mappa: la volta dopo rilegge solo i nodi nuovi o cambiati. <em>↻ Rileggi</em> rilegge tutto da capo.</li>
+      </ul>` },
+  { v: "4.89", title: "✍️ Ricostruisci la mappa", html: `      <ul>
+        <li><strong>Nuovo nel Blocco note: ✍️ Ricostruisci</strong> (con lo strumento Forme, accanto a 🙈 Ripassa la mappa). Restano solo il nodo centrale, le frecce e i nodi <strong>vuoti</strong>: riscrivi a mano quello che ricordi in ogni nodo (e sulle frecce).</li>
+        <li><strong>Confronta</strong>: compare l’originale, con il tuo tentativo sbiadito sotto; ti dice in quanti nodi hai scritto. Un tocco su un nodo mostra solo il tuo, un altro riporta l’originale.</li>
+        <li>I tentativi <strong>non restano nel foglio</strong> e non toccano la mappa. ↶ toglie l’ultimo tratto, la gomma (anche quella della penna) cancella, <em>Riprova</em> ricomincia da capo.</li>
+      </ul>` },
+  { v: "4.88", title: "Domande d’esame: sezioni suggerite", html: `      <ul>
+        <li><strong>Sezioni suggerite</strong>: mentre scrivi una domanda d’esame (nuova o da modificare), sotto “Sezioni collegate” compaiono le sezioni più adatte, cercate in tutte le materie nei titoli, nei titoletti, nei tag e <strong>nel testo degli appunti</strong>. Un tocco e sono collegate.</li>
+        <li><strong>Riscansiona i notebook</strong> ora cerca anche nel testo (attivo da subito) e riconosce un argomento dalle sue parole chiave rare, anche se non c’è nel titolo: per esempio “Decussazione sensitiva e fibre arcuate” trova la sezione del lemnisco mediale.</li>
+      </ul>` },
+  { v: "4.87", title: "🕘 Versioni delle sezioni", html: `      <ul>
+        <li><strong>Nuovo: 🕘 Versioni</strong> in ogni sezione. Prima di ogni modifica importante l’app conserva il testo di prima: unioni, riformattazioni con l’AI, ripetizioni tolte, ripristini, e all’inizio di ogni sessione di modifica (poi ogni 20 minuti) o prima di una modifica grande.</li>
+        <li><strong>Cosa è cambiato</strong>: in rosso quello che c’era e non c’è più, in verde quello aggiunto. <strong>↩ Rimetti</strong> riporta solo quel paragrafo, nello stesso punto. <strong>↩ Ripristina tutta</strong> torna alla versione intera (il testo di adesso resta tra le versioni).</li>
+        <li><strong>Sezioni eliminate</strong>: da 🕘 Versioni › “Sezioni eliminate e recuperabili” puoi ricrearle con il loro testo.</li>
+        <li>Le versioni restano su questo dispositivo (le ultime 40 per sezione).</li>
+      </ul>` },
+  { v: "4.86", title: "🔍 Trova i doppioni", html: `      <ul>
+        <li><strong>Nuovo: 🔍 Trova i doppioni</strong> (in Strumenti, in Altro e nel menu ⋯ di ogni notebook). Confronta il <strong>contenuto</strong> delle sezioni, non solo i titoli: trova il testo copiato da una sezione all’altra, lo <strong>stesso argomento scritto con parole diverse</strong> (per esempio da due fonti) e i titoli simili. Anche tra materie diverse.</li>
+        <li>Le sezioni doppie sono <strong>raggruppate</strong> e ordinate dalle più sicure (<em>Quasi identiche</em>, <em>Molto simili</em>, <em>Stesso argomento</em>). Tre livelli: <em>Tutti i sospetti</em>, <em>Equilibrato</em>, <em>Solo i sicuri</em>.</li>
+        <li><strong>Passaggi in comune</strong>: le frasi uguali o simili, per controllare prima di unire. <strong>⇆ Confronta</strong> le apre una accanto all’altra.</li>
+        <li><strong>🔀 Unisci</strong> apre l’unione con le sezioni già scelte (la più lunga come principale); le originali vanno in 🗄 Archivio. <strong>Non sono doppioni</strong> le toglie dall’elenco per sempre.</li>
+        <li><strong>Ripetizioni dentro le sezioni</strong>: frasi o righe che compaiono due volte nella stessa sezione (succede dopo aver accodato testi). <em>Togli le ripetizioni identiche</em> tiene la prima; quelle solo simili le vedi e le sistemi tu.</li>
+      </ul>` },
   { v: "4.85", title: "Mappe: la scritta non resta più a pezzi sul foglio", html: `      <ul>
         <li><strong>Corretto</strong>: con <em>⇶ Riordina</em>, spostando un nodo o adattando le caselle, pezzi della scritta a mano potevano restare indietro o finire in giro per il foglio. Succedeva soprattutto quando due caselle si sovrapponevano (la scritta veniva spostata due volte) o quando la scritta sporgeva un po’ dal bordo.</li>
         <li>Ora <strong>ogni scritta appartiene a un solo nodo</strong> e se lo ricorda: si sposta sempre e solo con lui, anche se sporge dalla casella o se la casella si sovrappone a un’altra. Quello che scrivi a mano dentro un nodo è suo da subito.</li>
@@ -3267,7 +3295,7 @@ const NavPins = {
 /* ---------- v4.14: Voci attivabili/disattivabili e Tema rapido nella barra laterale ---------- */
 const NavVis = {
   GROUPS: [
-    ['Strumenti', [['search', 'Cerca fonti'], ['quiz', 'Allenamento'], ['studyhub', 'StudyHub'], ['pad', 'Blocco note'], ['split', 'Affianca'], ['calendar', 'Calendario']]],
+    ['Strumenti', [['search', 'Cerca fonti'], ['quiz', 'Allenamento'], ['studyhub', 'StudyHub'], ['pad', 'Blocco note'], ['split', 'Affianca'], ['doppioni', 'Trova doppioni'], ['calendar', 'Calendario']]],
     ['Clinica', [['clinic', 'Note cliniche'], ['examq', 'Domande d’esame'], ['cases', 'Casi clinici'], ['lab', 'Laboratorio'], ['semei', 'Semeiotica'], ['papers', 'Articoli'], ['raccolta', 'Raccolta'], ['viva', 'Interrogazione'], ['scores', 'Score clinici'], ['micro', 'Microbiologia'], ['pharma', 'Farmacologia'], ['anat', 'Atlante di anatomia'], ['atlas', 'Atlante diagnostico'], ['diary', 'Diario di tirocinio']]],
     ['Altro', [['glossary', 'Glossario'], ['incomplete', 'Da completare'], ['links', 'Link utili'], ['guide', 'Guida']]]
   ],
@@ -4259,8 +4287,24 @@ const PadX = {
   },
   drawQuizMasks(masks) {
     const c = this.ctx, W = this.W, acc = this.accentColor(), bg = this.paperBg || '#fff';
+    const build = this.quiz && this.quiz.build;
     masks.forEach(m => {
       if (m.shown) return;
+      // v4.89: ricostruisci: il nodo è vuoto, ci scrivi tu
+      if (build && m.n) {
+        c.save();
+        padShapePath(c, m.n, W);
+        c.fillStyle = bg; c.fill();
+        padDrawItem(c, { ...m.n, f: 0 }, W, this.inkColor(m.n.c));
+        c.restore();
+        return;
+      }
+      if (build && m.a) {
+        const [ax0, ay0, ax1, ay1] = m.box.map(v => v * W);
+        c.save(); c.fillStyle = bg; c.fillRect(ax0, ay0, ax1 - ax0, ay1 - ay0);
+        c.strokeStyle = acc; c.globalAlpha = 0.6; c.setLineDash([4, 3]); c.lineWidth = 1.2; c.strokeRect(ax0, ay0, ax1 - ax0, ay1 - ay0); c.restore();
+        return;
+      }
       const [x0, y0, x1, y1] = m.box.map(v => v * W);
       c.save();
       if (m.n) {
@@ -4287,14 +4331,31 @@ const PadX = {
       c.restore();
     });
   },
+  // v4.89: i tratti scritti per ricostruire la mappa: in blu (colore dell’app), poi sbiaditi accanto all’originale
+  drawAttempts() {
+    const q = this.quiz;
+    if (!q || !q.build || !q.att.length) return;
+    const c = this.ctx, W = this.W, acc = this.accentColor();
+    const showOrig = q.phase === 'cmp';
+    q.att.forEach(st => {
+      const host = st.node && this.quizMasks && this.quizMasks.find(m => m.id === st.node);
+      // nel confronto: dove vedi l’originale il tuo tentativo è sbiadito; tocca il nodo per vedere solo il tuo
+      const faint = showOrig && host && host.shown;
+      c.save();
+      c.globalAlpha = faint ? 0.28 : 1;
+      padDrawPenStroke(c, st, W, acc, 1, true);
+      c.restore();
+    });
+  },
   quizHit(pt) {
     const pad = 10 / this.W;
     const ms = (this.quizMasks || []).slice().reverse();
     return ms.find(m => pt[0] >= m.box[0] - (m.a ? pad : 0) && pt[0] <= m.box[2] + (m.a ? pad : 0) && pt[1] >= m.box[1] - (m.a ? pad : 0) && pt[1] <= m.box[3] + (m.a ? pad : 0)) || null;
   },
-  setQuiz(on) {
+  setQuiz(on, build = false) {
     if (this.ted) this.ted.commit();
-    this.quiz = on ? { rev: new Set() } : null;
+    if (this.quiz && on && !!this.quiz.build !== !!build) { $('.pad-quizbar', this.el)?.remove(); }
+    this.quiz = on ? { rev: new Set(), build: !!build, att: [], phase: 'write' } : null;
     this.sel = null; this.selBox = null; this.nodeHandles = null;
     const view = $('.pad-view', this.el);
     let bar = $('.pad-quizbar', this.el);
@@ -4302,19 +4363,38 @@ const PadX = {
       bar = document.createElement('div');
       bar.className = 'pad-quizbar';
       bar.setAttribute('role', 'toolbar');
-      bar.innerHTML = '<span class="pq-t">🙈 Ripasso della mappa: tocca un <b>?</b> per scoprirlo</span><button type="button" class="btn sm ghost" data-pq="all">Scopri tutto</button><button type="button" class="btn sm ghost" data-pq="none">Nascondi tutto</button><button type="button" class="btn sm primary" data-pq="end">Fine</button>';
+      bar.innerHTML = build
+        ? '<span class="pq-t" data-pq-t>✍️ <b>Ricostruisci la mappa</b>: scrivi in ogni nodo vuoto quello che ricordi, poi tocca Confronta</span><button type="button" class="btn sm primary" data-pq="cmp">Confronta</button><button type="button" class="btn sm ghost" data-pq="undoatt" title="Togli l’ultimo tratto">↶</button><button type="button" class="btn sm ghost" data-pq="again" hidden>Riprova</button><button type="button" class="btn sm ghost" data-pq="end">Fine</button>'
+        : '<span class="pq-t">🙈 Ripasso della mappa: tocca un <b>?</b> per scoprirlo</span><button type="button" class="btn sm ghost" data-pq="all">Scopri tutto</button><button type="button" class="btn sm ghost" data-pq="none">Nascondi tutto</button><button type="button" class="btn sm primary" data-pq="end">Fine</button>';
       bar.addEventListener('pointerdown', e => e.stopPropagation());
       bar.addEventListener('click', e => {
         const b = e.target.closest('[data-pq]');
         if (!b || !this.quiz) return;
         if (b.dataset.pq === 'end') { this.setQuiz(false); return; }
+        if (b.dataset.pq === 'undoatt') { this.quiz.att.pop(); this.redraw(); return; }
+        if (b.dataset.pq === 'cmp') {
+          // confronto: si scopre tutto; il tuo tentativo resta sbiadito sopra. Un tocco su un nodo mostra solo il tuo
+          this.quiz.phase = 'cmp';
+          (this.quizMasks || []).forEach(m => this.quiz.rev.add(m.id));
+          b.hidden = true;
+          $('[data-pq="undoatt"]', bar).hidden = true;
+          $('[data-pq="again"]', bar).hidden = false;
+          const t = $('[data-pq-t]', bar);
+          const nodes = (this.quizMasks || []).filter(m => m.n);
+          const tried = new Set(this.quiz.att.map(x => x.node).filter(Boolean));
+          if (t) t.innerHTML = `🔍 <b>Confronto</b>: hai scritto in ${tried.size} nodi su ${nodes.length}. Il tuo tentativo è sbiadito sotto l’originale; tocca un nodo per vedere solo il tuo.`;
+          this.redraw();
+          return;
+        }
+        if (b.dataset.pq === 'again') { this.setQuiz(true, true); return; }
         if (b.dataset.pq === 'all') (this.quizMasks || []).forEach(m => this.quiz.rev.add(m.id));
         else this.quiz.rev.clear();
         this.redraw();
       });
       view.append(bar);
     } else if (!on && bar) bar.remove();
-    $$('[data-pa="quiz"]', this.el).forEach(b => b.setAttribute('aria-pressed', String(!!on)));
+    $$('[data-pa="quiz"]', this.el).forEach(b => b.setAttribute('aria-pressed', String(!!on && !build)));
+    $$('[data-pa="rebuild"]', this.el).forEach(b => b.setAttribute('aria-pressed', String(!!on && !!build)));
     this.redraw();
     if (on && !(this.quizMasks || []).length) toast('Non c’è niente da nascondere: scrivi qualcosa nei nodi (non in quello centrale) o sulle frecce');
   },
@@ -5191,6 +5271,134 @@ const PadX = {
       if (/\/(read|edit)$/.test(location.hash)) route();
     } catch (err) { toast(err.message || 'Non riesco a creare l’immagine', 'err'); }
   },
+  /* ---- v4.90: 🔤 Trascrivi: la scritta a mano dei nodi diventa testo (con Gemini o Claude) ---- */
+  ocrCrop(items) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    items.forEach(o => o.p.forEach(q => { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }));
+    if (!isFinite(x0)) return null;
+    const pad = 0.012;
+    x0 -= pad; y0 -= pad; x1 += pad; y1 += pad;
+    const bw = x1 - x0, bh = y1 - y0;
+    const W = Math.max(400, Math.min(2400, Math.round(700 / Math.max(bw, bh * 2))));
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(40, Math.min(1400, Math.round(bw * W)));
+    cv.height = Math.max(30, Math.min(700, Math.round(bh * W)));
+    const c = cv.getContext('2d');
+    c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height);
+    c.translate(-x0 * W, -y0 * W);
+    // inchiostro sempre nero su bianco, qualunque colore e tema
+    items.forEach(o => { if (o.k === 'hl') return; if (o.k === 'text') padDrawItem(c, { ...o, c: '#111' }, W, '#111'); else padDrawPenStroke(c, { ...o, c: '#111' }, W, '#111', 1, true); });
+    return cv.toDataURL('image/jpeg', 0.85).split(',')[1];
+  },
+  // i nodi (e le scritte sulle frecce) da leggere: quelli del nodo scelto e dei suoi rami, o tutta la pagina
+  ocrTargets() {
+    const pg = this.pg();
+    const own = this.inkOwners(pg);
+    const sel = this.selNode();
+    const nodes = sel ? [sel, ...this.subtree(sel)] : pg.strokes.filter(padClosed);
+    const ids = new Set(nodes.map(n => n.id));
+    const out = [];
+    nodes.forEach(n => {
+      const cont = this.contentsOf(n, own);
+      const ink = cont.filter(o => o.k !== 'text' && o.k !== 'hl');
+      const typed = cont.filter(o => o.k === 'text').map(o => o.t).join(' ').trim();
+      out.push({ it: n, ink, typed });
+    });
+    pg.strokes.filter(padConn).forEach(a => {
+      if (sel && !(ids.has(a.a) && ids.has(a.b))) return;
+      const labs = pg.strokes.filter(o => o.on === a.id);
+      if (!labs.length) return;
+      out.push({ it: a, ink: labs.filter(o => o.k !== 'text'), typed: labs.filter(o => o.k === 'text').map(o => o.t).join(' ').trim() });
+    });
+    return out;
+  },
+  async transcribe() {
+    if (!AI.ready()) { toast(`Per trascrivere la scritta a mano serve la chiave di ${AI.name()} (Impostazioni)`, 'err'); return; }
+    const all = this.ocrTargets();
+    const todo = all.filter(t => t.ink.length && !(t.it.ocr && t.it.ocrN === t.ink.length));
+    if (!all.some(t => t.ink.length || t.typed)) { toast('Non c’è niente da trascrivere in questa pagina'); return; }
+    const SYS = 'Ricevi dei ritagli di appunti scritti a mano in italiano da una studentessa di medicina: ogni ritaglio è il contenuto di un nodo (o la scritta su una freccia) di una mappa concettuale. Trascrivi ogni ritaglio esattamente com’è scritto: stesse parole, stesse abbreviazioni (es. AFF, EFF, Funz, controLAT), numeri, simboli e frecce (usa → ). Correggi solo la grafia dei termini medici e anatomici quando è chiara l’intenzione. Non aggiungere spiegazioni. Se un ritaglio è illeggibile scrivi "". Rispondi SOLO con un oggetto JSON: {"1": "testo del primo ritaglio", "2": "...", ...} con le chiavi nello stesso ordine dei ritagli.';
+    let done = 0;
+    try {
+      for (let i = 0; i < todo.length; i += 20) {
+        const chunk = todo.slice(i, i + 20);
+        const images = chunk.map(t => ({ mime: 'image/jpeg', data: this.ocrCrop(t.ink) })).filter(x => x.data);
+        toast(`🔤 Leggo la scritta a mano… ${Math.min(todo.length, i + chunk.length)} di ${todo.length}`);
+        const r = await AI.generate({ system: SYS, text: `Ecco ${chunk.length} ritagli, in ordine (dal 1 al ${chunk.length}). Trascrivili.`, images, json: true, maxTokens: 6000, timeoutMs: 120000 });
+        const m = String(r.text || '').match(/\{[\s\S]*\}/);
+        let j = {};
+        try { j = m ? JSON.parse(m[0]) : {}; } catch { j = {}; }
+        chunk.forEach((t, k) => {
+          const v = String(j[String(k + 1)] ?? j[k + 1] ?? '').replace(/\s+/g, ' ').trim();
+          t.it.ocr = v;
+          t.it.ocrN = t.ink.length;
+          done++;
+        });
+      }
+    } catch (err) { toast(err.message || 'Non riesco a leggere la scritta a mano', 'err'); if (!done) return; }
+    if (done) this.saveSoon();
+    this.showTranscript();
+  },
+  // la mappa come elenco annidato: il nodo centrale, i rami e le scritte sulle frecce
+  mapOutline() {
+    const pg = this.pg();
+    const own = this.inkOwners(pg);
+    const label = n => {
+      const typed = this.contentsOf(n, own).filter(o => o.k === 'text').map(o => o.t.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' ');
+      return [typed, n.ocr].filter(Boolean).join(' ').trim() || '…';
+    };
+    const arrowLabel = (p, k) => {
+      const a = this.arrowBetween(p, k);
+      if (!a) return '';
+      const typed = pg.strokes.filter(o => o.on === a.id && o.k === 'text').map(o => o.t).join(' ').trim();
+      return [typed, a.ocr].filter(Boolean).join(' ').trim();
+    };
+    const sel = this.selNode();
+    const nodes = pg.strokes.filter(padClosed);
+    const roots = sel ? [sel] : nodes.filter(n => !this.treeParent(n)).sort((a, b) => this.subtree(b).length - this.subtree(a).length || padBox(a)[1] - padBox(b)[1]);
+    const seen = new Set();
+    const lines = [];
+    const walk = (n, depth, via) => {
+      if (seen.has(n.id)) return;
+      seen.add(n.id);
+      const t = label(n);
+      lines.push(`${'  '.repeat(depth)}- ${depth === 0 ? `**${t}**` : t}${via ? ` *(${via})*` : ''}`);
+      this.treeKids(n).slice().sort((a, b) => padBox(a)[1] - padBox(b)[1]).forEach(k => walk(k, depth + 1, arrowLabel(n, k)));
+    };
+    roots.forEach(r => walk(r, 0, ''));
+    return lines.join('\n');
+  },
+  showTranscript() {
+    const md = this.mapOutline();
+    const m = location.hash.match(/^#\/sec\/([^/]+)/);
+    const sec = m && secById(m[1]);
+    const sh = openSheet(`
+      <h2>🔤 La mappa in testo</h2>
+      <p class="sheet-sub">La scritta a mano letta dall’AI, come elenco: ogni livello è un ramo, tra parentesi la scritta sulla freccia. Controlla e correggi qui prima di usarla; la trascrizione resta salvata con la mappa.</p>
+      <textarea class="input pad-ocr-ta" rows="14">${esc(md)}</textarea>
+      <div class="modal-actions">
+        <button class="btn ghost" type="button" data-ocr="again" title="Rilegge da capo tutta la scritta a mano">↻ Rileggi</button>
+        <button class="btn ghost" type="button" data-ocr="copy">Copia</button>
+        ${sec ? `<button class="btn" type="button" data-ocr="sec">📄 In fondo a “${esc(sec.title.slice(0, 40))}”</button>` : ''}
+        <button class="btn primary" type="button" data-ocr="close">Fine</button>
+      </div>`, { label: 'La mappa in testo' });
+    sh.el.addEventListener('click', async e => {
+      const b = e.target.closest('[data-ocr]');
+      if (!b) return;
+      const txt = $('.pad-ocr-ta', sh.el).value.trim();
+      if (b.dataset.ocr === 'close') { sh.close(); return; }
+      if (b.dataset.ocr === 'again') { this.ocrTargets().forEach(t => { delete t.it.ocr; delete t.it.ocrN; }); sh.close(); this.transcribe(); return; }
+      if (b.dataset.ocr === 'copy') { try { await navigator.clipboard.writeText(txt); toast('Copiato'); } catch { toast('Non riesco a copiare: seleziona il testo', 'err'); } return; }
+      if (b.dataset.ocr === 'sec' && sec) {
+        sec.md = `${(sec.md || '').replace(/\s+$/, '')}\n\n## Mappa (trascritta)\n\n${txt}\n`;
+        sec._why = 'Prima di aggiungere la mappa trascritta';
+        await saveSection(sec);
+        sh.close();
+        toast(`Aggiunta in fondo a “${sec.title}”`);
+        if (/\/(read|edit)$/.test(location.hash)) route();
+      }
+    });
+  },
   // vedi tutto: lo zoom che fa stare ogni cosa nel riquadro
   fitAll() {
     const pg = this.pg();
@@ -5292,7 +5500,7 @@ const Pad = {
           <button type="button" class="pad-b pad-map" data-pa="newmap" title="Una mappa nuova: un nodo centrale da cui far partire i rami">🗺 Nuova mappa</button>
           <button type="button" class="pad-b pad-map" data-pa="nodeink" aria-pressed="false" title="Come scrivi dentro i nodi: con la tastiera o a mano con la penna">⌨ Nei nodi: tastiera</button>
           <button type="button" class="pad-b pad-map" data-pa="nodefit" aria-pressed="true" title="Le caselle si adattano da sole alla scritta quando passi altrove">⊡ Caselle: si adattano</button>
-          <button type="button" class="pad-b pad-map" data-pa="quiz" aria-pressed="false" title="Ripassa la mappa: le scritte dei nodi e delle frecce si nascondono, un tocco le scopre">🙈 Ripassa la mappa</button>
+          <button type="button" class="pad-b pad-map" data-pa="quiz" aria-pressed="false" title="Ripassa la mappa: le scritte dei nodi e delle frecce si nascondono, un tocco le scopre">🙈 Ripassa la mappa</button><button type="button" class="pad-b pad-map" data-pa="rebuild" aria-pressed="false" title="Ricostruisci la mappa: restano solo i nodi vuoti e le frecce, riscrivi tu quello che ricordi e poi confronta">✍️ Ricostruisci</button><button type="button" class="pad-b pad-map" data-pa="ocr" title="Trasforma la scritta a mano dei nodi in testo (della mappa intera, o del nodo scelto con i suoi rami)">🔤 Trascrivi</button>
           <span class="pad-shint">Tocca un nodo: attorno compaiono i ＋. Tocca un ＋ per un ramo da quel lato, oppure trascinalo dove vuoi o sopra un altro nodo per collegarli. La presa ✥ sposta il nodo con i suoi rami.</span>
         </div>
         <div class="pad-pages">
@@ -5786,7 +5994,7 @@ const Pad = {
       if (b[2] * W < vis[0] - m || b[0] * W > vis[2] + m || b[3] * W < vis[1] - m || b[1] * W > vis[3] + m) continue;
       this.drawStroke(s);
     }
-    if (qp) { this.drawQuizMasks(qp.masks); this.hideSelBar(); }
+    if (qp) { this.drawQuizMasks(qp.masks); this.drawAttempts(); this.hideSelBar(); }
     else { this.drawLinks(); this.drawSel(); }
     if (this.ted) this.ted.place();
   },
@@ -6003,6 +6211,27 @@ const Pad = {
         if (fingers.size > 2 || pinch) return;
       }
       // v4.76: ripasso della mappa: un tocco su un ? lo scopre (o lo ricopre); per il resto il foglio scorre e non si scrive
+      if (this.quiz && this.quiz.build && this.quiz.phase === 'write' && (e.pointerType !== 'touch' || !(this.penOnly || this.penSeen))) {
+        const pt = pos(e);
+        if (penErases(e) || this.tool === 'eraser') {
+          const r = 16 / this.W;
+          this.quiz.att = this.quiz.att.filter(st => !st.p.some(q => Math.hypot(q[0] - pt[0], q[1] - pt[1]) < r));
+          this.drawing = { id: e.pointerId, attErase: true };
+          this.redraw();
+          return;
+        }
+        const qm = this.quizHit(pt);
+        const st = { c: 'acc', w: this.sizeNow(), p: [[rnd4(pt[0]), rnd4(pt[1]), rnd4(pt[2])]], node: qm && qm.n ? qm.id : null };
+        this.quiz.att.push(st);
+        this.drawing = { id: e.pointerId, att: st };
+        return;
+      }
+      if (this.quiz && this.quiz.build && this.quiz.phase === 'cmp') {
+        const qm = this.quizHit(pos(e));
+        if (qm) { if (this.quiz.rev.has(qm.id)) this.quiz.rev.delete(qm.id); else this.quiz.rev.add(qm.id); this.redraw(); return; }
+        this.drawing = { id: e.pointerId, pan: true, x0: e.clientX, y0: e.clientY, sl: body().scrollLeft, st: body().scrollTop, shX: this.shX || 0, shY: this.shY || 0 };
+        return;
+      }
       if (this.quiz) {
         const qm = this.quizHit(pos(e));
         if (qm) { if (this.quiz.rev.has(qm.id)) this.quiz.rev.delete(qm.id); else this.quiz.rev.add(qm.id); this.redraw(); return; }
@@ -6120,6 +6349,19 @@ const Pad = {
       e.preventDefault();
       if (d.lp && Math.hypot(e.clientX - d.lp.x, e.clientY - d.lp.y) > 7) { clearTimeout(d.lp.t); d.lp = null; }
       if (d.pan) { body().scrollTop = d.st + ((this.shY || 0) - d.shY) - (e.clientY - d.y0); body().scrollLeft = d.sl + ((this.shX || 0) - d.shX) - (e.clientX - d.x0); rect = null; return; }
+      if (d.attErase) {
+        const pt = pos(e), r = 16 / this.W, n0 = this.quiz ? this.quiz.att.length : 0;
+        if (this.quiz) this.quiz.att = this.quiz.att.filter(st => !st.p.some(q => Math.hypot(q[0] - pt[0], q[1] - pt[1]) < r));
+        if (this.quiz && this.quiz.att.length !== n0) this.redraw();
+        return;
+      }
+      if (d.att) {
+        const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+        (evs.length ? evs : [e]).forEach(ev => { const q = pos(ev); d.att.p.push([rnd4(q[0]), rnd4(q[1]), rnd4(q[2])]); });
+        if (!d.att.node) { const qm = this.quizHit(pos(e)); if (qm && qm.n) d.att.node = qm.id; }
+        if (!this.rafDraw) this.rafDraw = requestAnimationFrame(() => { this.rafDraw = 0; this.redraw(); });
+        return;
+      }
       if (d.textTap) return;
       if (d.branch) {
         d.cur = pos(e);
@@ -6277,6 +6519,7 @@ const Pad = {
       if (d.lp) { clearTimeout(d.lp.t); d.lp = null; }
       this.drawing = null;
       rect = null;
+      if (d.att || d.attErase) { this.redraw(); return; }
       if (d.hold) clearTimeout(d.hold);
       if (this.rafDraw) { cancelAnimationFrame(this.rafDraw); this.rafDraw = 0; }
       if (d.s) {
@@ -6414,7 +6657,9 @@ const Pad = {
       return;
     }
     if (a === 'newmap') { if (this.ted) this.ted.commit(); this.newMap(); return; }
-    if (a === 'quiz') { this.setQuiz(!this.quiz); return; }
+    if (a === 'quiz') { this.setQuiz(!(this.quiz && !this.quiz.build)); return; }
+    if (a === 'rebuild') { this.setQuiz(!(this.quiz && this.quiz.build), true); return; }
+    if (a === 'ocr') { this.transcribe(); return; }
     if (a === 'nodefit') {
       const on = !this.nodeFitOn();
       this.setPrefs({ nodeFit: on });
@@ -6664,8 +6909,8 @@ Pad.openModal = function openFullHandwritingModal({ notebookId, title = 'Scrivi 
               <button type="button" class="pad-b pad-map" data-pa="newmap" title="Una mappa nuova: un nodo centrale da cui far partire i rami">🗺 Nuova mappa</button>
               <button type="button" class="pad-b pad-map" data-pa="nodeink" aria-pressed="false" title="Come scrivi dentro i nodi: con la tastiera o a mano con la penna">⌨ Nei nodi: tastiera</button>
               <button type="button" class="pad-b pad-map" data-pa="nodefit" aria-pressed="true" title="Le caselle si adattano da sole alla scritta quando passi altrove">⊡ Caselle: si adattano</button>
-              <button type="button" class="pad-b pad-map" data-pa="quiz" aria-pressed="false" title="Ripassa la mappa: le scritte dei nodi e delle frecce si nascondono, un tocco le scopre">🙈 Ripassa la mappa</button>
-          <button type="button" class="pad-b pad-map" data-pa="quiz" aria-pressed="false" title="Ripassa la mappa: le scritte dei nodi e delle frecce si nascondono, un tocco le scopre">🙈 Ripassa la mappa</button>
+              <button type="button" class="pad-b pad-map" data-pa="quiz" aria-pressed="false" title="Ripassa la mappa: le scritte dei nodi e delle frecce si nascondono, un tocco le scopre">🙈 Ripassa la mappa</button><button type="button" class="pad-b pad-map" data-pa="rebuild" aria-pressed="false" title="Ricostruisci la mappa: restano solo i nodi vuoti e le frecce, riscrivi tu quello che ricordi e poi confronta">✍️ Ricostruisci</button><button type="button" class="pad-b pad-map" data-pa="ocr" title="Trasforma la scritta a mano dei nodi in testo (della mappa intera, o del nodo scelto con i suoi rami)">🔤 Trascrivi</button>
+          <button type="button" class="pad-b pad-map" data-pa="quiz" aria-pressed="false" title="Ripassa la mappa: le scritte dei nodi e delle frecce si nascondono, un tocco le scopre">🙈 Ripassa la mappa</button><button type="button" class="pad-b pad-map" data-pa="rebuild" aria-pressed="false" title="Ricostruisci la mappa: restano solo i nodi vuoti e le frecce, riscrivi tu quello che ricordi e poi confronta">✍️ Ricostruisci</button><button type="button" class="pad-b pad-map" data-pa="ocr" title="Trasforma la scritta a mano dei nodi in testo (della mappa intera, o del nodo scelto con i suoi rami)">🔤 Trascrivi</button>
               <span class="pad-shint">Tocca un nodo: attorno compaiono i ＋. Tocca un ＋ per un ramo da quel lato, oppure trascinalo dove vuoi o sopra un altro nodo per collegarli. La presa ✥ sposta il nodo con i suoi rami.</span>
             </div>
             <span class="pad-pn" hidden></span>
@@ -7257,7 +7502,7 @@ const HELP = {
   diary: { t: 'Diario di tirocinio', b: `Una pagina per ogni giornata: data, reparto, tutor e le <b>procedure</b> (eseguite, assistite, osservate, quante volte). Scrivi casi e cose imparate sotto i titoli pronti. La scheda <b>Procedure</b> fa il totale, con i reparti e l’ultima volta.` },
   examq: { t: 'Domande d’esame', b: `La banca delle domande uscite agli esami. Ogni domanda ha materia, argomenti collegati, risposta o traccia, e le volte in cui è uscita (docente, anno, data, fonte): quando esce di nuovo si somma, così l’elenco “Le più frequenti” ti dice cosa chiedono di più.<br><br><b>Importa da Excel</b>: un foglio .xlsx (anche scaricato da Google Fogli) o un CSV, una domanda per riga. Scegli quali colonne sono domanda, risposta, materia, argomento, docente, anno, data, fonte e tag; “Scarica il modello” ti dà un foglio già pronto. Le domande uguali si sommano e gli argomenti si collegano da soli quando il titolo di una sezione compare nella domanda.<br><br><b>Allenati</b> sulle domande filtrate: le più frequenti, quelle di un docente o di un anno, quelle che sbagli. In ogni sezione, in fondo a Leggi, trovi le domande uscite su quell’argomento.` },
   splitView: { t: 'Affianca', b: `Apre di fianco una <b>sezione</b>, un <b>PDF</b> o una <b>mappa</b>, mentre nella pagina principale resta quello che stai guardando.<br><br>Il PDF ha il lettore completo (evidenziatori, penna, segnalibri, figure). Una sezione ha <b>✎ Scrivi</b> per scriverci gli appunti lì; una mappa si crea e modifica nel pannello, e dal PDF ci mandi il testo con <b>Alla mappa</b>. Da <b>Cambia</b> puoi anche creare una <b>nuova sezione</b>.<br><br>Sulla barretta tra le due finestre: <b>⇆ Scambia</b> le porta dall’altra parte, la <b>maniglia</b> le allarga, l’altro pulsante le mette <b>una sopra l’altra</b> o <b>una accanto all’altra</b>. <b>Apri qui</b> porta il contenuto nella pagina principale.` },
-  pad: { t: 'Blocco note', b: `Un foglio per scrivere a mano mentre ripeti, accanto a qualunque pagina: a destra sul computer, in basso sul telefono. Trascina il bordo per allargarlo o stringerlo; il pulsante con i quattro angoli lo mette a tutto schermo.<br><br>Ogni sezione ha il suo blocco, con più pagine (＋); le altre pagine dell’app condividono un blocco per tipo. Resta su questo dispositivo.<br><br><b>Penna</b>, <b>gomma</b> (passa sui tratti da togliere), <b>mano</b> per scorrere, colori e spessori. Quando scrivi con la penna il palmo non lascia segni e con le dita scorri il foglio; <b>✍︎ Solo penna</b> lo attiva da subito.<br><br><b>Gomma della penna</b>: tieni premuto il pulsante laterale (S Pen) o gira la penna dalla parte della gomma (Staedtler Noris digital, Wacom, Surface). <b>Tocco con due dita</b>: annulla l’ultimo tratto (comodo con Apple Pencil, che non ha la gomma).<br><br><b>Zoom</b>: allarga due dita (spostandole scorri il foglio), oppure − / % / + tra gli strumenti, o Ctrl+rotellina. <b>Evidenziatore</b> trasparente; <b>tieni ferma la penna</b> alla fine di un tratto per farlo diventare una linea dritta; <b>Ripeti</b> accanto ad Annulla. Tocca due volte la gomma per passare da “per tratto” a “per area”. Con il <b>lazo</b>: trascina, ridimensiona dal quadratino nell’angolo, tocca un colore o uno spessore per cambiarli, Duplica.<br><br><b>Collegamenti</b>: una linea dritta da un nodo a un altro (con le forme, o anche con la penna) li collega, anche se finisce appena fuori dalla casella; quando si aggancia, i nodi si illuminano. Scegliendo un nodo vedi illuminati i rami collegati a lui: sono quelli che si spostano con lui e che Riordina mette in ordine. Un cerchietto arancione su una linea vuol dire che quell’estremità non è agganciata. Riordina aggancia da solo le linee che toccano i nodi.<br><b>Caselle della misura giusta</b>: quando finisci di scrivere in una casella e passi altrove, si stringe o si allarga attorno alla scritta (si toglie con “⊡ Caselle: fisse”). Con una casella scelta, <b>⊡ Adatta</b> lo fa subito, anche per tutti i suoi rami. Il quadratino nell’angolo cambia solo la casella, non la scritta: trascinandolo in orizzontale cambi solo la larghezza, in verticale solo l’altezza.<br><b>Scegliere un riquadro mentre scrivi</b>: tieni ferma la penna (o il dito) mezzo secondo sul riquadro; compaiono i ＋, la barra e i colori, senza cambiare strumento. Scrivendo altrove torni a scrivere.<br><b>Mappe</b>: con lo strumento Forme, <b>🗺 Nuova mappa</b> mette un nodo centrale (anche da ＋ → Mappa). Tocca un nodo: attorno compaiono quattro <b>＋</b>; toccane uno per un ramo da quel lato, oppure <b>trascinalo</b> dove vuoi il nodo nuovo, o <b>sopra un altro nodo</b> per collegarli. La presa <b>✥</b> (o trascinare il nodo) lo sposta <b>con tutti i suoi rami</b>. <b>⇶ Riordina</b> mette in colonna i rami di un nodo. Ogni ramo che parte dal nodo centrale ha il suo colore. Eliminando un nodo se ne vanno anche le sue frecce.<br><b>Scrivere nei nodi</b>: con <b>⌨ tastiera</b> tocca due volte un nodo; mentre scrivi, <b>Invio</b> fa un ramo fratello, <b>Tab</b> un sotto-ramo, Maiusc+Invio va a capo. Con <b>✎ a mano</b> scrivi con la penna dentro il nodo (resti nello strumento Forme) e il nodo si allarga se serve; un tocco su un altro nodo lo sceglie.<br><b>Scritte sulle frecce</b> (es. il neurotrasmettitore): tocca la freccia e poi <b>Aa Scritta</b>, oppure con lo strumento Testo tocca la freccia; con “a mano”, dopo aver scelto la freccia scrivi lì vicino con la penna. La scritta resta attaccata e segue la freccia quando sposti i nodi. Per una scritta fatta prima: col <b>lazo</b> prendi la freccia e la scritta, poi <b>🔗 Attacca alla freccia</b>.<br><b>Frecce eccitatorie e inibitorie</b>: tocca una freccia e scegli <b>＋</b> (verde, eccitatoria) o <b>⊣</b> (rossa, inibitoria, punta piatta); <b>⇄</b> inverte il verso. Ritoccando lo stesso pulsante torna normale.<br><b>🙈 Ripassa la mappa</b> (nella riga delle forme): le scritte dei nodi (tranne quello centrale) e delle frecce si coprono con un <b>?</b>; un tocco le scopre, un altro le ricopre. “Scopri tutto”, “Nascondi tutto”, “Fine”.<br><b>📄 Alla sezione</b>: scegli col lazo una parte (o tocca il nodo centrale: va con tutti i suoi rami) e mettila nella sezione già ritagliata, senza il resto del foglio. Anche da Salva → “solo una parte”.<br><b>Allineamento</b>: spostando un nodo si aggancia da solo alla colonna o alla riga dei vicini (compare una linea tratteggiata).<br><b>Forme e frecce</b>: rettangoli, ellissi, rombi, linee e frecce; trascinando disegni la misura che vuoi. Una freccia che parte o arriva dentro un nodo si aggancia e lo segue. Toccando il foglio vuoto con un nodo scelto, togli solo la scelta. Spostando un nodo si sposta anche quello che c’è scritto dentro, a mano o con la tastiera. Disegnando a mano una forma chiusa e tenendo ferma la penna alla fine, diventa una forma pulita.<br><br><b>Testo</b>: tocca il foglio e scrivi con la tastiera.<br><br><b>Tela infinita</b>: da ＋ (nuova pagina) scegli la tela infinita, che si allarga in ogni direzione mentre scorri; ⤢ la mostra tutta. Lo zoom arriva fino al 25%.<br><br><b>Accanto o sotto</b>: il pulsante con il riquadro diviso, in alto, sposta il blocco note accanto alla pagina (divisione verticale) o sotto. Trascini il bordo per allargarlo o alzarlo. Nel lettore PDF lo apri con ✎ Blocco note.` },
+  pad: { t: 'Blocco note', b: `Un foglio per scrivere a mano mentre ripeti, accanto a qualunque pagina: a destra sul computer, in basso sul telefono. Trascina il bordo per allargarlo o stringerlo; il pulsante con i quattro angoli lo mette a tutto schermo.<br><br>Ogni sezione ha il suo blocco, con più pagine (＋); le altre pagine dell’app condividono un blocco per tipo. Resta su questo dispositivo.<br><br><b>Penna</b>, <b>gomma</b> (passa sui tratti da togliere), <b>mano</b> per scorrere, colori e spessori. Quando scrivi con la penna il palmo non lascia segni e con le dita scorri il foglio; <b>✍︎ Solo penna</b> lo attiva da subito.<br><br><b>Gomma della penna</b>: tieni premuto il pulsante laterale (S Pen) o gira la penna dalla parte della gomma (Staedtler Noris digital, Wacom, Surface). <b>Tocco con due dita</b>: annulla l’ultimo tratto (comodo con Apple Pencil, che non ha la gomma).<br><br><b>Zoom</b>: allarga due dita (spostandole scorri il foglio), oppure − / % / + tra gli strumenti, o Ctrl+rotellina. <b>Evidenziatore</b> trasparente; <b>tieni ferma la penna</b> alla fine di un tratto per farlo diventare una linea dritta; <b>Ripeti</b> accanto ad Annulla. Tocca due volte la gomma per passare da “per tratto” a “per area”. Con il <b>lazo</b>: trascina, ridimensiona dal quadratino nell’angolo, tocca un colore o uno spessore per cambiarli, Duplica.<br><br><b>Collegamenti</b>: una linea dritta da un nodo a un altro (con le forme, o anche con la penna) li collega, anche se finisce appena fuori dalla casella; quando si aggancia, i nodi si illuminano. Scegliendo un nodo vedi illuminati i rami collegati a lui: sono quelli che si spostano con lui e che Riordina mette in ordine. Un cerchietto arancione su una linea vuol dire che quell’estremità non è agganciata. Riordina aggancia da solo le linee che toccano i nodi.<br><b>Caselle della misura giusta</b>: quando finisci di scrivere in una casella e passi altrove, si stringe o si allarga attorno alla scritta (si toglie con “⊡ Caselle: fisse”). Con una casella scelta, <b>⊡ Adatta</b> lo fa subito, anche per tutti i suoi rami. Il quadratino nell’angolo cambia solo la casella, non la scritta: trascinandolo in orizzontale cambi solo la larghezza, in verticale solo l’altezza.<br><b>Scegliere un riquadro mentre scrivi</b>: tieni ferma la penna (o il dito) mezzo secondo sul riquadro; compaiono i ＋, la barra e i colori, senza cambiare strumento. Scrivendo altrove torni a scrivere.<br><b>Mappe</b>: con lo strumento Forme, <b>🗺 Nuova mappa</b> mette un nodo centrale (anche da ＋ → Mappa). Tocca un nodo: attorno compaiono quattro <b>＋</b>; toccane uno per un ramo da quel lato, oppure <b>trascinalo</b> dove vuoi il nodo nuovo, o <b>sopra un altro nodo</b> per collegarli. La presa <b>✥</b> (o trascinare il nodo) lo sposta <b>con tutti i suoi rami</b>. <b>⇶ Riordina</b> mette in colonna i rami di un nodo. Ogni ramo che parte dal nodo centrale ha il suo colore. Eliminando un nodo se ne vanno anche le sue frecce.<br><b>Scrivere nei nodi</b>: con <b>⌨ tastiera</b> tocca due volte un nodo; mentre scrivi, <b>Invio</b> fa un ramo fratello, <b>Tab</b> un sotto-ramo, Maiusc+Invio va a capo. Con <b>✎ a mano</b> scrivi con la penna dentro il nodo (resti nello strumento Forme) e il nodo si allarga se serve; un tocco su un altro nodo lo sceglie.<br><b>Scritte sulle frecce</b> (es. il neurotrasmettitore): tocca la freccia e poi <b>Aa Scritta</b>, oppure con lo strumento Testo tocca la freccia; con “a mano”, dopo aver scelto la freccia scrivi lì vicino con la penna. La scritta resta attaccata e segue la freccia quando sposti i nodi. Per una scritta fatta prima: col <b>lazo</b> prendi la freccia e la scritta, poi <b>🔗 Attacca alla freccia</b>.<br><b>Frecce eccitatorie e inibitorie</b>: tocca una freccia e scegli <b>＋</b> (verde, eccitatoria) o <b>⊣</b> (rossa, inibitoria, punta piatta); <b>⇄</b> inverte il verso. Ritoccando lo stesso pulsante torna normale.<br><b>🙈 Ripassa la mappa</b> (nella riga delle forme): le scritte dei nodi (tranne quello centrale) e delle frecce si coprono con un <b>?</b>; un tocco le scopre, un altro le ricopre. “Scopri tutto”, “Nascondi tutto”, “Fine”.<br><b>🔤 Trascrivi</b>: l’AI legge la scritta a mano dei nodi e delle frecce (di tutta la mappa, o del nodo scelto con i suoi rami) e te la mostra come elenco annidato, da correggere, copiare o mettere in fondo alla sezione aperta.<br><b>✍️ Ricostruisci</b> (accanto): restano solo il nodo centrale, i nodi vuoti e le frecce; riscrivi a mano quello che ricordi in ogni nodo, poi <b>Confronta</b>: compare l’originale con il tuo tentativo sbiadito sotto, e un tocco su un nodo mostra solo il tuo. I tentativi non restano nel foglio; <b>Riprova</b> ricomincia.<br><b>📄 Alla sezione</b>: scegli col lazo una parte (o tocca il nodo centrale: va con tutti i suoi rami) e mettila nella sezione già ritagliata, senza il resto del foglio. Anche da Salva → “solo una parte”.<br><b>Allineamento</b>: spostando un nodo si aggancia da solo alla colonna o alla riga dei vicini (compare una linea tratteggiata).<br><b>Forme e frecce</b>: rettangoli, ellissi, rombi, linee e frecce; trascinando disegni la misura che vuoi. Una freccia che parte o arriva dentro un nodo si aggancia e lo segue. Toccando il foglio vuoto con un nodo scelto, togli solo la scelta. Spostando un nodo si sposta anche quello che c’è scritto dentro, a mano o con la tastiera. Disegnando a mano una forma chiusa e tenendo ferma la penna alla fine, diventa una forma pulita.<br><br><b>Testo</b>: tocca il foglio e scrivi con la tastiera.<br><br><b>Tela infinita</b>: da ＋ (nuova pagina) scegli la tela infinita, che si allarga in ogni direzione mentre scorri; ⤢ la mostra tutta. Lo zoom arriva fino al 25%.<br><br><b>Accanto o sotto</b>: il pulsante con il riquadro diviso, in alto, sposta il blocco note accanto alla pagina (divisione verticale) o sotto. Trascini il bordo per allargarlo o alzarlo. Nel lettore PDF lo apri con ✎ Blocco note.` },
   semei: { t: 'Semeiotica', b: `Una scheda per ogni <b>manovra</b>, <b>segno</b> o <b>punto di repere</b>, divise tra semeiotica <b>clinica</b> e <b>chirurgica</b> e per distretto (che scegli tu, per esempio Addome o Torace).<br><br>Ogni scheda è una sezione: descrivi i passaggi, aggiungi foto con <b>＋ Foto</b> (poi puoi farne etichette da rimettere al posto giusto o un’image occlusion) e video nella scheda Video.<br><br><b>Esercitati</b> apre una scheda a caso tra quelle filtrate in modalità Orale: descrivi la manovra a voce e confronta.` },
   labRef: { t: 'Leggi un referto', b: `Scrivi esame e valore (anche la sigla): l’app usa i range delle tue schede e segna in giallo i valori bassi o alti e in rosso quelli critici. Indica il sesso per i range diversi.<br><br>È un esercizio di lettura: in un referto vero vale sempre il range stampato dal laboratorio.` },
   labCalc: { t: 'Calcoli di laboratorio', b: `Gap anionico (anche corretto per l’albumina), calcio corretto, eGFR con la CKD-EPI 2021, LDL di Friedewald, osmolalità calcolata e gap osmolare, sodio corretto per la glicemia. Sotto ogni calcolo c’è la formula.<br><br>Le unità sono quelle convenzionali (mg/dL, mEq/L) dei referti italiani.` },

@@ -430,6 +430,7 @@ function viewNotebook(id, folderId = '') {
       { key: 'print', label: 'Stampa o salva in PDF' },
       { key: 'graph', label: 'Mappa dei collegamenti (sezioni, lezioni, domande d’esame)' },
       ...(secs.length >= 2 ? [{ key: 'merge', label: '🔀 Unisci più sezioni (con AI o manuale)' }] : []),
+      { key: 'dups', label: '🔍 Trova i doppioni' },
       ...(archivedSecsOf(nb.id).length ? [{ key: 'archive', label: `🗄 Archivio (${archivedSecsOf(nb.id).length} ${archivedSecsOf(nb.id).length === 1 ? 'sezione' : 'sezioni'})` }] : []),
       { key: 'compare', label: 'Tabella di confronto tra sezioni' },
       { key: 'ask', label: 'Chiedi alle fonti di questo notebook' },
@@ -442,6 +443,7 @@ function viewNotebook(id, folderId = '') {
     if (choice === 'graph') go(`#/graph/${nb.id}`);
     if (choice === 'merge') mergeSectionsFlow({ nb });
     if (choice === 'archive') go(`#/archivio/${nb.id}`);
+    if (choice === 'dups') go(`#/doppioni/${nb.id}`);
     if (choice === 'compare') compareFlow(nb);
     if (choice === 'ask') go(`#/ask/${nb.id}`);
     if (choice === 'formato') go(`#/formato/${nb.id}`);
@@ -1520,6 +1522,7 @@ function viewSection(id, mode) {
         <a class="btn sm" href="#/pdfs/${sec.id}">PDF${pdfsOf(sec.id).length + pdfRefsOf(sec).length ? ` (${pdfsOf(sec.id).length + pdfRefsOf(sec).length})` : ''}</a>
         ${clipsForSec(sec).length ? `<a class="btn sm" href="#/raccolta/sec/${sec.id}" title="Dalla Raccolta: elementi con un tag uguale al titolo o ai tag della sezione">📌 Raccolta (${clipsForSec(sec).length})</a>` : ''}
         <a class="btn sm" href="#/split" title="Apri di fianco un’altra sezione o un PDF">⇆ Affianca</a>
+        <a class="btn sm" href="#/versioni/${sec.id}" title="Com’era prima delle modifiche importanti: confronta, ripristina tutto o solo un paragrafo">🕘 Versioni</a>
         ${sec.md.trim() ? `<a class="btn sm" href="#/print/sec/${sec.id}" title="Stampa la sezione o salvala in PDF">Stampa</a>` : ''}
         ${sec.md.trim().length > 150 ? `<a class="btn sm" href="#/viva/sec/${sec.id}" title="Il professore (l’AI) ti interroga su questa sezione">Interrogami</a>` : ''}
         ${sec.md.trim() ? `<a class="btn sm" href="#/presenta/sec/${sec.id}" title="La sezione come diapositive, un titolo alla volta: i punti compaiono uno per volta, oppure “Spiega prima” per allenare l’orale">▶ Presenta</a>` : ''}
@@ -4149,14 +4152,16 @@ function viewArchive(nbId) {
 }
 
 // Flusso completo per unire 2 o più sezioni (AI merge, schema o accoda manuale)
-function mergeSectionsFlow({ nb, folder = null, primarySec = null } = {}) {
+function mergeSectionsFlow({ nb, folder = null, primarySec = null, preselect = [] } = {}) {
   if (!nb) return;
-  const allSecs = secsOf(nb.id).sort((a, b) => a.title.localeCompare(b.title, 'it'));
+  // v4.86: da 🔍 Trova i doppioni arrivano già scelte (anche di altre materie)
+  const extraSecs = preselect.filter(x => x && !x.archived && x.notebookId !== nb.id);
+  const allSecs = [...secsOf(nb.id), ...extraSecs].sort((a, b) => a.title.localeCompare(b.title, 'it'));
   if (allSecs.length < 2) { toast('Servono almeno due sezioni in questo notebook per unirle'); return; }
   const folderTree = folder ? groupTreeIds(nb, folder) : null;
   let scopeOnlyFolder = !!folderTree && allSecs.filter(s => folderTree.has(s.groupId)).length >= 2;
 
-  const picked = new Set(primarySec ? [primarySec.id] : []);
+  const picked = new Set([...(primarySec ? [primarySec.id] : []), ...preselect.filter(x => x && !x.archived).map(x => x.id)]);
   let destId = primarySec ? primarySec.id : '';
   let mergeMode = AI.ready() ? 'merge' : 'manual';
   let schemaId = '';
@@ -4203,7 +4208,7 @@ function mergeSectionsFlow({ nb, folder = null, primarySec = null } = {}) {
       <p class="sheet-sub">${esc(nb.name)}${folder ? ` › ${esc(folder.name)}` : ''}: seleziona 2 o più sezioni da fondere in un’unica sezione ordinata, trasferendo anche flashcard, domande, mappe, PDF e appunti a mano.</p>
       ${dupPairs.length ? `
         <div class="mg-dups">
-          <span class="lbl">Possibili sezioni doppie rilevate (tocca per selezionarle):</span>
+          <span class="lbl">Possibili sezioni doppie dal titolo (tocca per selezionarle) · <button type="button" class="link-btn" data-mgfind>🔍 cerca anche nel contenuto</button>:</span>
           <div class="tag-cloud">${dupPairs.map((p, i) => `<button type="button" class="tag" data-mgdup="${i}">${esc(p.a.title)} ↔ ${esc(p.b.title)}</button>`).join('')}</div>
         </div>` : ''}
       <div class="mg-bar">
@@ -4329,6 +4334,7 @@ function mergeSectionsFlow({ nb, folder = null, primarySec = null } = {}) {
     bindFate(sh.el, 'mgFate1');
 
     sh.el.addEventListener('click', async e => {
+      if (e.target.closest('[data-mgfind]')) { done = true; ctl.abort(); sh.close(); go(`#/doppioni/${nb.id}`); return; }
       const dup = e.target.closest('[data-mgdup]');
       if (dup) {
         const p = dupPairs[+dup.dataset.mgdup];
@@ -4526,6 +4532,7 @@ function mergeSectionsFlow({ nb, folder = null, primarySec = null } = {}) {
         } else {
           target.title = finalTitle;
           target.md = curMd;
+          target._why = `Prima dell’unione con ${ordered.length - 1 === 1 ? 'un’altra sezione' : `${ordered.length - 1} sezioni`}`;
         }
         const secToMerge = primary ? ordered.slice(1) : ordered;
         const deleteSecondaries = secFate === 'delete';
@@ -18799,5 +18806,558 @@ function setupFirstPassControls(sec, body, notesEl) {
   if (startBtn) startBtn.addEventListener('click', launchFirstPass);
   if (ptBtn) ptBtn.addEventListener('click', () => {
     openPreTest(sec, { onRadarSaved: syncPretestBtn, onStartFirstPass: launchFirstPass });
+  });
+}
+
+/* =====================================================================
+   v4.86: 🔍 Trova i doppioni
+   Confronta il CONTENUTO delle sezioni (non solo i titoli), tutto sul
+   dispositivo, senza AI:
+   - passaggi uguali o quasi (testo copiato da una sezione all’altra);
+   - stesso argomento scritto con parole diverse (fonti diverse): parole
+     caratteristiche in comune, pesate per quanto sono rare;
+   - titoli simili.
+   Le sezioni doppie si raggruppano e si uniscono con 🔀 Unisci (le
+   originali vanno in 🗄 Archivio). In più: le ripetizioni DENTRO una
+   stessa sezione (spesso dopo un “accoda”).
+   ===================================================================== */
+const DUP_STOP = new Set(('il lo la i gli le un uno una di a da in con su per tra fra e ed o od ma se che non come anche piu più meno molto poco del dello della dei degli delle al allo alla ai agli alle dal dallo dalla dai dagli dalle nel nello nella nei negli nelle sul sullo sulla sui sugli sulle col coi è e\' sono era essere ha hanno ad questo questa questi queste quello quella quelli quelle cui quale quali dove quando mentre poi già gia cioe cioè ovvero oppure sia ne ci si vi mi ti suo sua suoi sue loro esso essa essi esse può puo possono viene vengono tipo tipi altro altra altri altre ogni tutto tutti tutte stesso stessa due tre parte caso casi via vie fig figura tab tabella the and of to with from for are is').split(' '));
+const dupStem = w => (w.length > 7 ? w.slice(0, 7) : w);
+function dupPlain(md) {
+  return foldAccents(aiText(stripCloze(String(md || '')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/<[^>]+>/g, ' ')))).toLowerCase();
+}
+const dupWords = txt => txt.match(/[a-z0-9]+/g) || [];
+const dupTitleStems = t => new Set(dupWords(foldAccents(String(t || '').replace(/^\[unita\]\s*/i, '')).toLowerCase()).filter(w => w.length >= 3 && !DUP_STOP.has(w)).map(dupStem));
+// frasi (o righe di elenco) di almeno 5 parole, per mostrare i passaggi in comune
+function dupSentences(md) {
+  return String(md || '').split(/\n+|(?<=[.;:!?])\s+/).map(raw => {
+    const clean = raw.replace(/^\s*(?:[-*+>]|\d+[.)]|#{1,6}|\|)\s*/, '').replace(/\*\*|__|==|~~|`/g, '').trim();
+    const w = dupWords(dupPlain(clean));
+    return { raw: clean, w };
+  }).filter(x => x.w.length >= 5);
+}
+const dupShingles = (w, k = 5) => { const out = new Set(); for (let i = 0; i + k <= w.length; i++) out.add(w.slice(i, i + k).join(' ')); return out; };
+
+async function dupAnalyze(secs, { onProgress = () => {}, crossNb = true } = {}) {
+  const N = secs.length;
+  const info = [];
+  const df = new Map();
+  for (let i = 0; i < N; i++) {
+    const s = secs[i];
+    const words = dupWords(dupPlain(s.md));
+    const stems = words.filter(w => w.length >= 3 && !DUP_STOP.has(w) && !/^\d+$/.test(w)).map(dupStem);
+    const tf = new Map();
+    stems.forEach(t => tf.set(t, (tf.get(t) || 0) + 1));
+    for (let j = 0; j + 1 < stems.length; j++) { const bg = `${stems[j]}_${stems[j + 1]}`; tf.set(bg, (tf.get(bg) || 0) + 0.7); }
+    tf.forEach((v, t) => df.set(t, (df.get(t) || 0) + 1));
+    info.push({ s, words, tf, title: dupTitleStems(s.title), nWords: words.length });
+    if (i % 40 === 39) { onProgress(0.35 * (i / N)); await new Promise(r => setTimeout(r)); }
+  }
+  // vettori pesati (tf-idf) e parole caratteristiche di ogni sezione
+  const idf = t => Math.log((N + 1) / ((df.get(t) || 0) + 1)) + 1;
+  info.forEach(x => {
+    const vec = new Map();
+    let norm = 0;
+    x.tf.forEach((v, t) => { if ((df.get(t) || 0) > Math.max(3, N * 0.35)) return; const w = (1 + Math.log(v)) * idf(t); vec.set(t, w); norm += w * w; });
+    norm = Math.sqrt(norm) || 1;
+    vec.forEach((w, t) => vec.set(t, w / norm));
+    x.vec = vec;
+    x.top = [...vec.entries()].sort((a, b) => b[1] - a[1]).slice(0, 30).map(e => e[0]);
+  });
+  // candidati: coppie con molte parole caratteristiche in comune o con il titolo simile
+  const inv = new Map();
+  info.forEach((x, i) => { x.top.forEach(t => { if (!inv.has(t)) inv.set(t, []); inv.get(t).push(i); }); x.title.forEach(t => { const k = `T:${t}`; if (!inv.has(k)) inv.set(k, []); inv.get(k).push(i); }); });
+  const cand = new Map();
+  inv.forEach((list, t) => {
+    if (list.length > 60) return; // parola troppo comune: non dice niente
+    const wt = t.startsWith('T:') ? 2 : 1;
+    for (let a = 0; a < list.length; a++) for (let b = a + 1; b < list.length; b++) {
+      const k = list[a] * 100000 + list[b];
+      cand.set(k, (cand.get(k) || 0) + wt);
+    }
+  });
+  const pairs = [];
+  let done = 0;
+  const total = cand.size || 1;
+  for (const [k, hits] of cand) {
+    done++;
+    if (done % 400 === 0) { onProgress(0.35 + 0.6 * (done / total)); await new Promise(r => setTimeout(r)); }
+    if (hits < 3) continue;
+    const A = info[Math.floor(k / 100000)], B = info[k % 100000];
+    if (!crossNb && A.s.notebookId !== B.s.notebookId) continue;
+    if ((A.s.notDup || []).includes(B.s.id) || (B.s.notDup || []).includes(A.s.id)) continue;
+    if (A.nWords < 8 || B.nWords < 8) continue;
+    let cos = 0;
+    const [sm, lg] = A.vec.size < B.vec.size ? [A.vec, B.vec] : [B.vec, A.vec];
+    sm.forEach((w, t) => { const v = lg.get(t); if (v) cos += w * v; });
+    let tInter = 0;
+    A.title.forEach(t => { if (B.title.has(t)) tInter++; });
+    const tSim = A.title.size && B.title.size ? tInter / Math.min(A.title.size, B.title.size) : 0;
+    if (cos < 0.18 && tSim < 0.6) continue;
+    // passaggi uguali: quanta parte della sezione più corta si ritrova nell’altra
+    const shA = A.sh || (A.sh = dupShingles(A.words)), shB = B.sh || (B.sh = dupShingles(B.words));
+    let inter = 0;
+    const [s1, s2] = shA.size < shB.size ? [shA, shB] : [shB, shA];
+    s1.forEach(x => { if (s2.has(x)) inter++; });
+    const pass = s1.size ? inter / s1.size : 0;
+    const score = Math.min(1, Math.max(pass, cos * 1.1 + 0.2 * tSim, tSim >= 0.99 && cos >= 0.25 ? 0.62 : 0));
+    pairs.push({ a: A.s, b: B.s, cos, tSim, pass, score });
+  }
+  onProgress(1);
+  return pairs.sort((x, y) => y.score - x.score);
+}
+// gruppi: sezioni collegate da coppie sopra la soglia (una sezione sta in un solo gruppo)
+function dupGroups(pairs, thr) {
+  const parent = new Map();
+  const find = x => { while (parent.get(x) !== x) { parent.set(x, parent.get(parent.get(x))); x = parent.get(x); } return x; };
+  const add = x => { if (!parent.has(x)) parent.set(x, x); };
+  const strong = pairs.filter(p => p.score >= thr);
+  const size = new Map();
+  strong.forEach(p => {
+    add(p.a.id); add(p.b.id);
+    const ra = find(p.a.id), rb = find(p.b.id);
+    if (ra === rb) return;
+    // gruppi piccoli e chiari: al massimo 6 sezioni
+    const sa = size.get(ra) || 1, sb = size.get(rb) || 1;
+    if (sa + sb > 6) return;
+    parent.set(rb, ra); size.set(ra, sa + sb);
+  });
+  const groups = new Map();
+  strong.forEach(p => {
+    const r = find(p.a.id);
+    if (r !== find(p.b.id)) return;
+    if (!groups.has(r)) groups.set(r, { pairs: [], ids: new Set() });
+    const g = groups.get(r);
+    g.pairs.push(p); g.ids.add(p.a.id); g.ids.add(p.b.id);
+  });
+  return [...groups.values()].map(g => {
+    const secs = [...g.ids].map(secById).filter(Boolean);
+    const best = g.pairs.reduce((m, p) => Math.max(m, p.score), 0);
+    return { secs, pairs: g.pairs.sort((x, y) => y.score - x.score), best };
+  }).filter(g => g.secs.length >= 2).sort((x, y) => y.best - x.best);
+}
+// i passaggi della sezione A che si ritrovano (quasi uguali) in B
+function dupSharedPassages(a, b, max = 5) {
+  const sb = dupSentences(b.md);
+  const idx = new Map();
+  sb.forEach((x, i) => dupShingles(x.w, 3).forEach(g => { if (!idx.has(g)) idx.set(g, new Set()); idx.get(g).add(i); }));
+  const out = [];
+  const seen = new Set();
+  for (const x of dupSentences(a.md)) {
+    const gs = dupShingles(x.w, 3);
+    if (!gs.size) continue;
+    const cnt = new Map();
+    gs.forEach(g => (idx.get(g) || []).forEach(i => cnt.set(i, (cnt.get(i) || 0) + 1)));
+    let bestI = -1, best = 0;
+    cnt.forEach((c, i) => { if (c > best) { best = c; bestI = i; } });
+    if (bestI >= 0 && best / gs.size >= 0.6) {
+      const key = x.w.join(' ');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ a: x.raw, b: sb[bestI].raw, same: best / gs.size >= 0.95 });
+      if (out.length >= max) break;
+    }
+  }
+  return out;
+}
+// ripetizioni dentro una stessa sezione: righe o frasi (≥ 6 parole) che compaiono due volte
+function dupInternal(sec) {
+  const lines = String(sec.md || '').split('\n');
+  const items = [];
+  let fence = false;
+  lines.forEach((raw, li) => {
+    if (/^\s*```/.test(raw)) { fence = !fence; return; }
+    if (fence || /^\s*\|/.test(raw) || /^\s*#{1,6}\s/.test(raw) || /!\[[^\]]*\]\(img:/.test(raw)) return;
+    const w = dupWords(dupPlain(raw.replace(/^\s*(?:[-*+>]|\d+[.)])\s*/, '')));
+    if (w.length >= 6) items.push({ li, raw: raw.trim(), w, key: w.join(' ') });
+  });
+  const groups = [];
+  const used = new Set();
+  const byKey = new Map();
+  items.forEach(x => { if (!byKey.has(x.key)) byKey.set(x.key, []); byKey.get(x.key).push(x); });
+  byKey.forEach(list => { if (list.length > 1) { groups.push({ exact: true, items: list }); list.forEach(x => used.add(x)); } });
+  // quasi uguali: tante sequenze di 4 parole in comune
+  const idx = new Map();
+  const rest = items.filter(x => !used.has(x) && x.w.length >= 8);
+  rest.forEach((x, i) => { x.g = dupShingles(x.w, 4); x.g.forEach(g => { if (!idx.has(g)) idx.set(g, []); idx.get(g).push(i); }); });
+  rest.forEach((x, i) => {
+    if (used.has(x)) return;
+    const cnt = new Map();
+    x.g.forEach(g => (idx.get(g) || []).forEach(j => { if (j > i) cnt.set(j, (cnt.get(j) || 0) + 1); }));
+    const sim = [];
+    cnt.forEach((c, j) => { const y = rest[j]; if (!used.has(y) && c / Math.min(x.g.size, y.g.size) >= 0.75) sim.push(y); });
+    if (sim.length) { groups.push({ exact: false, items: [x, ...sim] }); used.add(x); sim.forEach(y => used.add(y)); }
+  });
+  return groups.sort((a, b) => a.items[0].li - b.items[0].li);
+}
+// toglie le righe ripetute identiche (tiene la prima)
+function dupRemoveExact(md) {
+  const lines = String(md || '').split('\n');
+  const seen = new Set();
+  let fence = false, removed = 0;
+  const out = lines.filter(raw => {
+    if (/^\s*```/.test(raw)) { fence = !fence; return true; }
+    if (fence || /^\s*\|/.test(raw) || /^\s*#{1,6}\s/.test(raw) || /!\[[^\]]*\]\(img:/.test(raw)) return true;
+    const w = dupWords(dupPlain(raw.replace(/^\s*(?:[-*+>]|\d+[.)])\s*/, '')));
+    if (w.length < 6) return true;
+    const k = w.join(' ');
+    if (seen.has(k)) { removed++; return false; }
+    seen.add(k);
+    return true;
+  });
+  return { md: out.join('\n').replace(/\n{3,}/g, '\n\n'), removed };
+}
+
+const dupState = { nb: '', level: 'mid', cross: true, tab: 'secs', res: null, key: '' };
+const DUP_LEVELS = { high: 0.33, mid: 0.45, low: 0.62 };
+function viewDuplicates(nbParam = '') {
+  if (nbParam && nbById(nbParam)) dupState.nb = nbParam;
+  if (nbParam === 'tutti') dupState.nb = '';
+  const nbs = state.notebooks.filter(n => !n.kind).sort((a, b) => a.name.localeCompare(b.name, 'it'));
+  const where = s => [nbById(s.notebookId)?.name, groupPathText(s)].filter(Boolean).join(' › ');
+  const words = md => dupWords(dupPlain(md)).length;
+  setView(`
+    <header class="page-head">
+      <div>
+        <h1>🔍 Trova i doppioni</h1>
+        <p class="lede">Confronta il <b>contenuto</b> delle sezioni, non solo i titoli: passaggi uguali, stesso argomento scritto con parole diverse (fonti diverse), titoli simili. Poi le unisci con 🔀 Unisci; le originali vanno in 🗄 Archivio.</p>
+      </div>
+    </header>
+    <div class="dup-bar">
+      <select class="input" id="dupNb" aria-label="Dove cercare">
+        <option value="">Tutte le materie</option>
+        ${nbs.map(n => `<option value="${n.id}" ${dupState.nb === n.id ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}
+      </select>
+      <div class="seg sm" role="radiogroup" aria-label="Quanto cercare">
+        ${[['high', 'Tutti i sospetti'], ['mid', 'Equilibrato'], ['low', 'Solo i sicuri']].map(([k, l]) => `<button type="button" class="seg-btn ${dupState.level === k ? 'on' : ''}" data-dlv="${k}" aria-pressed="${dupState.level === k}">${l}</button>`).join('')}
+      </div>
+      ${dupState.nb ? '' : `<label class="check"><input type="checkbox" id="dupCross" ${dupState.cross ? 'checked' : ''}><span>Anche tra materie diverse</span></label>`}
+    </div>
+    <div class="seg dup-tabs" role="tablist">
+      <button type="button" role="tab" data-dtab="secs" aria-selected="${dupState.tab === 'secs'}">Sezioni doppie <span id="dupN1"></span></button>
+      <button type="button" role="tab" data-dtab="inner" aria-selected="${dupState.tab === 'inner'}">Ripetizioni dentro le sezioni <span id="dupN2"></span></button>
+    </div>
+    <div id="dupOut"><div class="dup-prog"><p class="hint">Confronto le sezioni…</p><div class="prog"><i id="dupBar" style="width:0%"></i></div></div></div>
+  `);
+  const out = $('#dupOut');
+  const pool = () => liveSecs().filter(s => nbById(s.notebookId) && !nbById(s.notebookId).kind && (!dupState.nb || s.notebookId === dupState.nb));
+  const key = () => `${dupState.nb}|${dupState.cross}|${pool().map(s => `${s.id}:${s.updated || 0}`).join(',').length}|${pool().reduce((a, s) => a + (s.updated || 0), 0)}`;
+
+  let curGroups = [];
+  const renderSecs = () => {
+    const groups = dupGroups(dupState.res.pairs, DUP_LEVELS[dupState.level]);
+    curGroups = groups;
+    $('#dupN1').textContent = `(${groups.length})`;
+    if (!groups.length) {
+      out.innerHTML = `<div class="empty"><p>Nessuna sezione doppia${dupState.level !== 'high' ? ' con questo livello. Prova <b>Tutti i sospetti</b> per vedere anche i casi meno evidenti.' : '.'}</p></div>`;
+      return;
+    }
+    const lab = sc => sc >= 0.75 ? ['Quasi identiche', 'hi'] : sc >= 0.55 ? ['Molto simili', 'mid'] : ['Stesso argomento', 'lo'];
+    out.innerHTML = `<p class="hint">${groups.length === 1 ? '1 gruppo' : `${groups.length} gruppi`} di sezioni che sembrano doppie, dalle più sicure. Apri <b>Passaggi in comune</b> per controllare prima di unire.</p>
+      <ul class="dup-groups">${groups.map((g, gi) => {
+        const [l, cls] = lab(g.best);
+        const main = g.secs.slice().sort((x, y) => words(y.md) - words(x.md))[0];
+        const pairWith = s => g.pairs.find(p => (p.a === s && p.b === main) || (p.b === s && p.a === main)) || g.pairs.find(p => p.a === s || p.b === s);
+        const why = p => [p.pass >= 0.25 ? `${Math.round(p.pass * 100)}% di testo uguale` : '', p.cos >= 0.35 ? 'stesso argomento' : '', p.tSim >= 0.6 ? 'titolo simile' : ''].filter(Boolean).join(' · ');
+        return `<li class="dup-g" data-g="${gi}">
+          <div class="dup-gh"><span class="dup-lv dup-lv-${cls}">${l}</span><span class="muted-inline">${Math.round(g.best * 100)}%</span>${new Set(g.secs.map(s => s.notebookId)).size > 1 ? '<span class="dup-x">materie diverse</span>' : ''}</div>
+          <ul class="dup-secs">${g.secs.map(s => { const p = s === main ? null : pairWith(s); return `<li>
+            <a href="#/sec/${s.id}/read" class="dup-t">${esc(s.title)}</a>
+            <span class="row-sub">${esc(where(s))} · ${words(s.md)} parole${s === main ? ' · <b>la più lunga</b>' : p ? ` · ${esc(why(p))}` : ''}</span>
+          </li>`; }).join('')}</ul>
+          <details class="dup-pass" data-g="${gi}"><summary>Passaggi in comune</summary><div class="dup-pass-body"></div></details>
+          <div class="dup-acts">
+            <button type="button" class="btn sm primary" data-dact="merge" data-g="${gi}">🔀 Unisci${g.secs.length > 2 ? ` le ${g.secs.length}` : ''}</button>
+            <button type="button" class="btn sm" data-dact="side" data-g="${gi}" title="Apri le prime due una accanto all’altra">⇆ Confronta</button>
+            <button type="button" class="btn sm ghost" data-dact="no" data-g="${gi}" title="Non mostrarle più come doppioni">Non sono doppioni</button>
+          </div>
+        </li>`;
+      }).join('')}</ul>`;
+    out.onclick = async e => {
+      const b = e.target.closest('[data-dact]');
+      if (!b) return;
+      const g = groups[+b.dataset.g];
+      if (!g) return;
+      if (b.dataset.dact === 'merge') {
+        const main = g.secs.slice().sort((x, y) => words(y.md) - words(x.md))[0];
+        mergeSectionsFlow({ nb: nbById(main.notebookId), primarySec: main, preselect: g.secs });
+      } else if (b.dataset.dact === 'side') {
+        const [x, y] = g.secs;
+        go(`#/sec/${x.id}/read`);
+        setTimeout(() => { try { Split.show({ kind: 'sec', id: y.id }); } catch { /* niente */ } }, 250);
+      } else if (b.dataset.dact === 'no') {
+        for (const s of g.secs) {
+          const others = g.secs.filter(o => o !== s).map(o => o.id);
+          s.notDup = [...new Set([...(s.notDup || []), ...others])];
+          await saveSection(s);
+        }
+        dupState.res.pairs = dupState.res.pairs.filter(p => !(g.secs.includes(p.a) && g.secs.includes(p.b)));
+        toast('Ok, non le mostro più come doppioni');
+        renderSecs();
+      }
+    };
+  };
+  out.addEventListener('toggle', e => {
+      const d = e.target;
+      const groups = curGroups;
+      if (!d.matches || !d.matches('details.dup-pass') || !d.open) return;
+      const body = $('.dup-pass-body', d);
+      if (body.dataset.done) return;
+      body.dataset.done = '1';
+      const g = groups[+d.dataset.g];
+      const main = g.secs.slice().sort((x, y) => words(y.md) - words(x.md))[0];
+      body.innerHTML = g.secs.filter(s => s !== main).map(s => {
+        const sh = dupSharedPassages(s, main);
+        return `<div class="dup-pp"><p class="lbl">“${esc(s.title)}” ↔ “${esc(main.title)}”</p>${sh.length ? `<ul>${sh.map(x => `<li>${x.same ? '<b class="dup-same">uguale</b> ' : '<b class="dup-near">simile</b> '}${esc(x.a.slice(0, 220))}${x.same ? '' : `<br><span class="muted-inline">↔ ${esc(x.b.slice(0, 220))}</span>`}</li>`).join('')}</ul>` : '<p class="hint">Nessuna frase uguale: parlano dello stesso argomento con parole diverse (fonti diverse). Usa ⇆ Confronta per vederle accanto.</p>'}</div>`;
+      }).join('');
+    }, true);
+  const renderInner = () => {
+    const list = pool().map(s => ({ s, g: dupInternal(s) })).filter(x => x.g.length).sort((a, b) => b.g.length - a.g.length);
+    $('#dupN2').textContent = `(${list.length})`;
+    if (!list.length) { out.innerHTML = '<div class="empty"><p>Nessuna frase ripetuta dentro le sezioni.</p></div>'; return; }
+    out.innerHTML = `<p class="hint">Sezioni con frasi o righe che compaiono due volte (succede spesso dopo aver accodato testi). <b>Togli le ripetizioni identiche</b> tiene la prima e toglie le altre; quelle solo simili le sistemi tu in Modifica.</p>
+      <ul class="dup-groups">${list.map((x, i) => {
+        const nEx = x.g.filter(g => g.exact).reduce((a, g) => a + g.items.length - 1, 0);
+        return `<li class="dup-g">
+          <div class="dup-gh"><a href="#/sec/${x.s.id}/read" class="dup-t">${esc(x.s.title)}</a><span class="muted-inline">${esc(where(x.s))}</span></div>
+          <details><summary>${x.g.length === 1 ? '1 ripetizione' : `${x.g.length} ripetizioni`}${nEx ? ` · ${nEx} identiche` : ''}</summary>
+            <ul class="dup-inner">${x.g.slice(0, 30).map(g => `<li><b class="${g.exact ? 'dup-same' : 'dup-near'}">${g.exact ? `uguale ×${g.items.length}` : 'simile'}</b> ${esc(g.items[0].raw.slice(0, 200))}${g.exact ? '' : g.items.slice(1).map(y => `<br><span class="muted-inline">↔ ${esc(y.raw.slice(0, 200))}</span>`).join('')}</li>`).join('')}</ul>
+          </details>
+          <div class="dup-acts">
+            ${nEx ? `<button type="button" class="btn sm primary" data-iact="clean" data-i="${i}">Togli le ripetizioni identiche (${nEx})</button>` : ''}
+            <a class="btn sm ghost" href="#/sec/${x.s.id}/edit">Apri in Modifica</a>
+          </div>
+        </li>`;
+      }).join('')}</ul>`;
+    out.onclick = async e => {
+      const b = e.target.closest('[data-iact="clean"]');
+      if (!b) return;
+      const x = list[+b.dataset.i];
+      if (!x) return;
+      const before = x.s.md;
+      const r = dupRemoveExact(before);
+      if (!r.removed) { toast('Niente da togliere'); return; }
+      if (typeof secVersionSave === 'function') await secVersionSave(x.s, 'Prima di togliere le ripetizioni', before);
+      x.s.md = r.md;
+      await saveSection(x.s);
+      toast(`${r.removed === 1 ? 'Tolta 1 ripetizione' : `Tolte ${r.removed} ripetizioni`} in “${x.s.title}”`, '', { label: 'Annulla', fn: async () => { x.s.md = before; await saveSection(x.s); renderInner(); } });
+      renderInner();
+    };
+  };
+  const paint = () => {
+    $$('[data-dtab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.dtab === dupState.tab)));
+    out.onclick = null;
+    if (dupState.tab === 'secs') renderSecs(); else renderInner();
+    if (dupState.tab === 'secs') $('#dupN2').textContent = `(${pool().filter(s => dupInternal(s).length).length})`;
+  };
+  const run = async () => {
+    const k = key();
+    if (dupState.res && dupState.key === k) { paint(); return; }
+    const hash = location.hash;
+    const secs = pool();
+    if (secs.length < 2) { out.innerHTML = '<div class="empty"><p>Servono almeno due sezioni.</p></div>'; return; }
+    const pairs = await dupAnalyze(secs, { crossNb: dupState.cross, onProgress: f => { const bar = $('#dupBar'); if (bar) bar.style.width = `${Math.round(f * 100)}%`; } });
+    if (location.hash !== hash) return;
+    dupState.res = { pairs };
+    dupState.key = k;
+    paint();
+  };
+  $('#dupNb').addEventListener('change', e => { dupState.nb = e.target.value; dupState.res = null; viewDuplicates(dupState.nb || 'tutti'); });
+  $('#dupCross')?.addEventListener('change', e => { dupState.cross = e.target.checked; dupState.res = null; viewDuplicates('tutti'); });
+  $$('[data-dlv]').forEach(b => b.addEventListener('click', () => { dupState.level = b.dataset.dlv; $$('[data-dlv]').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); }); if (dupState.res) paint(); }));
+  $$('[data-dtab]').forEach(b => b.addEventListener('click', () => { dupState.tab = b.dataset.dtab; if (dupState.res) paint(); }));
+  run();
+}
+
+/* =====================================================================
+   v4.87: 🕘 Versioni di una sezione
+   ===================================================================== */
+// differenze riga per riga (LCS); per testi enormi un confronto semplificato
+function lineDiff(a, b) {
+  const A = String(a || '').split('\n'), B = String(b || '').split('\n');
+  const n = A.length, m = B.length;
+  if (n * m > 4e6) {
+    const sb = new Set(B), sa = new Set(A);
+    return [...A.map(t => ({ t, k: sb.has(t) ? '=' : '-' })), ...B.filter(t => !sa.has(t)).map(t => ({ t, k: '+' }))];
+  }
+  const L = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const out = [];
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (A[i] === B[j]) { out.push({ t: A[i], k: '=' }); i++; j++; }
+    else if (L[i + 1][j] >= L[i][j + 1]) { out.push({ t: A[i], k: '-' }); i++; }
+    else { out.push({ t: B[j], k: '+' }); j++; }
+  }
+  while (i < n) out.push({ t: A[i++], k: '-' });
+  while (j < m) out.push({ t: B[j++], k: '+' });
+  return out;
+}
+// blocchi: righe uguali raggruppate, e blocchi di righe tolte / aggiunte
+function diffBlocks(oldMd, newMd) {
+  const d = lineDiff(oldMd, newMd);
+  const blocks = [];
+  d.forEach(x => {
+    const last = blocks[blocks.length - 1];
+    if (last && last.k === x.k) last.lines.push(x.t); else blocks.push({ k: x.k, lines: [x.t] });
+  });
+  return blocks;
+}
+const verWhen = t => { const d = new Date(t); const today = new Date(); const same = d.toDateString() === today.toDateString(); return same ? `oggi alle ${d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}` : d.toLocaleString('it-IT', { day: 'numeric', month: 'short', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric', hour: '2-digit', minute: '2-digit' }); };
+const verWords = md => (aiText(stripCloze(md || '')).match(/[A-Za-zÀ-ÿ0-9]+/g) || []).length;
+
+async function viewVersions(secId) {
+  if (!secId) return viewVersionsAll();
+  const sec = secById(secId);
+  if (!sec) return viewVersionsAll();
+  setView(`<a class="back" href="#/sec/${sec.id}/read">${esc(sec.title)}</a><header class="page-head"><h1>🕘 Versioni</h1></header><p class="hint">Carico…</p>`);
+  const list = (await versionsOf(sec.id)).filter(v => !v.deleted);
+  if (location.hash !== `#/versioni/${secId}`) return;
+  const curW = verWords(sec.md);
+  setView(`
+    <a class="back" href="#/sec/${sec.id}/read">${esc(sec.title)}</a>
+    <header class="page-head"><div>
+      <h1>🕘 Versioni</h1>
+      <p class="lede">Com’era “${esc(sec.title)}” prima delle modifiche importanti (unioni, riformattazioni, ripetizioni tolte) e all’inizio di ogni sessione di modifica. Puoi vedere cosa è cambiato, ripristinare tutto o rimettere solo un paragrafo. Le versioni restano su questo dispositivo (le ultime ${VER_MAX}).</p>
+    </div></header>
+    ${list.length ? `<ul class="ver-list">${list.map((v, i) => {
+      const dw = verWords(v.md) - curW;
+      return `<li class="ver-item" data-v="${v.id}">
+        <div class="ver-h">
+          <span class="ver-when">${esc(verWhen(v.at))}</span>
+          <span class="ver-why">${esc(v.why || '')}</span>
+          <span class="muted-inline">${verWords(v.md)} parole${dw ? ` (${dw > 0 ? '+' : ''}${dw} rispetto a ora)` : ''}</span>
+        </div>
+        <div class="ver-acts">
+          <button type="button" class="btn sm" data-ver="diff">Cosa è cambiato</button>
+          <button type="button" class="btn sm ghost" data-ver="show">Testo completo</button>
+          <button type="button" class="btn sm ghost" data-ver="copy">Copia</button>
+          <button type="button" class="btn sm primary" data-ver="restore">↩ Ripristina tutta</button>
+        </div>
+        <div class="ver-body" hidden></div>
+      </li>`;
+    }).join('')}</ul>` : `<div class="empty"><p>Ancora nessuna versione precedente su questo dispositivo. Da ora, prima di ogni modifica importante l’app conserva il testo di prima.</p></div>`}
+    <p class="hint"><a href="#/versioni">🗑 Sezioni eliminate e recuperabili</a></p>
+  `);
+  const byId = new Map(list.map(v => [v.id, v]));
+  const listEl = $('.ver-list');
+  if (!listEl) return;
+  listEl.addEventListener('click', async e => {
+    const b = e.target.closest('[data-ver], [data-putback]');
+    if (!b) return;
+    const li = b.closest('.ver-item');
+    const v = byId.get(li.dataset.v);
+    if (!v) return;
+    const body = $('.ver-body', li);
+    if (b.dataset.ver === 'show') {
+      const on = body.hidden || body.dataset.mode !== 'show';
+      body.hidden = !on; body.dataset.mode = 'show';
+      if (on) body.innerHTML = `<article class="notes ver-notes">${renderMd(v.md)}</article>`;
+      return;
+    }
+    if (b.dataset.ver === 'diff') {
+      const on = body.hidden || body.dataset.mode !== 'diff';
+      body.hidden = !on; body.dataset.mode = 'diff';
+      if (!on) return;
+      const blocks = diffBlocks(v.md, sec.md);
+      const changed = blocks.filter(x => x.k !== '=' && x.lines.some(l => l.trim()));
+      if (!changed.length) { body.innerHTML = '<p class="hint">Uguale al testo di adesso.</p>'; return; }
+      body.innerHTML = `<p class="hint"><b class="ver-minus">Rosso</b>: c’era e ora non c’è più (con <b>↩ Rimetti</b> lo riporti nella sezione, nello stesso punto). <b class="ver-plus">Verde</b>: aggiunto dopo.</p>
+        <div class="ver-diff">${blocks.map((x, bi) => {
+          if (x.k === '=') {
+            const ls = x.lines;
+            return ls.length > 4 ? `<div class="vd-same">${esc(ls[0])}<br><span class="muted-inline">… ${ls.length - 2} righe uguali …</span><br>${esc(ls[ls.length - 1])}</div>` : `<div class="vd-same">${ls.map(esc).join('<br>')}</div>`;
+          }
+          if (!x.lines.some(l => l.trim())) return '';
+          return `<div class="${x.k === '-' ? 'vd-minus' : 'vd-plus'}">${x.lines.map(l => esc(l) || '&nbsp;').join('<br>')}${x.k === '-' ? `<button type="button" class="btn sm vd-put" data-putback="${bi}">↩ Rimetti</button>` : ''}</div>`;
+        }).join('')}</div>`;
+      body._blocks = blocks;
+      body._md = sec.md;
+      return;
+    }
+    if (b.dataset.putback !== undefined) {
+      const blocks = body._blocks;
+      const bi = +b.dataset.putback;
+      if (!blocks || !blocks[bi]) return;
+      // lo rimetto nello stesso punto: dopo le righe di adesso che nel confronto lo precedono
+      if (body._md !== sec.md) { toast('La sezione è cambiata nel frattempo: riapri “Cosa è cambiato”'); return; }
+      const lines = sec.md.split('\n');
+      let at = 0;
+      for (let k = 0; k < bi; k++) if (blocks[k].k !== '-') at += blocks[k].lines.length;
+      const ins = blocks[bi].lines.slice();
+      while (ins.length && !ins[0].trim()) ins.shift();
+      while (ins.length && !ins[ins.length - 1].trim()) ins.pop();
+      if (at > 0 && lines[at - 1] && lines[at - 1].trim()) ins.unshift('');
+      if (at < lines.length && lines[at] && lines[at].trim()) ins.push('');
+      lines.splice(at, 0, ...ins);
+      await secVersionSave(sec, 'Prima di rimettere un paragrafo', sec.md);
+      sec.md = lines.join('\n');
+      await saveSection(sec);
+      toast('Paragrafo rimesso nella sezione', '', { label: 'Apri', fn: () => go(`#/sec/${sec.id}/read`) });
+      viewVersions(sec.id);
+      return;
+    }
+    if (b.dataset.ver === 'copy') {
+      try { await navigator.clipboard.writeText(v.md); toast('Testo copiato'); } catch { toast('Non riesco a copiare: apri “Testo completo” e selezionalo', 'err'); }
+      return;
+    }
+    if (b.dataset.ver === 'restore') {
+      const ok = await modal({ title: 'Ripristinare questa versione?', text: `Il testo di “${sec.title}” torna com’era ${verWhen(v.at)}. Il testo di adesso resta qui tra le versioni, quindi puoi tornare indietro.`, confirm: 'Ripristina' });
+      if (!ok) return;
+      await secVersionSave(sec, 'Prima del ripristino', sec.md);
+      sec.md = v.md;
+      await saveSection(sec);
+      toast('Versione ripristinata');
+      go(`#/sec/${sec.id}/read`);
+    }
+  });
+}
+async function viewVersionsAll() {
+  setView('<header class="page-head"><h1>🗑 Sezioni eliminate</h1></header><p class="hint">Carico…</p>');
+  const all = await versionsAll();
+  if (location.hash !== '#/versioni') return;
+  const dels = all.filter(v => v.deleted && !secById(v.secId));
+  setView(`
+    <header class="page-head"><div>
+      <h1>🗑 Sezioni eliminate</h1>
+      <p class="lede">Le sezioni eliminate su questo dispositivo (da quando c’è la cronologia): puoi ricrearle con il loro testo. Flashcard, PDF e allegati eliminati non tornano; le immagini tornano solo se sono ancora usate altrove.</p>
+    </div></header>
+    ${dels.length ? `<ul class="ver-list">${dels.map(v => `<li class="ver-item" data-v="${v.id}">
+      <div class="ver-h"><b>${esc(v.title || 'Sezione')}</b><span class="muted-inline">${esc(nbById(v.notebookId)?.name || 'notebook non più presente')} · eliminata ${esc(verWhen(v.at))} · ${verWords(v.md)} parole</span></div>
+      <div class="ver-acts">
+        <button type="button" class="btn sm ghost" data-dv="show">Testo</button>
+        <button type="button" class="btn sm primary" data-dv="back">↩ Ricrea la sezione</button>
+        <button type="button" class="btn sm ghost danger" data-dv="forget">Dimentica</button>
+      </div>
+      <div class="ver-body" hidden></div>
+    </li>`).join('')}</ul>` : '<div class="empty"><p>Nessuna sezione eliminata da recuperare.</p></div>'}
+  `);
+  const byId = new Map(dels.map(v => [v.id, v]));
+  $('.ver-list')?.addEventListener('click', async e => {
+    const b = e.target.closest('[data-dv]');
+    if (!b) return;
+    const li = b.closest('.ver-item');
+    const v = byId.get(li.dataset.v);
+    if (!v) return;
+    if (b.dataset.dv === 'show') { const body = $('.ver-body', li); body.hidden = !body.hidden; if (!body.hidden) body.innerHTML = `<article class="notes ver-notes">${renderMd(v.md)}</article>`; return; }
+    if (b.dataset.dv === 'forget') { await DB.run('versions', 'readwrite', tx => tx.objectStore('versions').delete(v.id)); li.remove(); return; }
+    if (b.dataset.dv === 'back') {
+      let nb = nbById(v.notebookId);
+      if (!nb || nb.kind) {
+        const nbs = state.notebooks.filter(n => !n.kind);
+        if (!nbs.length) { toast('Crea prima un notebook', 'err'); return; }
+        const pick = await actionSheet('In quale notebook la ricreo?', nbs.map(n => ({ key: n.id, label: n.name })));
+        nb = pick && nbById(pick);
+        if (!nb) return;
+      }
+      const s = newSection(nb.id, { title: v.title || 'Sezione recuperata', md: v.md, groupId: groupsOf(nb).some(g => g.id === v.groupId) ? v.groupId : null });
+      await saveSection(s);
+      await DB.run('versions', 'readwrite', tx => tx.objectStore('versions').delete(v.id));
+      toast('Sezione ricreata');
+      go(`#/sec/${s.id}/read`);
+    }
   });
 }

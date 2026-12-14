@@ -2999,7 +2999,8 @@ function eqSheet(x, preset = {}) {
       </div>
       <div class="field sec-combo" id="eqSecBox"><span class="lbl">Sezioni collegate</span><div class="tags" id="eqSecs"></div>
         <input type="search" class="input" id="eqSecQ" placeholder="＋ Collega una sezione: cerca per titolo o cartella…" aria-label="Cerca una sezione da collegare" autocomplete="off">
-        <ul class="list pick-list sp-link-res sec-combo-res" id="eqSecRes" hidden></ul></div>
+        <ul class="list pick-list sp-link-res sec-combo-res" id="eqSecRes" hidden></ul>
+        <div class="eq-sugg" id="eqSugg" hidden></div></div>
       <details class="eq-occ-box" ${isNew ? 'open' : ''}><summary>Quando è uscita (${occ.filter(o => o.date || o.year || o.src).length || 0})</summary><div id="eqOcc"></div><button class="btn sm ghost" type="button" data-eqx="occ">+ È uscita un’altra volta</button></details>
       ${!isNew && (r.stats?.ok || r.stats?.ko) ? `<p class="hint">Nell’allenamento: la sapevi ${r.stats.ok || 0} volte, non la sapevi ${r.stats.ko || 0}.</p>` : ''}
       <div class="modal-actions">
@@ -3023,8 +3024,23 @@ function eqSheet(x, preset = {}) {
       eqSecRes.innerHTML = hits.map(s => `<li><button type="button" class="row" data-eqadd="${s.id}"><span class="row-main"><span class="row-title">${esc(s.title)}</span>${subOf(s) ? `<span class="row-sub">${esc(subOf(s))}</span>` : ''}</span></button></li>`).join('')
         || `<li class="hint">${pool.length ? 'Nessuna sezione trovata.' : 'Nessuna sezione disponibile.'}</li>`;
     };
+    // v4.88: sezioni suggerite dal testo della domanda (titoli, paragrafi, tag e contenuto degli appunti)
+    let suggT = 0;
+    const drawSugg = () => {
+      const box = $('#eqSugg', sh.el);
+      if (!box) return;
+      const q = $('#eqQt', sh.el).value.trim();
+      if (q.length < 4) { box.hidden = true; return; }
+      const probe = { ...r, q, a: $('#eqAt', sh.el).value, notebookId: $('#eqNbS', sh.el).value, secIds: [] };
+      const res = eqScanSections([probe], { allNbs: true, onlyEmpty: false, includeBody: true, max: 6 })[0];
+      const hits = (res ? res.hits : []).filter(h => !secIds.includes(h.sec.id)).slice(0, 4);
+      box.hidden = !hits.length;
+      box.innerHTML = hits.length ? `<span class="lbl">Suggerite (tocca per collegare):</span> ${hits.map(h => `<button type="button" class="tag eq-sugg-t" data-eqadd="${h.sec.id}" title="${esc([h.nbName, h.path].filter(Boolean).join(' › '))} · trovata dal ${esc(h.why)}">＋ ${esc(h.sec.title)}</button>`).join(' ')}` : '';
+    };
+    const suggSoon = () => { clearTimeout(suggT); suggT = setTimeout(drawSugg, 350); };
     const drawSecs = () => {
       const nbId = $('#eqNbS', sh.el).value;
+      suggSoon();
       $('#eqSecs', sh.el).innerHTML = secIds.map(id => secById(id)).filter(Boolean).map(s => `<span class="tag">${esc(s.title)} <button type="button" class="tag-x" data-eqsec="${s.id}" aria-label="Scollega ${esc(s.title)}">×</button></span>`).join('') || '<span class="hint">Nessuna</span>';
       eqSecQ.placeholder = nbId ? '＋ Collega una sezione: cerca per titolo o cartella…' : '＋ Cerca una sezione in tutte le materie…';
       if (!eqSecRes.hidden) drawSecRes();
@@ -3045,6 +3061,8 @@ function eqSheet(x, preset = {}) {
     });
     drawSecs(); drawOcc();
     $('#eqNbS', sh.el).addEventListener('change', drawSecs);
+    $('#eqQt', sh.el).addEventListener('input', suggSoon);
+    $('#eqAt', sh.el).addEventListener('input', suggSoon);
     eqSecQ.addEventListener('focus', () => { drawSecRes(); eqSecRes.hidden = false; });
     eqSecQ.addEventListener('input', () => { drawSecRes(); eqSecRes.hidden = false; });
     sh.el.addEventListener('click', async e => {
@@ -3053,6 +3071,7 @@ function eqSheet(x, preset = {}) {
       if (add) {
         const sid = add.dataset.eqadd;
         if (sid && !secIds.includes(sid)) secIds.push(sid);
+        if (add.classList.contains('eq-sugg-t')) { eqSecRes.hidden = true; drawSecs(); return; }
         eqSecQ.value = '';
         drawSecs();
         drawSecRes();
@@ -3510,6 +3529,27 @@ function eqGuessSecs(x, max = 2) {
   return { secs: scored.slice(0, max).map(o => o.s), guessed: true };
 }
 
+/* v4.88: parole del testo di ogni sezione (radici) e quanto sono rare, per collegare dal contenuto */
+const eqBodyCache = new Map();
+let eqDfCache = null;
+function eqBodyStems(s) {
+  const c = eqBodyCache.get(s.id);
+  if (c && c.u === s.updated) return c.set;
+  const set = new Set(eqStems(aiText(stripCloze(s.md || ''))));
+  eqBodyCache.set(s.id, { u: s.updated, set });
+  return set;
+}
+const eqDf = st => { eqIdf(st); return eqDfCache.df.get(st) || 0; };
+function eqIdf(st) {
+  const secs = liveSecs();
+  const key = secs.length + ':' + secs.reduce((a, s) => a + (s.updated || 0), 0);
+  if (!eqDfCache || eqDfCache.key !== key) {
+    const df = new Map();
+    secs.forEach(s => eqBodyStems(s).forEach(t => df.set(t, (df.get(t) || 0) + 1)));
+    eqDfCache = { key, df, n: secs.length };
+  }
+  return Math.log((eqDfCache.n + 1) / ((eqDfCache.df.get(st) || 0) + 1)) + 0.2;
+}
 /* ---------- v4.16: Riscansione di tutti i notebook per collegare le sezioni alle domande d’esame ---------- */
 function eqScanSections(qs, { allNbs = true, onlyEmpty = true, includeBody = false, max = 3 } = {}) {
   const norm = t => foldAccents(String(t || '')).replace(/[^a-z0-9]+/g, ' ').trim();
@@ -3588,10 +3628,19 @@ function eqScanSections(qs, { allNbs = true, onlyEmpty = true, includeBody = fal
         const tg = it.tags.find(t => allNorm.includes(` ${t.norm} `));
         if (tg) { sc = 0.9; why = `tag #${tg.raw}`; }
       }
-      if (sc === 0 && includeBody && (qNorm.length >= 5 || mainStems.length >= 2)) {
+      if (sc < 0.7 && includeBody && (qNorm.length >= 5 || mainStems.length >= 2)) {
         const bn = getBody(it);
-        if (qNorm.length >= 5 && bn.includes(` ${qNorm} `)) { sc = 0.7; why = 'testo'; }
-        else if (mainStems.length >= 2 && mainStems.every(st => bn.includes(` ${st}`))) { sc = 0.62; why = 'testo'; }
+        if (qNorm.length >= 5 && bn.includes(` ${qNorm} `)) { sc = Math.max(sc, 0.7); why = 'testo'; }
+        else if (mainStems.length >= 2 && mainStems.every(st => bn.includes(` ${st}`))) { sc = Math.max(sc, 0.62); why = 'testo'; }
+        else {
+          // v4.88: le parole rare della domanda (e della traccia) che si ritrovano negli appunti, pesate per quanto sono rare
+          const qs2 = [...new Set([...allStems, ...eqStems(x.a || '')])];
+          const bs = eqBodyStems(it.s);
+          let tot = 0, got = 0, n = 0;
+          qs2.forEach(st => { if (!eqDf(st)) return; const w = eqIdf(st); tot += w; if (bs.has(st)) { got += w; n++; } });
+          const cov = tot ? got / tot : 0;
+          if (n >= 2 && cov >= 0.6) { const s2 = 0.6 + (cov - 0.6) * 0.5; if (s2 > sc) { sc = s2; why = `testo (${Math.round(cov * 100)}% delle parole chiave)`; } }
+        }
       }
       if (sc >= 0.6) {
         if (x.notebookId && it.s.notebookId === x.notebookId) sc += 0.25;
@@ -3616,7 +3665,7 @@ function eqRescanSheet(qs) {
       <div class="eq-rs-opts">
         <label class="check"><input type="checkbox" id="rsAllNbs" checked><span>Cerca in tutti i notebook (non solo quello della materia)</span></label>
         <label class="check"><input type="checkbox" id="rsOnlyEmpty" checked><span>Solo domande senza sezioni già collegate</span></label>
-        <label class="check"><input type="checkbox" id="rsBody"><span>Cerca anche nel testo degli appunti (se titolo e paragrafi non bastano)</span></label>
+        <label class="check"><input type="checkbox" id="rsBody" checked><span>Cerca anche nel testo degli appunti (parole chiave in comune, se titolo e paragrafi non bastano)</span></label>
       </div>
       <div class="inline eq-rs-bar">
         <span class="hint" id="rsSum" style="margin:0 auto 0 0"></span>

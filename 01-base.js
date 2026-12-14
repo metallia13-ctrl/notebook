@@ -10,7 +10,7 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '4.85';
+const APP_VERSION = '4.90';
 
 /* v4.72: registro degli errori. Quello che va storto (errori del programma e messaggi rossi)
    resta annotato su questo dispositivo: lo vedi in Impostazioni → Backup e app e lo puoi copiare. */
@@ -197,7 +197,7 @@ const DB = {
   db: null,
   open() {
     return new Promise((resolve, reject) => {
-      const req = indexedDB.open(DB_NAME, 8);
+      const req = indexedDB.open(DB_NAME, 9);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains('notebooks')) db.createObjectStore('notebooks', { keyPath: 'id' });
@@ -221,6 +221,11 @@ const DB = {
         if (!db.objectStoreNames.contains('bases')) db.createObjectStore('bases', { keyPath: 'id' });
         // v8 (app 4.67): il testo riconosciuto con l’OCR nelle pagine scansionate, solo su questo dispositivo
         if (!db.objectStoreNames.contains('pdfocr')) db.createObjectStore('pdfocr', { keyPath: 'id' });
+        // v9 (app 4.87): le versioni precedenti delle sezioni, solo su questo dispositivo
+        if (!db.objectStoreNames.contains('versions')) {
+          const v = db.createObjectStore('versions', { keyPath: 'id' });
+          v.createIndex('secId', 'secId');
+        }
         if (!db.objectStoreNames.contains('images')) {
           const im = db.createObjectStore('images', { keyPath: 'id' });
           im.createIndex('notebookId', 'notebookId');
@@ -1154,6 +1159,10 @@ function normalizePastedMarkdown(clipboardData) {
 
 async function saveSection(sec) {
   if (typeof sec.md === 'string') sec.md = repairClozes(cleanSimpleTex(repairMarkdownTables(repairAsciiDiagrams(sec.md))));
+  // v4.87: il motivo di una modifica (per la cronologia) non si salva nella sezione
+  const why = sec._why;
+  delete sec._why;
+  try { await secVersionAuto(sec, why); } catch { /* la cronologia non deve mai bloccare un salvataggio */ }
   sec.updated = Date.now();
   await DB.put('sections', sec);
   const i = state.sections.findIndex(s => s.id === sec.id);
@@ -1168,9 +1177,48 @@ async function saveNotebook(nb) {
   if (i < 0) state.notebooks.push(nb); else state.notebooks[i] = nb;
   scheduleSync();
 }
+/* =====================================================================
+   v4.87: cronologia delle versioni delle sezioni (solo su questo dispositivo)
+   Prima di una modifica importante si conserva il testo di prima: unioni,
+   riformattazioni con l’AI, ripetizioni tolte, ripristini, eliminazioni, e
+   in generale la prima modifica di ogni “sessione” (ogni 20 minuti) o una
+   modifica grande. Si apre da 🕘 Versioni nella sezione.
+   ===================================================================== */
+const VER_MAX = 40;
+const verLast = new Map();
+const verGet = id => DB.run('versions', 'readonly', tx => tx.objectStore('versions').get(id));
+const secGetDb = id => DB.run('sections', 'readonly', tx => tx.objectStore('sections').get(id));
+function versionsOf(secId) {
+  return DB.run('versions', 'readonly', tx => tx.objectStore('versions').index('secId').getAll(secId)).then(l => (l || []).sort((a, b) => b.at - a.at));
+}
+function versionsAll() { return DB.all('versions').then(l => (l || []).sort((a, b) => b.at - a.at)); }
+async function secVersionSave(sec, why, md, extra = {}) {
+  if (typeof md !== 'string' || !md.trim()) return null;
+  const list = await versionsOf(sec.id);
+  // niente doppioni: se il testo è uguale all’ultima versione, basta quella
+  if (list[0] && list[0].md === md && !extra.deleted) return list[0];
+  const v = { id: uid(), secId: sec.id, notebookId: sec.notebookId, groupId: sec.groupId || null, title: sec.title, at: Date.now(), why: why || 'Modifica', md, ...extra };
+  await DB.run('versions', 'readwrite', tx => tx.objectStore('versions').put(v));
+  verLast.set(sec.id, v.at);
+  const old = list.filter(x => !x.deleted).slice(VER_MAX - 1);
+  if (old.length) await DB.run('versions', 'readwrite', tx => { const st = tx.objectStore('versions'); old.forEach(x => st.delete(x.id)); });
+  return v;
+}
+async function secVersionAuto(sec, why) {
+  if (typeof sec.md !== 'string' || !DB.db || !DB.db.objectStoreNames.contains('versions')) return;
+  const prev = await secGetDb(sec.id);
+  const before = prev && typeof prev.md === 'string' ? prev.md : '';
+  if (!before.trim() || before === sec.md) return;
+  const big = Math.abs(before.length - sec.md.length) > Math.max(1200, before.length * 0.25);
+  const last = verLast.get(sec.id) || 0;
+  if (why || big || Date.now() - last > 20 * 60 * 1000) await secVersionSave(sec, why || (big ? 'Prima di una modifica grande' : 'Prima delle modifiche'), before);
+}
+
 async function deleteSection(id) {
   const sec = secById(id);
   if (!sec) return;
+  // v4.87: l’ultima versione resta nella cronologia, per poterla recuperare
+  try { if ((sec.md || '').trim()) await secVersionSave(sec, 'Sezione eliminata', sec.md, { deleted: true }); } catch { /* niente */ }
   const cards = cardsOfSection(id);
   const refs = [...imageRefs(sec.md), ...htmlsOf(sec).map(h => h.id), ...cards.flatMap(cardImageRefs), ...Object.values(sec.imgInk || {}).map(r => r && r.orig).filter(Boolean), ...Object.values(sec.imgCrop || {}).map(r => r && r.orig).filter(Boolean)];
   await removeRecords([{ store: 'sections', rec: sec }, ...cards.map(c => ({ store: 'cards', rec: c }))]);
@@ -2213,7 +2261,7 @@ async function createNotebookFlow() {
 /* ---------------------------------------------------------------------
    Router
    --------------------------------------------------------------------- */
-const MORE_KEYS = ['search', 'more', 'settings', 'links', 'guide', 'calendar', 'clinic', 'glossary', 'cases', 'incomplete', 'lab', 'semei', 'examq', 'micro', 'atlas', 'anat', 'pharma', 'diary', 'scores', 'viva', 'papers', 'graph', 'formato', 'ask', 'inbox', 'raccolta', 'pad', 'quiz'];
+const MORE_KEYS = ['doppioni', 'versioni', 'search', 'more', 'settings', 'links', 'guide', 'calendar', 'clinic', 'glossary', 'cases', 'incomplete', 'lab', 'semei', 'examq', 'micro', 'atlas', 'anat', 'pharma', 'diary', 'scores', 'viva', 'papers', 'graph', 'formato', 'ask', 'inbox', 'raccolta', 'pad', 'quiz'];
 function route() {
   cleanups.forEach(fn => { try { fn(); } catch { /* ignora */ } });
   cleanups = [];
@@ -2289,6 +2337,8 @@ function route() {
     case 'resume': location.replace('#/notebooks'); setTimeout(() => Resume.go(), 0); return;
     case 'pad': return viewPadArchive();
     case 'archivio': return viewArchive(p1);
+    case 'doppioni': return viewDuplicates(p1 || '');
+    case 'versioni': return viewVersions(p1 || '');
     case 'split': location.replace('#/notebooks'); setTimeout(() => Split.pick(), 0); return;
     case 'incomplete': return viewIncomplete();
     case 'vie': return viewVie(p1, p2);
@@ -4324,6 +4374,7 @@ function searchResultsHtml(q, filter = 'all', nbId = '') {
    ===================================================================== */
 
 const ICONS = {
+  doppioni: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="11" height="13" rx="2"/><path d="M8 8h3M8 11h3"/><circle cx="16.5" cy="15.5" r="3.5"/><path d="m19 18 2.5 2.5"/></svg>',
   graph: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="7" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8.3 7.1l7.4-.2M7.3 8.2l3.6 7.6M16.8 9.2l-3.6 6.6"/></svg>',
   ask: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/><path d="M10 9.5a2 2 0 1 1 2.8 1.8c-.5.3-.8.7-.8 1.2M12 14.5v.01"/></svg>',
   inbox: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>',
