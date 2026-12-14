@@ -7903,3 +7903,35 @@ html.lowstim .notes { line-height: calc(var(--read-lh, 1.6) + 0.1); }
 .img-box.imv-on { animation: imvFlash 0.6s ease-out; }
 @keyframes imvFlash { from { outline-color: transparent; } to { outline-color: var(--accent); } }
 @media (min-width: 900px) { .overlay.imv-ov { justify-content: flex-end; padding: 20px 28px; } }
+
+/* ---------- v4.96: 💬 Definizioni sulle immagini ---------- */
+.lb-img { position: relative; }
+.av-media.imn-fill { position: relative; }
+.imn-layer { position: absolute; z-index: 3; pointer-events: none; }
+.imn-layer.imn-off .imn-pin { opacity: 0; }
+.imn-pin { position: absolute; pointer-events: auto; padding: 0; margin: 0; background: rgba(56, 189, 248, 0.08); border: 1.5px dashed rgba(14, 165, 233, 0.75); border-radius: 5px; cursor: help; min-width: 14px; min-height: 12px; transition: background 0.15s; }
+.imn-pin:hover, .imn-pin:focus-visible, .imn-pin.on { background: rgba(56, 189, 248, 0.25); outline: none; border-style: solid; }
+.imn-dot { position: absolute; top: -5px; right: -5px; width: 10px; height: 10px; border-radius: 50%; background: #0ea5e9; box-shadow: 0 0 0 2px #fff; }
+.imn-layer.imn-off .imn-pin:hover { opacity: 0.6; }
+.imn-pop { position: fixed; z-index: 400; width: min(340px, calc(100vw - 16px)); max-height: 55vh; overflow: auto; background: var(--surface); color: var(--text); border: 1px solid var(--accent); border-radius: 12px; padding: 12px 14px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); }
+.imn-pop-t { font-size: 0.95rem; line-height: 1.5; }
+.imn-pop-t > :first-child { margin-top: 0; }
+.imn-pop-t > :last-child { margin-bottom: 0; }
+.imn-pop-a { display: flex; justify-content: flex-end; gap: 6px; margin-top: 10px; }
+.imn-edit textarea { width: 100%; min-height: 90px; }
+.imn-add { position: absolute; inset: 0; pointer-events: auto; cursor: crosshair; touch-action: none; background: rgba(14, 165, 233, 0.04); outline: 2px dashed rgba(14, 165, 233, 0.6); outline-offset: -2px; }
+.imn-draft { position: absolute; border: 2px solid #0ea5e9; background: rgba(14, 165, 233, 0.18); border-radius: 5px; }
+.imn-addbar { position: fixed; z-index: 390; left: 50%; transform: translateX(-50%); top: calc(10px + env(safe-area-inset-top, 0px)); display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 20px); padding: 8px 10px 8px 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--accent); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3); font-size: 0.9rem; }
+[data-lb="imn"].on, #avImnBtn.on { background: var(--accent); color: var(--bg); }
+
+/* ---------- v4.98: immagini che si chiudono con la freccia ---------- */
+.img-fold { position: absolute; top: 6px; left: 6px; z-index: 4; width: 30px; height: 30px; border-radius: 50%; border: 1px solid rgba(0, 0, 0, 0.15); background: rgba(15, 23, 42, 0.55); color: #fff; font-size: 0.95rem; line-height: 1; cursor: pointer; opacity: 0.75; display: grid; place-items: center; padding: 0; }
+.img-fold:hover, .img-fold:focus-visible { opacity: 1; }
+.img-shutbar { display: none; }
+.notes .img-box.img-shut { float: none !important; width: auto !important; margin: 0.35em 0 !important; }
+.notes .img-box.img-shut > :not(.img-shutbar) { display: none !important; }
+.notes .img-box.img-shut > .img-shutbar { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px; border: 1.5px dashed var(--line); border-radius: var(--r-md, 10px); background: transparent; color: var(--muted); font: inherit; font-family: var(--ui-font, inherit); font-size: 0.86rem; font-weight: 600; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notes .img-box.img-shut > .img-shutbar:hover { color: var(--text); border-color: var(--accent); }
+.img-shut-ar { color: var(--accent); }
+.notes .img-row > .img-box.img-shut { flex: 0 0 auto; }
+@media print { .img-fold { display: none; } }

@@ -1642,6 +1642,22 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.98", title: "Immagini che si chiudono come i paragrafi", html: `      <ul>
+        <li><strong>▾ su ogni immagine</strong> (in alto a sinistra, in Leggi e in Cloze): la chiude e al suo posto resta una riga sottile con la didascalia, <em>▸ 🖼 Striato</em>. Un tocco sulla riga la riapre. La sezione diventa molto più corta per una lettura veloce.</li>
+        <li><strong>▴ Chiudi le immagini / ▾ Apri le immagini</strong> (tra gli strumenti sopra il testo, accanto a <em>Riduci tutto</em>): tutte insieme, poi puoi riaprirne solo una.</li>
+        <li>L’app ricorda quali immagini hai chiuso in ogni sezione (su questo dispositivo). Prende il posto del vecchio “Nascondi immagini”.</li>
+      </ul>` },
+  { v: "4.97", title: "Immagini accanto agli elenchi puntati", html: `      <ul>
+        <li><strong>Corretto</strong>: un’immagine <em>accanto al testo</em> si affianca a quello che viene <em>dopo</em> di lei; se stava in fondo a un elenco finiva sotto, e <em>↑ Su</em> scavalcava l’elenco intero in un colpo.</li>
+        <li>Ora in un elenco puntato <strong>↑ Su</strong> e <strong>↓ Giù</strong> la spostano <strong>di una voce alla volta</strong> (anche nei sottoelenchi): portala su “Lo striato ha due compartimenti” e si affianca a striosomi e matrice. Il pannello dice accanto a quale voce si trova. L’elenco resta intatto.</li>
+        <li><em>◧ Accanto al testo</em> non tira più fuori dall’elenco un’immagine che ci sta dentro.</li>
+      </ul>` },
+  { v: "4.96", title: "💬 Definizioni sulle immagini", html: `      <ul>
+        <li><strong>Nuovo: 💬 Definizioni</strong>. Tocca un’immagine (o apri una tavola dell’atlante) › <em>💬 Definizioni</em>, poi <strong>trascina un riquadro sopra una parola</strong> (per esempio “Ansa lenticolare”) o tocca un punto, e scrivi la definizione (puoi usare il <strong>grassetto</strong> con **). Puoi aggiungerne quante vuoi; <em>Fine</em> per smettere.</li>
+        <li>Sull’immagine resta un riquadro tratteggiato con un puntino: <strong>un tocco e compare la definizione</strong>, con <em>✎ Modifica</em> ed elimina.</li>
+        <li>Le definizioni appartengono all’immagine: valgono <strong>ovunque compaia</strong> (nelle sezioni, nell’atlante di anatomia e diagnostico, nell’ingrandimento di qualunque immagine) e si sincronizzano con Drive. Nell’atlante seguono lo zoom.</li>
+        <li><em>👁 Nascondi i riquadri</em> (nell’ingrandimento) li toglie dalla vista su tutte le immagini, per ripassare senza aiuti.</li>
+      </ul>` },
   { v: "4.95", title: "Immagini: su, giù, in cima ed elimina", html: `      <ul>
         <li><strong>↕ Sposta</strong> su un’immagine ora apre i comandi in basso, con la pagina visibile dietro: <em>↑ Su</em> e <em>↓ Giù</em> la spostano subito di un blocco (un paragrafo di testo o un’altra immagine) e la vedi muoversi; <em>⇈ In cima</em> la mette prima del testo del paragrafo, <em>⇊ In fondo</em> dopo l’ultimo blocco. Sulla tastiera: Alt+↑ e Alt+↓.</li>
         <li>Nelle immagini <strong>affiancate</strong> le frecce prima cambiano l’ordine nella riga, poi la fanno uscire.</li>

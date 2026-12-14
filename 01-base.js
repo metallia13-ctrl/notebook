@@ -10,7 +10,7 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '4.95';
+const APP_VERSION = '4.98';
 
 /* v4.72: registro degli errori. Quello che va storto (errori del programma e messaggi rossi)
    resta annotato su questo dispositivo: lo vedi in Impostazioni → Backup e app e lo puoi copiare. */
@@ -3541,6 +3541,9 @@ function imgRowInfo(md, id) {
 function imgOwnParagraph(md, id) {
   const t = imgTokens(md).find(x => x.id === id);
   if (!t) return md;
+  // v4.97: in un elenco resta sulla sua voce (si affianca da lì in giù); tirarla fuori romperebbe l’elenco
+  const ls = md.lastIndexOf('\n', t.start - 1) + 1;
+  if (/^\s*(?:[-*+]|\d+[.)])\s+\S/.test(md.slice(ls, t.start))) return md;
   const before = md.slice(0, t.start).replace(/[ \t]+$/, '');
   const after = md.slice(t.end).replace(/^[ \t]+/, '');
   const pre = !before ? '' : /\n\s*\n$/.test(before) ? before : `${before.replace(/\n*$/, '')}\n\n`;
@@ -3616,6 +3619,190 @@ function currentSectionContext() {
   const sec = m ? secById(m[1]) : null;
   return sec ? { notebookId: sec.notebookId, sectionId: sec.id } : null;
 }
+/* =====================================================================
+   v4.96: 💬 Definizioni sulle immagini
+   Su un’immagine trascini un riquadro sopra una parola (es. “Ansa lenticolare”)
+   e scrivi la definizione: poi un tocco sul riquadro la fa comparire. Le
+   definizioni appartengono all’immagine, quindi valgono ovunque compaia
+   (sezioni, atlante, ingrandimento) e si sincronizzano con Drive.
+   Record: { kind: 'imgnotes', imageId, notes: [{ id, x, y, w, h, t }] } (in frazioni dell’immagine).
+   ===================================================================== */
+const ImgNotes = {
+  rec(id) { return state.links.find(l => l.kind === 'imgnotes' && l.imageId === id) || null; },
+  of(id) { const r = this.rec(id); return r && Array.isArray(r.notes) ? r.notes : []; },
+  async set(id, notes) {
+    let r = this.rec(id);
+    if (!r) r = { id: uid(), kind: 'imgnotes', notebookId: '_imgnotes', imageId: id, created: Date.now(), notes: [] };
+    r.notes = notes;
+    await saveLink(r);
+    this.refresh(id);
+  },
+  shown() { try { return localStorage.getItem('nb-imn-hide') !== '1'; } catch { return true; } },
+  setShown(v) { try { localStorage.setItem('nb-imn-hide', v ? '0' : '1'); } catch { /* niente */ } $$('.imn-layer').forEach(l => l.classList.toggle('imn-off', !v)); },
+  // lo strato delle definizioni sopra un’immagine; host è l’elemento posizionato che contiene l’immagine
+  attach(host, img, imageId, { force = false } = {}) {
+    if (!host || !img || !imageId) return null;
+    let layer = [...host.children].find(x => x.classList && x.classList.contains('imn-layer') && x.dataset.img === imageId);
+    if (!layer) {
+      if (!force && !this.of(imageId).length) return null;
+      layer = document.createElement('div');
+      layer.className = 'imn-layer';
+      layer.dataset.img = imageId;
+      host.appendChild(layer);
+      layer._img = img;
+      const place = () => {
+        if (!img.isConnected) return;
+        if (host === img.parentElement && host.classList.contains('imn-fill')) { layer.style.cssText = 'left:0;top:0;width:100%;height:100%'; return; }
+        layer.style.left = `${img.offsetLeft}px`; layer.style.top = `${img.offsetTop}px`;
+        layer.style.width = `${img.offsetWidth}px`; layer.style.height = `${img.offsetHeight}px`;
+      };
+      layer._place = place;
+      place();
+      img.addEventListener('load', place);
+      if (window.ResizeObserver) { const ro = new ResizeObserver(place); ro.observe(img); layer._ro = ro; }
+      // un tocco sui riquadri non apre l’ingrandimento e non sposta la tavola
+      ['pointerdown', 'mousedown', 'touchstart'].forEach(ev => layer.addEventListener(ev, e => { if (e.target.closest('.imn-pin')) e.stopPropagation(); }, { passive: true }));
+      layer.addEventListener('click', e => {
+        const pin = e.target.closest('.imn-pin');
+        if (!pin) return;
+        e.preventDefault(); e.stopPropagation();
+        this.pop(pin, imageId, pin.dataset.n);
+      });
+    }
+    this.render(layer);
+    return layer;
+  },
+  render(layer) {
+    const id = layer.dataset.img;
+    const notes = this.of(id);
+    layer.classList.toggle('imn-off', !this.shown());
+    layer.innerHTML = notes.map((n, i) => `<button type="button" class="imn-pin" data-n="${esc(n.id)}" style="left:${(n.x * 100).toFixed(3)}%;top:${(n.y * 100).toFixed(3)}%;width:${(n.w * 100).toFixed(3)}%;height:${(n.h * 100).toFixed(3)}%" aria-label="Definizione ${i + 1}: ${esc((n.t || '').split('\n')[0].slice(0, 60))}"><i class="imn-dot" aria-hidden="true"></i></button>`).join('');
+    // se stai aggiungendo definizioni, lo strato per disegnare i riquadri resta sopra
+    if (this._add && this._add.layer === layer) layer.appendChild(this._add.ov);
+    if (layer._place) layer._place();
+  },
+  refresh(id) {
+    $$(`.imn-layer[data-img="${id}"]`).forEach(l => this.render(l));
+    // le immagini delle sezioni che ancora non avevano definizioni
+    $$(`.img-box > img.nb-img[data-img="${id}"]`).forEach(img => this.attach(img.parentElement, img, id));
+  },
+  closePop() { $$('.imn-pop').forEach(p => p.remove()); document.removeEventListener('pointerdown', this._outside, true); },
+  placePop(pop, anchor) {
+    const r = anchor.getBoundingClientRect();
+    document.body.appendChild(pop);
+    const pw = pop.offsetWidth, ph = pop.offsetHeight, vw = innerWidth, vh = innerHeight;
+    let left = Math.min(Math.max(8, r.left + r.width / 2 - pw / 2), vw - pw - 8);
+    let top = r.bottom + 8;
+    if (top + ph > vh - 8) top = Math.max(8, r.top - ph - 8);
+    pop.style.left = `${left}px`; pop.style.top = `${top}px`;
+    this._outside = e => { if (!e.target.closest('.imn-pop') && !e.target.closest('.imn-pin')) this.closePop(); };
+    setTimeout(() => document.addEventListener('pointerdown', this._outside, true), 0);
+  },
+  // la definizione, con modifica ed eliminazione
+  pop(pin, imageId, noteId) {
+    this.closePop();
+    const n = this.of(imageId).find(x => x.id === noteId);
+    if (!n) return;
+    $$('.imn-pin.on').forEach(x => x.classList.remove('on'));
+    pin.classList.add('on');
+    const pop = document.createElement('div');
+    pop.className = 'imn-pop';
+    pop.setAttribute('role', 'dialog');
+    pop.innerHTML = `<div class="imn-pop-t notes">${renderMd(n.t || '')}</div>
+      <div class="imn-pop-a"><button type="button" class="btn sm ghost" data-imn="edit">✎ Modifica</button><button type="button" class="btn sm ghost danger" data-imn="del">🗑</button><button type="button" class="btn sm" data-imn="x">Chiudi</button></div>`;
+    pop.addEventListener('click', async e => {
+      const b = e.target.closest('[data-imn]');
+      if (!b) return;
+      if (b.dataset.imn === 'x') { this.closePop(); pin.classList.remove('on'); return; }
+      if (b.dataset.imn === 'del') { this.closePop(); await this.set(imageId, this.of(imageId).filter(x => x.id !== noteId)); toast('Definizione tolta'); return; }
+      if (b.dataset.imn === 'edit') { this.closePop(); this.editor(pin, imageId, n); }
+    });
+    this.placePop(pop, pin);
+  },
+  editor(anchor, imageId, note, onDone) {
+    this.closePop();
+    const pop = document.createElement('div');
+    pop.className = 'imn-pop imn-edit';
+    pop.innerHTML = `<label class="field"><span>Definizione</span><textarea class="input" rows="4" placeholder="Es. Ansa lenticolare: fibre del pallido interno che girano attorno al margine della capsula interna…">${esc(note.t || '')}</textarea></label>
+      <div class="imn-pop-a"><button type="button" class="btn sm ghost" data-imn="no">Annulla</button><button type="button" class="btn sm primary" data-imn="ok">Salva</button></div>`;
+    const ta = $('textarea', pop);
+    const finish = async ok => {
+      this.closePop();
+      if (ok) {
+        const t = ta.value.trim();
+        const list = this.of(imageId).filter(x => x.id !== note.id);
+        if (t) list.push({ ...note, t });
+        await this.set(imageId, list);
+        if (t) toast('Definizione salvata: un tocco sul riquadro la mostra');
+      }
+      if (onDone) onDone(ok);
+    };
+    pop.addEventListener('click', e => { const b = e.target.closest('[data-imn]'); if (b) finish(b.dataset.imn === 'ok'); });
+    ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) finish(true); if (e.key === 'Escape') { e.stopPropagation(); finish(false); } });
+    this.placePop(pop, anchor);
+    this._outside = () => {};
+    setTimeout(() => ta.focus(), 30);
+  },
+  // aggiunta: trascini un riquadro sopra la parola (o tocchi un punto)
+  startAdd(host, img, imageId, { onEnd } = {}) {
+    this.stopAdd();
+    const layer = this.attach(host, img, imageId, { force: true });
+    layer.classList.remove('imn-off');
+    const ov = document.createElement('div');
+    ov.className = 'imn-add';
+    layer.appendChild(ov);
+    const bar = document.createElement('div');
+    bar.className = 'imn-addbar';
+    bar.innerHTML = '<span>💬 <b>Trascina un riquadro sopra una parola</b> (o tocca un punto), poi scrivi la definizione.</span><button type="button" class="btn sm primary">Fine</button>';
+    document.body.appendChild(bar);
+    let st = null, box = null;
+    const pt = e => { const r = layer.getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))]; };
+    const stop = e => { e.stopPropagation(); };
+    ['mousedown', 'touchstart', 'wheel'].forEach(ev => ov.addEventListener(ev, stop, { passive: true }));
+    ov.addEventListener('click', e => { e.stopPropagation(); e.preventDefault(); });
+    ov.addEventListener('pointerdown', e => {
+      e.stopPropagation(); e.preventDefault();
+      if (this._editing) return;
+      ov.setPointerCapture(e.pointerId);
+      st = pt(e);
+      box = document.createElement('div'); box.className = 'imn-draft'; ov.appendChild(box);
+    });
+    ov.addEventListener('pointermove', e => {
+      if (!st || !box) return;
+      e.stopPropagation();
+      const q = pt(e);
+      const x = Math.min(st[0], q[0]), y = Math.min(st[1], q[1]);
+      Object.assign(box.style, { left: `${x * 100}%`, top: `${y * 100}%`, width: `${Math.abs(q[0] - st[0]) * 100}%`, height: `${Math.abs(q[1] - st[1]) * 100}%` });
+    });
+    ov.addEventListener('pointerup', e => {
+      if (!st) return;
+      e.stopPropagation();
+      const q = pt(e);
+      let x = Math.min(st[0], q[0]), y = Math.min(st[1], q[1]), w = Math.abs(q[0] - st[0]), h = Math.abs(q[1] - st[1]);
+      const r = layer.getBoundingClientRect();
+      if (w * r.width < 12 || h * r.height < 8) { w = Math.min(0.16, 90 / r.width); h = Math.min(0.08, 28 / r.height); x = Math.max(0, Math.min(1 - w, st[0] - w / 2)); y = Math.max(0, Math.min(1 - h, st[1] - h / 2)); }
+      st = null;
+      Object.assign(box.style, { left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%` });
+      const note = { id: uid(), x: +x.toFixed(4), y: +y.toFixed(4), w: +w.toFixed(4), h: +h.toFixed(4), t: '' };
+      this._editing = true;
+      const draft = box;
+      this.editor(draft, imageId, note, () => { this._editing = false; draft.remove(); if (this._add && this._add.ov === ov) layer.appendChild(ov); });
+    });
+    const end = () => { this.stopAdd(); if (onEnd) onEnd(); };
+    bar.querySelector('button').onclick = end;
+    this._add = { ov, bar, layer, imageId };
+  },
+  stopAdd() {
+    const a = this._add;
+    if (!a) return;
+    this._add = null;
+    a.ov.remove(); a.bar.remove();
+    this.closePop();
+    this._editing = false;
+    if (!this.of(a.imageId).length) a.layer.remove(); else this.render(a.layer);
+  }
+};
+
 function openLightbox(imageId) {
   if (!imageById(imageId)) return;
   const ctx = currentSectionContext();
@@ -3624,6 +3811,8 @@ function openLightbox(imageId) {
     <div class="overlay full lightbox" role="dialog" aria-modal="true" aria-label="Immagine">
       <div class="lb-img"><img class="nb-img" data-img="${imageId}" alt=""></div>
       <div class="lb-actions">
+        <button class="btn" data-lb="imn" title="Trascina un riquadro sopra una parola dell’immagine e scrivi la definizione: poi un tocco la mostra">💬 Definizioni${ImgNotes.of(imageId).length ? ` (${ImgNotes.of(imageId).length})` : ''}</button>
+        ${ImgNotes.of(imageId).length ? `<button class="btn ghost" data-lb="imnvis" aria-pressed="${ImgNotes.shown()}" title="Mostra o nascondi i riquadri delle definizioni (su tutte le immagini)">${ImgNotes.shown() ? '👁 Nascondi i riquadri' : '👁 Mostra i riquadri'}</button>` : ''}
         ${ctx ? '<button class="btn" data-lb="io">Crea image occlusion</button>' : ''}
         ${ctx && ctx.sectionId && typeof moveImageFlow === 'function' ? '<button class="btn" data-lb="move" title="Su, giù, in cima al paragrafo, in un’altra sezione o elimina">↕ Sposta</button>' : ''}
         ${ctx && ctx.sectionId && new RegExp(`\\(img:${imageId}\\)`).test((secById(ctx.sectionId) || {}).md || '') ? '<button class="btn" data-lb="size" title="Più piccola o più grande, al centro o accanto al testo">↔ Dimensione e posizione</button>' : ''}
@@ -3635,10 +3824,23 @@ function openLightbox(imageId) {
         <button class="btn primary" data-lb="close">Chiudi</button>
       </div>
     </div>`;
-  const close = () => { root.innerHTML = ''; document.removeEventListener('keydown', onKey, true); };
-  const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  const close = () => { ImgNotes.stopAdd(); ImgNotes.closePop(); root.innerHTML = ''; document.removeEventListener('keydown', onKey, true); };
+  const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); if ($('.imn-pop')) { ImgNotes.closePop(); return; } if (ImgNotes._add) { ImgNotes.stopAdd(); return; } close(); } };
   document.addEventListener('keydown', onKey, true);
   $('[data-lb="close"]', root).onclick = close;
+  // v4.96: definizioni sull’immagine
+  const lbHost = $('.lb-img', root), lbImg = $('.lb-img img', root);
+  const lbAttach = () => ImgNotes.attach(lbHost, lbImg, imageId);
+  if (lbImg.complete) lbAttach(); else lbImg.addEventListener('load', lbAttach, { once: true });
+  setTimeout(lbAttach, 60);
+  const imnB = $('[data-lb="imn"]', root);
+  imnB.onclick = () => {
+    if (ImgNotes._add) { ImgNotes.stopAdd(); imnB.classList.remove('on'); return; }
+    imnB.classList.add('on');
+    ImgNotes.startAdd(lbHost, lbImg, imageId, { onEnd: () => { imnB.classList.remove('on'); const n = ImgNotes.of(imageId).length; imnB.textContent = `💬 Definizioni${n ? ` (${n})` : ''}`; } });
+  };
+  const imnV = $('[data-lb="imnvis"]', root);
+  if (imnV) imnV.onclick = () => { const v = !ImgNotes.shown(); ImgNotes.setShown(v); imnV.textContent = v ? '👁 Nascondi i riquadri' : '👁 Mostra i riquadri'; imnV.setAttribute('aria-pressed', String(v)); };
   const io = $('[data-lb="io"]', root);
   if (io) io.onclick = () => { close(); openOcclusionEditor({ imageId, ...ctx }); };
   const rc = $('[data-lb="recrop"]', root);

@@ -1467,6 +1467,7 @@ function openAtlasViewer({ kind, items, startIdx = 0, onChanged = null }) {
       <footer class="av-foot" id="avFoot">
         <button type="button" class="btn sm" data-av="ann" id="avAnnBtn" aria-pressed="false">🖍 Annota</button>
         <button type="button" class="btn sm" data-av="notes" aria-pressed="false">📝 Note</button>
+        <button type="button" class="btn sm" data-av="imn" id="avImnBtn" aria-pressed="false" title="Trascina un riquadro sopra una parola della tavola e scrivi la definizione: poi un tocco la mostra">💬 Definizioni</button>
         <button type="button" class="btn sm" data-av="addphoto">＋ Foto</button>
         <button type="button" class="btn sm" data-av="labels" id="avLblBtn">🏷 Etichette</button>
         <button type="button" class="btn sm" data-av="io">🧩 Occlusion</button>
@@ -1991,7 +1992,12 @@ function openAtlasViewer({ kind, items, startIdx = 0, onChanged = null }) {
     const it = cur();
     const s = it.sec;
     mainZP.reset(false);
+    ImgNotes.stopAdd();
+    $$('.imn-layer', mediaEl).forEach(l => l.remove());
     imgEl.src = imageUrl(it.imgId) || MISSING_IMG;
+    mediaEl.classList.add('imn-fill');
+    ImgNotes.attach(mediaEl, imgEl, it.imgId);
+    { const nI = ImgNotes.of(it.imgId).length; const bI = $('#avImnBtn', root); if (bI) { bI.textContent = `💬 Definizioni${nI ? ` (${nI})` : ''}`; bI.classList.remove('on'); bI.setAttribute('aria-pressed', 'false'); } }
     imgEl.alt = hideTitles && !revealed ? 'Tavola' : (it.cap || s.title);
     fitMedia(stageEl, mediaEl, imgEl, it.imgId);
     paintOverlay();
@@ -2031,6 +2037,7 @@ function openAtlasViewer({ kind, items, startIdx = 0, onChanged = null }) {
 
   const close = (notify = true) => {
     flushSave();
+    ImgNotes.stopAdd(); ImgNotes.closePop();
     ro.disconnect();
     mainZP.destroy();
     pinZP.destroy();
@@ -2043,6 +2050,8 @@ function openAtlasViewer({ kind, items, startIdx = 0, onChanged = null }) {
     const typing = e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
     if (e.key === 'Escape') {
       e.stopPropagation();
+      if ($('.imn-pop')) { ImgNotes.closePop(); return; }
+      if (ImgNotes._add) { ImgNotes.stopAdd(); return; }
       if (!popBg.hidden) { closePop(); return; }
       if (annotating) { annotating = false; paintAnnBar(); return; }
       close();
@@ -2104,6 +2113,13 @@ function openAtlasViewer({ kind, items, startIdx = 0, onChanged = null }) {
     else if (act === 'ann') { annotating = !annotating; paintAnnBar(); }
     else if (act === 'notes') { notesOpen = !notesOpen; renderDrawer(); }
     else if (act === 'open') { close(); go(`#/sec/${it.sec.id}/read`); }
+    else if (act === 'imn') {
+      const bI = $('#avImnBtn', root);
+      if (ImgNotes._add) { ImgNotes.stopAdd(); return; }
+      if (annotating) { annotating = false; paintAnnBar(); }
+      bI.classList.add('on'); bI.setAttribute('aria-pressed', 'true');
+      ImgNotes.startAdd(mediaEl, imgEl, it.imgId, { onEnd: () => { const nI = ImgNotes.of(it.imgId).length; bI.textContent = `💬 Definizioni${nI ? ` (${nI})` : ''}`; bI.classList.remove('on'); bI.setAttribute('aria-pressed', 'false'); } });
+    }
     else if (act === 'edit') { close(); go(`#/sec/${it.sec.id}/edit`); }
     else if (act === 'labels') { close(); startLabels(it.sec, it.imgId); }
     else if (act === 'io') { close(); openOcclusionEditor({ imageId: it.imgId, notebookId: it.sec.notebookId, sectionId: it.sec.id }); }

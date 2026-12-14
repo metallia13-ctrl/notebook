@@ -8017,6 +8017,9 @@ function sectionMasks(sec) {
   return map;
 }
 const ioMaskCount = sec => (S().showImages === false ? 0 : [...sectionMasks(sec).values()].reduce((a, l) => a + l.length, 0));
+// v4.98: le immagini chiuse di ogni sezione (su questo dispositivo)
+const imgShutOf = secId => { try { return new Set(JSON.parse(localStorage.getItem(`nb-imgshut:${secId}`) || '[]')); } catch { return new Set(); } };
+const imgShutSave = (secId, set) => { try { if (set.size) localStorage.setItem(`nb-imgshut:${secId}`, JSON.stringify([...set])); else localStorage.removeItem(`nb-imgshut:${secId}`); } catch { /* niente */ } };
 function prepareImages(article, sec, { cloze = false } = {}) {
   const imgs = article ? $$('img', article).filter(i => !i.closest('.html-embed, .img-box')) : [];
   if (!imgs.length) return { count: 0, masks: [] };
@@ -8025,6 +8028,8 @@ function prepareImages(article, sec, { cloze = false } = {}) {
   const maskMap = cloze && show ? sectionMasks(sec) : new Map();
   const masks = [];
   const seen = new Map();
+  const foldSeen = new Map();
+  const shut = sec ? imgShutOf(sec.id) : new Set();
   imgs.forEach(img => {
     const box = document.createElement('span');
     box.className = 'img-box';
@@ -8044,6 +8049,38 @@ function prepareImages(article, sec, { cloze = false } = {}) {
     ph.addEventListener('click', () => box.classList.add('img-on'));
     box.append(ph, img);
     const imgId = img.dataset.img;
+    // v4.96: le definizioni scritte sull’immagine (un tocco sul riquadro le mostra)
+    if (imgId && typeof ImgNotes !== 'undefined') ImgNotes.attach(box, img, imgId);
+    // v4.98: ogni immagine si chiude con la sua freccia, come i paragrafi (resta ricordato per la sezione)
+    if (imgId && sec) {
+      const fk = `${imgId}:${foldSeen.get(imgId) || 0}`;
+      foldSeen.set(imgId, (foldSeen.get(imgId) || 0) + 1);
+      box.dataset.fk = fk;
+      const cap = (img.getAttribute('alt') || '').trim();
+      const fb = document.createElement('button');
+      fb.type = 'button';
+      fb.className = 'img-fold';
+      fb.textContent = '▾';
+      fb.title = 'Chiudi l’immagine (resta una riga da toccare per riaprirla)';
+      fb.setAttribute('aria-label', 'Chiudi l’immagine');
+      const bar = document.createElement('button');
+      bar.type = 'button';
+      bar.className = 'img-shutbar';
+      bar.innerHTML = `<span class="img-shut-ar" aria-hidden="true">▸</span> 🖼 ${esc(cap || 'Immagine')}`;
+      bar.setAttribute('aria-label', `Apri l’immagine${cap ? ` ${cap}` : ''}`);
+      const setShut = v => {
+        box.classList.toggle('img-shut', v);
+        const set = imgShutOf(sec.id);
+        if (v) set.add(fk); else set.delete(fk);
+        imgShutSave(sec.id, set);
+        if (!v) requestAnimationFrame(() => $$('.imn-layer', box).forEach(l => l._place && l._place()));
+        document.dispatchEvent(new CustomEvent('nb-imgshut'));
+      };
+      fb.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); setShut(true); });
+      bar.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); setShut(false); });
+      box.append(fb, bar);
+      if (shut.has(fk)) box.classList.add('img-shut');
+    }
     if (!cloze && sec && imgId) {
       const occ = seen.get(imgId) || 0;
       seen.set(imgId, occ + 1);
@@ -8086,14 +8123,29 @@ function bindImagesToggle(btn, count) {
   if (!btn) return;
   if (!count) { btn.hidden = true; return; }
   btn.hidden = false;
-  btn.textContent = S().showImages === false ? 'Mostra immagini' : 'Nascondi immagini';
+  // v4.98: chiude o riapre tutte le immagini di questa sezione (ognuna si riapre anche da sola con un tocco)
+  const art = btn.closest('.fold-tools, .cz-tools, header, div')?.parentElement?.querySelector('.notes') || $('#view .notes');
+  const boxes = () => $$('.img-box[data-fk]', art || document);
+  const paint = () => { const all = boxes(); const anyOpen = all.some(b => !b.classList.contains('img-shut')); btn.textContent = anyOpen ? `▴ Chiudi le immagini (${all.length})` : `▾ Apri le immagini (${all.length})`; };
+  if (S().showImages === false) {
+    // la vecchia impostazione “nascondi tutte”: la sostituiscono le frecce, la riporto com’era
+    S().showImages = true; Settings.save();
+    $$('.imgs-off').forEach(x => x.classList.remove('imgs-off'));
+  }
+  paint();
   btn.addEventListener('click', () => {
-    S().showImages = S().showImages === false;
-    Settings.save();
-    const y = window.scrollY;
-    route();
-    window.scrollTo(0, y);
+    const all = boxes();
+    const anyOpen = all.some(b => !b.classList.contains('img-shut'));
+    const m = location.hash.match(/^#\/sec\/([^/]+)/);
+    const secId = m && m[1];
+    const set = secId ? imgShutOf(secId) : new Set();
+    all.forEach(b => { b.classList.toggle('img-shut', anyOpen); if (anyOpen) set.add(b.dataset.fk); else set.delete(b.dataset.fk); });
+    if (secId) imgShutSave(secId, set);
+    if (!anyOpen) requestAnimationFrame(() => $$('.imn-layer').forEach(l => l._place && l._place()));
+    paint();
   });
+  const onShut = () => { if (!btn.isConnected) { document.removeEventListener('nb-imgshut', onShut); return; } paint(); };
+  document.addEventListener('nb-imgshut', onShut);
 }
 
 /* =====================================================================
@@ -14082,6 +14134,53 @@ function imvCut(md, t) {
   return a + (a && b && !/\n$/.test(a) && !/^\n/.test(b) ? ' ' : '') + b;
 }
 const imvTidy = md => md.replace(/\n{3,}/g, '\n\n').replace(/^\n+/, '');
+/* v4.97: negli elenchi l’immagine si sposta di una voce alla volta. Sta in fondo alla riga della voce
+   (così l’elenco e i sottoelenchi restano intatti): accanto al testo si affianca da quella voce in giù. */
+const IMV_LIST_RE = /^(\s*)([-*+]|\d+[.)])(\s+)/;
+const imvIsList = b => b && !b.head && IMV_LIST_RE.test(b.text.split('\n')[0]);
+function imvLines(md, b) {
+  const out = [];
+  let pos = b.start;
+  b.text.split('\n').forEach(l => { out.push({ start: pos, end: pos + l.length, text: l }); pos += l.length + 1; });
+  return out;
+}
+// mette l’immagine in fondo alla riga n-esima dell’elenco che inizia in listStart
+function imvPutOnLine(md, listStart, n, raw) {
+  const sp = mdBlockSpans(md).find(x => x.start === listStart);
+  if (!sp) return null;
+  const ls = imvLines(md, sp);
+  const L = ls[Math.max(0, Math.min(n, ls.length - 1))];
+  const head = md.slice(0, L.end).replace(/[ \t]+$/, '');
+  return `${head} ${raw}${md.slice(L.end)}`;
+}
+function imvListStep(md, dir, t, spans, bi) {
+  const b = spans[bi];
+  if (imvIsList(b)) {
+    const ls = imvLines(md, b);
+    const j = ls.findIndex(l => l.start <= t.start && t.end <= l.end);
+    if (j < 0) return null;
+    const cut = imvCut(md, t);
+    const startCut = b.start;
+    // dopo il taglio la riga potrebbe essere sparita (immagine da sola su una riga): ricalcolo l’elenco
+    const lenCut = imvLines(cut, mdBlockSpans(cut).find(x => x.start === startCut) || b).length;
+    const lost = lenCut < ls.length ? 1 : 0;
+    if (dir < 0) {
+      if (j === 0) return imvTidy(`${cut.slice(0, b.start)}${t.raw}\n\n${cut.slice(b.start)}`);
+      return imvPutOnLine(cut, startCut, j - 1, t.raw);
+    }
+    const next = j + 1 - lost;
+    if (next >= lenCut) return imvTidy(imvCut(`${md.slice(0, b.end)}\n\n${t.raw}${md.slice(b.end)}`, t));
+    return imvPutOnLine(cut, startCut, next, t.raw);
+  }
+  // l’immagine è un blocco da sola e il vicino è un elenco: entra nell’elenco (sulla prima o sull’ultima voce)
+  const nb = spans[bi + dir];
+  if (!imvIsList(nb) || b.text.trim() !== t.raw) return null;
+  const cut = imvTidy(imvCut(md, t));
+  const sp = mdBlockSpans(cut).find(x => imvIsList(x) && cut.slice(x.start, x.end) === nb.text);
+  if (!sp) return null;
+  const n = dir > 0 ? 0 : imvLines(cut, sp).length - 1;
+  return imvPutOnLine(cut, sp.start, n, t.raw);
+}
 // un passo su (dir = -1) o giù (+1). Restituisce il nuovo Markdown (ancora segnato) o null se è già al limite.
 function imvStep(md, dir) {
   const t = imvFind(md);
@@ -14090,6 +14189,8 @@ function imvStep(md, dir) {
   const bi = spans.findIndex(b => b.start <= t.start && t.end <= b.end);
   if (bi < 0) return null;
   const b = spans[bi];
+  const viaList = imvListStep(md, dir, t, spans, bi);
+  if (viaList) return viaList;
   const toks = [];
   const re = new RegExp(`!\\[[^\\]\\n]*\\]\\(img:[a-z0-9]+${IMV_MARK}?\\)`, 'g');
   let m;
@@ -14154,6 +14255,12 @@ function imvWhere(md) {
   let n = spans.length;
   for (let i = bi + 1; i < spans.length; i++) if (spans[i].head) { n = i; break; }
   const title = h >= 0 ? spans[h].text.replace(/^#+\s*/, '').replace(/\*\*|__|==|`/g, '').trim() : '';
+  // v4.97: in un elenco dico accanto a quale voce si trova
+  if (imvIsList(spans[bi])) {
+    const L = imvLines(md, spans[bi]).find(l => l.start <= t.start && t.end <= l.end);
+    const voce = L ? L.text.replace(new RegExp(`!\\[[^\\]\\n]*\\]\\(img:[a-z0-9]+${IMV_MARK}?\\)`, 'g'), '').replace(IMV_LIST_RE, '').replace(/\*\*|__|==|`|\{\{|\}\}/g, '').trim() : '';
+    return `${title ? `“${title.slice(0, 40)}”` : 'Inizio della sezione'} · nell’elenco, accanto a “${voce.slice(0, 50) || '…'}”`;
+  }
   return `${title ? `“${title.slice(0, 50)}”` : 'Inizio della sezione'} · blocco ${bi - h} di ${n - h - 1}`;
 }
 // porta in vista l’immagine (sopra il pannello dei comandi)
