@@ -4135,7 +4135,7 @@ function planHtml(key, pl) {
     const o = it.o, s = o.secs[0];
     return `<li class="plan-it t-${it.type} ${it.done ? 'done' : ''}">
       ${isToday ? `<label class="plan-chk"><input type="checkbox" data-plan-chk="${o.x.id}" ${it.done ? 'checked' : ''} aria-label="Fatto"></label>` : '<span class="plan-chk"></span>'}
-      <div class="plan-tx"><span class="plan-kind">${PLAN_KIND[it.type]}</span> ${s ? `<a href="#/sec/${s.id}/read">${esc(o.x.q)}</a>` : esc(o.x.q)} <span class="eq-n" title="Volte che è uscita">${eqFreq(o.x)}×</span>
+      <div class="plan-tx"><span class="plan-kind">${PLAN_KIND[it.type]}</span> ${s ? `<a href="#/sec/${s.id}/cloze" data-eq-open="${o.secs.map(z => z.id).join(',')}" title="${o.secs.length > 1 ? `Scegli quale delle ${o.secs.length} pagine aprire, in Cloze` : 'Apri in Cloze'}">${esc(o.x.q)}</a>${o.secs.length > 1 ? ` <small class="muted-inline">(${o.secs.length} pagine)</small>` : ''}` : esc(o.x.q)} <span class="eq-n" title="Volte che è uscita">${eqFreq(o.x)}×</span>
         ${it.diff && it.diff !== 2 ? `<span class="plan-diff d${it.diff}" title="${it.diffAuto ? 'Stimata dalla lunghezza delle sezioni: la cambi con ✎' : 'Scelta da te'}">${EQ_DIFF[it.diff]}</span>` : ''}
         ${it.pinned ? '<span class="plan-pin" title="L’hai messo tu in questo giorno">📌</span>' : ''}
         ${it.twin ? `<span class="plan-twin" title="Argomenti simili nello stesso giorno si confondono facilmente">⚠ simile a “${esc(it.twin.length > 40 ? it.twin.slice(0, 39) + '…' : it.twin)}”</span>` : ''}</div>
@@ -7227,7 +7227,7 @@ function vivaRender() {
         <div class="actions">
           ${canFollow ? `<button class="btn primary" type="button" data-act="vv-follow">Approfondimento: rispondi</button>` : ''}
           <button class="btn ${canFollow ? '' : 'primary'}" type="button" data-act="vv-next">${s.items.length >= vivaTotal(s) ? 'Vedi il riepilogo' : 'Prossima domanda'}</button>
-          ${c.secId ? `<a class="btn ghost" href="#/sec/${c.secId}/read">Apri la sezione</a>` : ''}
+          ${c.secId ? `<a class="btn ghost" href="#/sec/${c.secId}/cloze" ${c.ctx && (c.ctx.secIds || []).length > 1 ? `data-eq-open="${c.ctx.secIds.join(',')}"` : ''}>Apri la sezione</a>` : ''}
         </div>
       </div>`);
     bindStop();
@@ -7270,7 +7270,7 @@ function vivaSummary() {
       </ul>
       <h3 class="sub3">Domande</h3>
       <ol class="viva-qs">${s.items.map(i => `<li><b>${i.ev.voto}/30</b> · ${i.part ? `<small class="muted-inline">${esc(i.part)}</small> ` : ''}${esc(i.q)}${(i.followups || []).map(f => `<br><small>↳ ${f.ev.voto}/30 · ${esc(f.q)}</small>`).join('')}</li>`).join('')}</ol>
-      ${miss.length ? `<h3 class="sub3">Da ripassare</h3><ul class="viva-miss">${miss.slice(0, 15).map(x => `<li>${x.sec && secById(x.sec) ? `<a href="#/sec/${x.sec}/read">${esc(x.label)}</a>` : `<b>${esc(x.label)}</b>`}: ${esc(x.m)}</li>`).join('')}</ul>` : ''}
+      ${miss.length ? `<h3 class="sub3">Da ripassare</h3><ul class="viva-miss">${miss.slice(0, 15).map(x => `<li>${x.sec && secById(x.sec) ? `<a href="#/sec/${x.sec}/cloze">${esc(x.label)}</a>` : `<b>${esc(x.label)}</b>`}: ${esc(x.m)}</li>`).join('')}</ul>` : ''}
       <div class="actions"><button class="btn primary" type="button" data-act="vv-again">${s.exam ? (s.exam.one ? 'Rifalla' : 'Un altro esame') : 'Un’altra interrogazione'}</button>${s.exam ? `<a class="btn ghost" href="#/examq/prep/${encodeURIComponent(s.exam.key)}">Preparazione all’esame</a>` : '<a class="btn ghost" href="#/viva">Cambia argomento</a>'}</div>
     </div>`);
   on('[data-act="vv-again"]', 'click', () => { vivaState.s = null; route(); });

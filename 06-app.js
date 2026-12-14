@@ -1639,8 +1639,8 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
-  { v: "4.82", title: "Domande d’esame: l’argomento si apre in Cloze", html: `      <ul>
-        <li><strong>Sempre in Cloze</strong>: toccando l’argomento di una domanda d’esame (nell’allenamento, nella simulazione, nell’appello vero e nella preparazione all’esame) la sezione si apre in <em>Cloze</em> invece che in <em>Leggi</em>, così non vedi subito le risposte.</li>
+  { v: "4.83", title: "Domande d’esame: l’argomento si apre in Cloze (anche nel piano)", html: `      <ul>
+        <li><strong>Sempre in Cloze</strong>: toccando l’argomento di una domanda d’esame (nell’allenamento, nella simulazione, nell’appello vero, nella preparazione all’esame e nel <em>piano giorno per giorno</em>, e “Apri la sezione” nell’interrogazione) la sezione si apre in <em>Cloze</em> invece che in <em>Leggi</em>, così non vedi subito le risposte.</li>
         <li><strong>Scegli la pagina</strong>: se la domanda è collegata a più sezioni, prima ti chiede quale aprire (con materia e cartella di ognuna).</li>
         <li><strong>📖 nell’elenco</strong>: accanto a ogni domanda con pagine collegate c’è il pulsante 📖 (col numero, se sono più di una); anche nella scheda della domanda c’è <em>📖 Apri l’argomento</em>.</li>
       </ul>` },
