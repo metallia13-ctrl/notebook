@@ -1231,6 +1231,8 @@ const MORE_ITEMS = [
   ['pad', 'Blocco note', 'Tutte le pagine scritte a mano (blocco note e fogli nei PDF), divise per cartelle'],
   ['fs', 'Schermo intero', 'Nasconde le barre del tablet, in alto e in basso'],
   ['split', 'Affianca', 'Una sezione o un PDF di fianco, per confrontare due cose'],
+  ['suoni', 'Suoni per studiare', 'Rumore marrone, rosa, bianco, pioggia, onde, ventilatore, o un video di YouTube, mentre studi'],
+  ['pausa', 'Pausa: Sudoku', 'Cinque minuti per staccare; il tempo qui non conta come studio'],
   ['doppioni', 'Trova i doppioni', 'Sezioni doppie da unire (anche scritte con parole diverse) e frasi ripetute dentro le sezioni'],
   ['search', 'Cerca ovunque', 'Appunti, flashcard, testo dei PDF, glossario, note cliniche'],
   ['studyhub', 'StudyHub', 'Il tuo planner, aperto qui accanto senza lasciare il Notebook'],
@@ -1640,6 +1642,12 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.91", title: "Suoni per studiare, Pausa con il Sudoku, Affianca sempre a portata", html: `      <ul>
+        <li><strong>⇆ Affianca nella barra delle schede</strong>: resta in alto mentre scorri, insieme a Cloze, Leggi, Mappe…, sempre visibile a destra (con ⚙).</li>
+        <li><strong>Nuovo: 🎧 Suoni</strong> (Strumenti e Altro): rumore <strong>marrone</strong>, rosa, bianco, pioggia, onde, ventilatore, generati dall’app senza internet e senza pubblicità. Continuano mentre giri per l’app (e di solito anche a schermo spento, con i comandi nella tendina di Android). Volume, spegnimento dopo 25/50/90/120 minuti, una pastiglia in basso per fermarli.</li>
+        <li><strong>Da YouTube</strong>: incolli un link e si apre in un piccolo lettore in un angolo, che resta aperto mentre studi; i link restano salvati.</li>
+        <li><strong>Nuovo: ☕ Pausa</strong>: un Sudoku (facile, medio, difficile) con note a matita, errori in rosso, numeri esauriti spenti, tastiera fisica. La partita resta salvata. Il tempo passato qui <strong>non conta come studio</strong> nelle statistiche; dopo 10 minuti un promemoria gentile.</li>
+      </ul>` },
   { v: "4.90", title: "🔤 La mappa scritta a mano diventa testo", html: `      <ul>
         <li><strong>Nuovo nel Blocco note: 🔤 Trascrivi</strong> (con lo strumento Forme). L’AI (Gemini o Claude, con la tua chiave) legge la scritta a mano di ogni nodo e delle frecce e ti mostra la mappa come <strong>elenco annidato</strong>: il nodo centrale, i rami a livelli, tra parentesi la scritta sulla freccia. Le abbreviazioni restano come le hai scritte.</li>
         <li>Con un nodo scelto trascrive solo lui e i suoi rami. Puoi correggere il testo, <strong>copiarlo</strong> o metterlo <strong>in fondo alla sezione aperta</strong> (sotto “Mappa (trascritta)”; il testo di prima resta in 🕘 Versioni).</li>
@@ -3295,7 +3303,7 @@ const NavPins = {
 /* ---------- v4.14: Voci attivabili/disattivabili e Tema rapido nella barra laterale ---------- */
 const NavVis = {
   GROUPS: [
-    ['Strumenti', [['search', 'Cerca fonti'], ['quiz', 'Allenamento'], ['studyhub', 'StudyHub'], ['pad', 'Blocco note'], ['split', 'Affianca'], ['doppioni', 'Trova doppioni'], ['calendar', 'Calendario']]],
+    ['Strumenti', [['search', 'Cerca fonti'], ['quiz', 'Allenamento'], ['studyhub', 'StudyHub'], ['pad', 'Blocco note'], ['split', 'Affianca'], ['doppioni', 'Trova doppioni'], ['suoni', 'Suoni'], ['pausa', 'Pausa'], ['calendar', 'Calendario']]],
     ['Clinica', [['clinic', 'Note cliniche'], ['examq', 'Domande d’esame'], ['cases', 'Casi clinici'], ['lab', 'Laboratorio'], ['semei', 'Semeiotica'], ['papers', 'Articoli'], ['raccolta', 'Raccolta'], ['viva', 'Interrogazione'], ['scores', 'Score clinici'], ['micro', 'Microbiologia'], ['pharma', 'Farmacologia'], ['anat', 'Atlante di anatomia'], ['atlas', 'Atlante diagnostico'], ['diary', 'Diario di tirocinio']]],
     ['Altro', [['glossary', 'Glossario'], ['incomplete', 'Da completare'], ['links', 'Link utili'], ['guide', 'Guida']]]
   ],
@@ -8695,3 +8703,330 @@ function viewQuizHub(tabParam = '') {
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined') init();
 
+
+/* =====================================================================
+   v4.91: 🎧 Suoni per studiare
+   Rumori generati sul dispositivo (niente internet, niente pubblicità):
+   continuano mentre giri per l’app. Passano da un elemento audio, così su
+   Android di solito continuano anche a schermo spento, con i comandi nella
+   tendina. In più: un link di YouTube in un piccolo lettore che resta aperto.
+   ===================================================================== */
+const AMB_SOUNDS = [
+  { k: 'brown', n: 'Rumore marrone', d: 'Profondo e morbido, come un fiume lontano. Il più usato per concentrarsi.' },
+  { k: 'pink', n: 'Rumore rosa', d: 'Più chiaro del marrone, come pioggia fitta e regolare.' },
+  { k: 'white', n: 'Rumore bianco', d: 'Copre bene le voci intorno, ma è il più “frizzante”.' },
+  { k: 'rain', n: 'Pioggia', d: 'Pioggia costante con qualche goccia vicina.' },
+  { k: 'waves', n: 'Onde', d: 'Il mare che va e viene, lento.' },
+  { k: 'fan', n: 'Ventilatore', d: 'Un soffio basso e uniforme, come un ventilatore o un aereo.' }
+];
+const Ambient = {
+  ctx: null, src: [], gain: null, el: null, kind: '', timerT: 0, endsAt: 0,
+  prefs() { try { return { vol: 0.5, min: 0, yt: [], ...JSON.parse(localStorage.getItem('nb-amb') || '{}') }; } catch { return { vol: 0.5, min: 0, yt: [] }; } },
+  setPrefs(ch) { const p = { ...this.prefs(), ...ch }; try { localStorage.setItem('nb-amb', JSON.stringify(p)); } catch { /* niente */ } return p; },
+  buffer(kind) {
+    const ctx = this.ctx, sr = ctx.sampleRate, sec = 12, n = sr * sec, fade = sr;
+    const b = ctx.createBuffer(2, n, sr);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = b.getChannelData(ch);
+      let last = 0, b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      for (let i = 0; i < n; i++) {
+        const w = Math.random() * 2 - 1;
+        let v;
+        if (kind === 'white') v = w * 0.35;
+        else if (kind === 'pink' || kind === 'rain') {
+          b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759; b2 = 0.969 * b2 + w * 0.153852;
+          b3 = 0.8665 * b3 + w * 0.3104856; b4 = 0.55 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.016898;
+          v = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.09; b6 = w * 0.115926;
+        } else { last = (last + 0.02 * w) / 1.02; v = last * 3.2; }
+        d[i] = v;
+      }
+      if (kind === 'rain') {
+        // gocce vicine: brevi colpetti sparsi
+        for (let k = 0; k < sec * 9; k++) {
+          const at = Math.floor(Math.random() * (n - 2000)), amp = 0.15 + Math.random() * 0.35, len = 300 + Math.floor(Math.random() * 900);
+          for (let j = 0; j < len; j++) d[at + j] += (Math.random() * 2 - 1) * amp * Math.exp(-j / (len / 5));
+        }
+      }
+      // giunzione del giro senza scatto: la fine sfuma nell’inizio
+      for (let i = 0; i < fade; i++) { const t = i / fade; d[n - fade + i] = d[n - fade + i] * (1 - t) + d[i] * t; }
+    }
+    return b;
+  },
+  async play(kind) {
+    this.stop(true);
+    if (this.ytOpen()) this.ytClose();
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) { toast('Questo browser non può generare suoni', 'err'); return; }
+    if (!this.ctx) this.ctx = new AC();
+    if (this.ctx.state === 'suspended') await this.ctx.resume();
+    const ctx = this.ctx;
+    this.gain = ctx.createGain();
+    this.gain.gain.value = 0;
+    // passa da un elemento <audio>: su Android continua anche in sottofondo
+    let out = ctx.destination;
+    try {
+      if (ctx.createMediaStreamDestination) {
+        const dest = ctx.createMediaStreamDestination();
+        if (!this.el) { this.el = document.createElement('audio'); this.el.setAttribute('playsinline', ''); document.body.appendChild(this.el); this.el.hidden = true; }
+        this.el.srcObject = dest.stream;
+        await this.el.play();
+        out = dest;
+      }
+    } catch { out = ctx.destination; }
+    this.gain.connect(out);
+    const s = ctx.createBufferSource();
+    s.buffer = this.buffer(kind === 'rain' ? 'rain' : kind === 'waves' || kind === 'fan' ? 'brown' : kind);
+    s.loop = true;
+    let node = s;
+    if (kind === 'fan') { const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 520; lp.Q.value = 0.4; s.connect(lp); node = lp; }
+    if (kind === 'rain') { const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 350; s.connect(hp); node = hp; }
+    if (kind === 'waves') {
+      // il volume sale e scende lentamente, come le onde
+      const g2 = ctx.createGain(); g2.gain.value = 0.55;
+      const lfo = ctx.createOscillator(); lfo.frequency.value = 0.085;
+      const depth = ctx.createGain(); depth.gain.value = 0.45;
+      lfo.connect(depth); depth.connect(g2.gain); lfo.start();
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900;
+      s.connect(lp); lp.connect(g2); node = g2;
+      this.src.push(lfo);
+    }
+    node.connect(this.gain);
+    s.start();
+    this.src.push(s);
+    this.kind = kind;
+    const vol = this.prefs().vol;
+    this.gain.gain.setTargetAtTime(vol * 0.9, ctx.currentTime, 0.6);
+    this.media(AMB_SOUNDS.find(x => x.k === kind)?.n || 'Suono');
+    this.armTimer();
+    this.pill();
+  },
+  setVol(v) { this.setPrefs({ vol: v }); if (this.gain && this.ctx) this.gain.gain.setTargetAtTime(v * 0.9, this.ctx.currentTime, 0.1); },
+  stop(quick = false) {
+    clearTimeout(this.timerT); this.endsAt = 0;
+    const src = this.src; this.src = [];
+    const g = this.gain; this.gain = null;
+    const done = () => { src.forEach(x => { try { x.stop(); } catch { /* niente */ } }); try { g && g.disconnect(); } catch { /* niente */ } };
+    if (g && this.ctx && !quick) { g.gain.setTargetAtTime(0, this.ctx.currentTime, 0.4); setTimeout(done, 1500); } else done();
+    this.kind = '';
+    if (this.el && !quick) { try { this.el.pause(); } catch { /* niente */ } }
+    if ('mediaSession' in navigator && !quick) navigator.mediaSession.playbackState = 'none';
+    this.pill();
+  },
+  armTimer() {
+    clearTimeout(this.timerT);
+    const m = this.prefs().min;
+    if (!m) { this.endsAt = 0; return; }
+    this.endsAt = Date.now() + m * 60000;
+    this.timerT = setTimeout(() => { this.stop(); toast(`🎧 Suono spento dopo ${m} minuti`); }, m * 60000);
+  },
+  media(title) {
+    if (!('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({ title, artist: 'Notebook · suoni per studiare', artwork: [{ src: 'icon-192.png', sizes: '192x192', type: 'image/png' }] });
+      navigator.mediaSession.playbackState = 'playing';
+      navigator.mediaSession.setActionHandler('pause', () => this.stop());
+      navigator.mediaSession.setActionHandler('stop', () => this.stop());
+      navigator.mediaSession.setActionHandler('play', () => { if (this.lastKind) this.play(this.lastKind); });
+    } catch { /* niente */ }
+    this.lastKind = this.kind || this.lastKind;
+  },
+  // pastiglia in basso: cosa suona, pausa, apri i suoni
+  pill() {
+    let p = document.getElementById('ambPill');
+    const on = !!this.kind || this.ytOpen();
+    if (!on) { p?.remove(); return; }
+    if (!p) { p = document.createElement('div'); p.id = 'ambPill'; p.className = 'amb-pill'; document.body.appendChild(p); }
+    const name = this.kind ? (AMB_SOUNDS.find(x => x.k === this.kind)?.n || '') : 'YouTube';
+    p.innerHTML = `<a href="#/suoni" class="amb-pill-t" title="Suoni per studiare">🎧 ${esc(name)}</a><button type="button" class="amb-pill-x" aria-label="Spegni il suono">■</button>`;
+    p.querySelector('.amb-pill-x').onclick = () => { if (this.kind) this.stop(); if (this.ytOpen()) this.ytClose(); };
+  },
+  // ---- YouTube: un lettore piccolo che resta aperto mentre studi ----
+  ytId(u) {
+    const m = String(u || '').trim().match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/))([\w-]{11})/) || String(u || '').trim().match(/^([\w-]{11})$/);
+    return m ? m[1] : '';
+  },
+  ytOpen() { return !!document.getElementById('ambYt'); },
+  ytPlay(id, title = '') {
+    if (this.kind) this.stop(true);
+    let box = document.getElementById('ambYt');
+    if (!box) { box = document.createElement('div'); box.id = 'ambYt'; box.className = 'amb-yt'; document.body.appendChild(box); }
+    box.innerHTML = `<div class="amb-yt-bar"><span>${esc(title || 'YouTube')}</span><button type="button" data-yt="min" aria-label="Rimpicciolisci">▁</button><button type="button" data-yt="x" aria-label="Chiudi">✕</button></div>
+      <iframe src="https://www.youtube-nocookie.com/embed/${id}?autoplay=1&loop=1&playlist=${id}&playsinline=1&rel=0" title="${esc(title || 'YouTube')}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>`;
+    box.onclick = e => { const b = e.target.closest('[data-yt]'); if (!b) return; if (b.dataset.yt === 'x') this.ytClose(); else box.classList.toggle('min'); };
+    this.pill();
+  },
+  ytClose() { document.getElementById('ambYt')?.remove(); this.pill(); }
+};
+
+function viewSounds() {
+  const p = Ambient.prefs();
+  const yt = p.yt || [];
+  setView(`
+    <header class="page-head"><div>
+      <h1>🎧 Suoni per studiare</h1>
+      <p class="lede">Rumori di sottofondo generati qui, senza internet e senza pubblicità: continuano mentre giri per l’app (e di solito anche a schermo spento, con i comandi nella tendina di Android). Così il telefono resta lontano.</p>
+    </div></header>
+    <div class="amb-grid">${AMB_SOUNDS.map(x => `<button type="button" class="amb-card ${Ambient.kind === x.k ? 'on' : ''}" data-amb="${x.k}" aria-pressed="${Ambient.kind === x.k}">
+      <span class="amb-n">${Ambient.kind === x.k ? '⏸ ' : '▶ '}${esc(x.n)}</span><span class="amb-d">${esc(x.d)}</span></button>`).join('')}</div>
+    <div class="amb-ctl">
+      <label class="field"><span>Volume</span><input type="range" id="ambVol" min="0.05" max="1" step="0.05" value="${p.vol}"></label>
+      <label class="field"><span>Spegni dopo</span>
+        <select class="input" id="ambMin">${[[0, 'Mai'], [25, '25 minuti'], [50, '50 minuti'], [90, '1 ora e mezza'], [120, '2 ore']].map(([v, l]) => `<option value="${v}" ${p.min === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      ${Ambient.kind ? '<button type="button" class="btn" data-amb-stop>■ Spegni</button>' : ''}
+    </div>
+    <h2 class="amb-h2">Da YouTube</h2>
+    <p class="hint">Incolla il link di un video (rumore marrone, lo-fi, pioggia…): si apre in un piccolo lettore che resta in un angolo mentre studi; puoi rimpicciolirlo. YouTube si ferma se spegni lo schermo o esci dall’app (i suoni qui sopra no).</p>
+    <div class="amb-yt-add"><input class="input" id="ambYtU" placeholder="https://www.youtube.com/watch?v=…" inputmode="url" autocomplete="off"><input class="input" id="ambYtN" placeholder="Nome (facoltativo)"><button type="button" class="btn primary" data-yt-add>▶ Riproduci e salva</button></div>
+    ${yt.length ? `<ul class="list amb-yt-list">${yt.map((v, i) => `<li><button type="button" class="row" data-yt-play="${i}"><span class="row-main"><span class="row-title">▶ ${esc(v.n || 'Video')}</span><span class="row-sub">youtube.com/watch?v=${esc(v.id)}</span></span></button><button type="button" class="btn sm ghost" data-yt-del="${i}" aria-label="Togli ${esc(v.n || 'video')}">✕</button></li>`).join('')}</ul>` : ''}
+  `);
+  const v = $('#view');
+  v.onclick = async e => {
+    const a = e.target.closest('[data-amb]');
+    if (a) { if (Ambient.kind === a.dataset.amb) Ambient.stop(); else await Ambient.play(a.dataset.amb); viewSounds(); return; }
+    if (e.target.closest('[data-amb-stop]')) { Ambient.stop(); viewSounds(); return; }
+    if (e.target.closest('[data-yt-add]')) {
+      const id = Ambient.ytId($('#ambYtU').value);
+      if (!id) { toast('Non riconosco il link di YouTube', 'err'); return; }
+      const n = $('#ambYtN').value.trim() || 'Video';
+      const list = (Ambient.prefs().yt || []).filter(x => x.id !== id);
+      Ambient.setPrefs({ yt: [{ id, n }, ...list].slice(0, 12) });
+      Ambient.ytPlay(id, n);
+      viewSounds();
+      return;
+    }
+    const pl = e.target.closest('[data-yt-play]');
+    if (pl) { const x = (Ambient.prefs().yt || [])[+pl.dataset.ytPlay]; if (x) Ambient.ytPlay(x.id, x.n); viewSounds(); return; }
+    const dl = e.target.closest('[data-yt-del]');
+    if (dl) { const list = (Ambient.prefs().yt || []).slice(); list.splice(+dl.dataset.ytDel, 1); Ambient.setPrefs({ yt: list }); viewSounds(); }
+  };
+  $('#ambVol').addEventListener('input', e => Ambient.setVol(+e.target.value));
+  $('#ambMin').addEventListener('change', e => { Ambient.setPrefs({ min: +e.target.value }); if (Ambient.kind) Ambient.armTimer(); });
+}
+
+/* =====================================================================
+   v4.91: ☕ Pausa — Sudoku (il tempo qui non conta come studio)
+   ===================================================================== */
+const Sudoku = {
+  KEY: 'nb-sudoku',
+  load() { try { return JSON.parse(localStorage.getItem(this.KEY) || 'null'); } catch { return null; } },
+  save(g) { try { localStorage.setItem(this.KEY, JSON.stringify(g)); } catch { /* niente */ } },
+  solve(b, count = false, limit = 2) {
+    let found = 0;
+    const g = b.slice();
+    const ok = (i, v) => {
+      const r = Math.floor(i / 9), c = i % 9, br = r - r % 3, bc = c - c % 3;
+      for (let k = 0; k < 9; k++) if (g[r * 9 + k] === v || g[k * 9 + c] === v || g[(br + Math.floor(k / 3)) * 9 + bc + k % 3] === v) return false;
+      return true;
+    };
+    const rec = () => {
+      let best = -1, bestOpts = null;
+      for (let i = 0; i < 81; i++) if (!g[i]) {
+        const opts = []; for (let v = 1; v <= 9; v++) if (ok(i, v)) opts.push(v);
+        if (!opts.length) return false;
+        if (!bestOpts || opts.length < bestOpts.length) { best = i; bestOpts = opts; if (opts.length === 1) break; }
+      }
+      if (best < 0) { found++; return !count || found >= limit; }
+      const opts = count ? bestOpts : bestOpts.sort(() => Math.random() - 0.5);
+      for (const v of opts) { g[best] = v; if (rec()) return true; }
+      g[best] = 0;
+      return false;
+    };
+    const r = rec();
+    return count ? found : (r ? g : null);
+  },
+  make(level) {
+    const full = this.solve(Array(81).fill(0));
+    const puz = full.slice();
+    const target = { easy: 38, mid: 31, hard: 26 }[level] || 32;
+    const order = [...Array(81).keys()].sort(() => Math.random() - 0.5);
+    let filled = 81;
+    for (const i of order) {
+      if (filled <= target) break;
+      const keep = puz[i]; puz[i] = 0;
+      if (this.solve(puz, true, 2) !== 1) puz[i] = keep; else filled--;
+    }
+    return { level, puz, sol: full, cur: puz.slice(), notes: Array(81).fill(0), t0: Date.now(), spent: 0, errors: 0, done: false };
+  }
+};
+function viewPause() {
+  let g = Sudoku.load();
+  let sel = -1, noteMode = false, tick = 0;
+  const LV = { easy: 'Facile', mid: 'Medio', hard: 'Difficile' };
+  const startedAt = Date.now();
+  let base = g ? g.spent || 0 : 0, since = Date.now();
+  const elapsed = () => (g && g.done ? g.spent : base + (Date.now() - since));
+  const fmt = ms => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+  const persist = () => { if (g) { const x = { ...g, spent: elapsed() }; Sudoku.save(x); } };
+  const draw = () => {
+    if (!g) {
+      $('#view').innerHTML = `<header class="page-head"><div><h1>☕ Pausa</h1><p class="lede">Cinque minuti per staccare: un Sudoku e poi si torna a studiare. Il tempo passato qui <b>non conta</b> come studio nelle statistiche.</p></div></header>
+        <div class="sd-new">${Object.entries(LV).map(([k, l]) => `<button type="button" class="btn ${k === 'mid' ? 'primary' : ''}" data-sd-new="${k}">${l}</button>`).join('')}</div>`;
+      return;
+    }
+    const conflicts = new Set();
+    g.cur.forEach((v, i) => { if (v && v !== g.sol[i]) conflicts.add(i); });
+    const sv = sel >= 0 ? g.cur[sel] : 0;
+    const peers = i => { if (sel < 0) return false; const r = Math.floor(i / 9), c = i % 9, sr = Math.floor(sel / 9), scc = sel % 9; return r === sr || c === scc || (Math.floor(r / 3) === Math.floor(sr / 3) && Math.floor(c / 3) === Math.floor(scc / 3)); };
+    const counts = Array(10).fill(0); g.cur.forEach((v, i) => { if (v && v === g.sol[i]) counts[v]++; });
+    $('#view').innerHTML = `
+      <header class="page-head sd-head"><div><h1>☕ Pausa</h1><p class="lede">Sudoku ${LV[g.level]} · <span id="sdT">${fmt(elapsed())}</span> · ${g.errors} ${g.errors === 1 ? 'errore' : 'errori'}. Il tempo qui non conta come studio.</p></div></header>
+      ${g.done ? `<div class="sd-win">🎉 Risolto in ${fmt(g.spent)}! <button type="button" class="btn primary" data-sd-back>Torna a studiare</button> <button type="button" class="btn" data-sd-new="${g.level}">Un altro</button></div>` : ''}
+      <div class="sd-grid" role="grid" aria-label="Sudoku">${g.cur.map((v, i) => {
+        const fixed = !!g.puz[i];
+        const cls = ['sd-c', fixed ? 'fx' : '', i === sel ? 'sel' : '', peers(i) && i !== sel ? 'peer' : '', v && sv && v === sv ? 'same' : '', conflicts.has(i) ? 'bad' : '', i % 3 === 2 && i % 9 !== 8 ? 'br' : '', Math.floor(i / 9) % 3 === 2 && i < 72 ? 'bb' : ''].filter(Boolean).join(' ');
+        const notes = !v && g.notes[i] ? `<span class="sd-notes">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<i>${g.notes[i] & (1 << n) ? n : ''}</i>`).join('')}</span>` : '';
+        return `<button type="button" class="${cls}" data-sd="${i}" aria-label="Riga ${Math.floor(i / 9) + 1}, colonna ${i % 9 + 1}${v ? `: ${v}` : ''}">${v || ''}${notes}</button>`;
+      }).join('')}</div>
+      <div class="sd-pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button type="button" class="sd-k ${counts[n] >= 9 ? 'full' : ''}" data-sdk="${n}">${n}</button>`).join('')}
+        <button type="button" class="sd-k sd-k2 ${noteMode ? 'on' : ''}" data-sdk="notes" aria-pressed="${noteMode}">✎ Note</button>
+        <button type="button" class="sd-k sd-k2" data-sdk="0">⌫</button>
+      </div>
+      <div class="sd-foot"><button type="button" class="btn ghost" data-sd-menu>Nuova partita</button><button type="button" class="btn ghost" data-sd-back>Torna a studiare</button></div>`;
+  };
+  const put = n => {
+    if (!g || g.done || sel < 0 || g.puz[sel]) return;
+    if (noteMode && n) { if (!g.cur[sel]) g.notes[sel] ^= (1 << n); }
+    else {
+      g.cur[sel] = n;
+      g.notes[sel] = 0;
+      if (n && n !== g.sol[sel]) g.errors++;
+      if (n && n === g.sol[sel]) {
+        // toglie quel numero dalle note della riga, colonna e quadrato
+        const r = Math.floor(sel / 9), c = sel % 9;
+        for (let i = 0; i < 81; i++) { const rr = Math.floor(i / 9), cc = i % 9; if (rr === r || cc === c || (Math.floor(rr / 3) === Math.floor(r / 3) && Math.floor(cc / 3) === Math.floor(c / 3))) g.notes[i] &= ~(1 << n); }
+      }
+      if (g.cur.every((v, i) => v === g.sol[i])) { g.spent = elapsed(); g.done = true; Sudoku.save(g); draw(); return; }
+    }
+    persist();
+    draw();
+  };
+  setView('<div></div>');
+  draw();
+  const v = $('#view');
+  v.onclick = e => {
+    const c = e.target.closest('[data-sd]');
+    if (c) { sel = +c.dataset.sd; draw(); return; }
+    const k = e.target.closest('[data-sdk]');
+    if (k) { if (k.dataset.sdk === 'notes') { noteMode = !noteMode; draw(); } else put(+k.dataset.sdk); return; }
+    const nw = e.target.closest('[data-sd-new]');
+    if (nw) { g = Sudoku.make(nw.dataset.sdNew); base = 0; since = Date.now(); Sudoku.save(g); sel = -1; draw(); return; }
+    if (e.target.closest('[data-sd-menu]')) { g = null; Sudoku.save(null); draw(); return; }
+    if (e.target.closest('[data-sd-back]')) { persist(); history.length > 1 ? history.back() : go('#/notebooks'); }
+  };
+  const onKey = e => {
+    if (!location.hash.startsWith('#/pausa')) { document.removeEventListener('keydown', onKey); return; }
+    if (/^[1-9]$/.test(e.key)) put(+e.key);
+    else if (e.key === 'Backspace' || e.key === 'Delete' || e.key === '0') put(0);
+    else if (e.key === 'n') { noteMode = !noteMode; draw(); }
+    else if (sel >= 0 && /^Arrow/.test(e.key)) { const d = { ArrowUp: -9, ArrowDown: 9, ArrowLeft: -1, ArrowRight: 1 }[e.key]; sel = Math.max(0, Math.min(80, sel + d)); draw(); e.preventDefault(); }
+  };
+  document.addEventListener('keydown', onKey);
+  // l’orologio della pausa; uscendo si salva la partita
+  tick = setInterval(() => {
+    if (!location.hash.startsWith('#/pausa')) { clearInterval(tick); persist(); return; }
+    const t = $('#sdT'); if (t && g && !g.done) t.textContent = fmt(elapsed());
+    const m = Math.floor((Date.now() - startedAt) / 60000);
+    if (m === 10 && !viewPause.warned) { viewPause.warned = true; toast('☕ Sono passati 10 minuti di pausa: la partita resta salvata per la prossima'); }
+  }, 1000);
+  viewPause.warned = false;
+}

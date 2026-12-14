@@ -1545,7 +1545,10 @@ function viewSection(id, mode) {
       return `<nav class="tabs" aria-label="Modalità di studio">
         ${vis.map(([m, l]) => `<a href="#/sec/${id}/${m}" class="tab ${m === mode ? 'on' : ''}" ${m === mode ? 'aria-current="page"' : ''}>${tabLabel(m, l)}</a>`).join('')}
         ${hid.length ? `<button type="button" class="tab tab-more${activeHid ? ' on' : ''}" data-act="tab-more">${activeHid ? `${tabLabel(activeHid[0], activeHid[1])} ▾` : `Altro (${hid.length}) ▾`}</button>` : ''}
-        <button type="button" class="tab tab-cfg" data-act="tab-cfg" title="Personalizza ordine e schede visibili" aria-label="Personalizza schede">⚙</button>
+        <span class="tab-pin">
+          <a href="#/split" class="tab tab-split" title="Apri di fianco un’altra sezione o un PDF">⇆ Affianca</a>
+          <button type="button" class="tab tab-cfg" data-act="tab-cfg" title="Personalizza ordine e schede visibili" aria-label="Personalizza schede">⚙</button>
+        </span>
       </nav>`;
     })()}
     <section id="modeBody" class="mode-body"></section>

@@ -10,7 +10,7 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '4.90';
+const APP_VERSION = '4.91';
 
 /* v4.72: registro degli errori. Quello che va storto (errori del programma e messaggi rossi)
    resta annotato su questo dispositivo: lo vedi in Impostazioni → Backup e app e lo puoi copiare. */
@@ -1999,7 +1999,7 @@ async function openPdf(file) {
 /* ---------------------------------------------------------------------
    Interfaccia: componenti comuni
    --------------------------------------------------------------------- */
-function setView(html) { $('#view').innerHTML = html; }
+function setView(html) { const v = $('#view'); v.onclick = null; v.innerHTML = html; }
 // v3.56: con una tastiera collegata al tablet, Cancella in un campo già vuoto (o con il
 // cursore all’inizio) non ha niente da cancellare; Android allora lo passa al sistema,
 // che lo tratta come “Indietro” e chiudeva la finestra aperta. Qui lo trattengo.
@@ -2261,7 +2261,7 @@ async function createNotebookFlow() {
 /* ---------------------------------------------------------------------
    Router
    --------------------------------------------------------------------- */
-const MORE_KEYS = ['doppioni', 'versioni', 'search', 'more', 'settings', 'links', 'guide', 'calendar', 'clinic', 'glossary', 'cases', 'incomplete', 'lab', 'semei', 'examq', 'micro', 'atlas', 'anat', 'pharma', 'diary', 'scores', 'viva', 'papers', 'graph', 'formato', 'ask', 'inbox', 'raccolta', 'pad', 'quiz'];
+const MORE_KEYS = ['suoni', 'pausa', 'doppioni', 'versioni', 'search', 'more', 'settings', 'links', 'guide', 'calendar', 'clinic', 'glossary', 'cases', 'incomplete', 'lab', 'semei', 'examq', 'micro', 'atlas', 'anat', 'pharma', 'diary', 'scores', 'viva', 'papers', 'graph', 'formato', 'ask', 'inbox', 'raccolta', 'pad', 'quiz'];
 function route() {
   cleanups.forEach(fn => { try { fn(); } catch { /* ignora */ } });
   cleanups = [];
@@ -2339,6 +2339,8 @@ function route() {
     case 'archivio': return viewArchive(p1);
     case 'doppioni': return viewDuplicates(p1 || '');
     case 'versioni': return viewVersions(p1 || '');
+    case 'suoni': return viewSounds();
+    case 'pausa': return viewPause();
     case 'split': location.replace('#/notebooks'); setTimeout(() => Split.pick(), 0); return;
     case 'incomplete': return viewIncomplete();
     case 'vie': return viewVie(p1, p2);
@@ -4374,6 +4376,8 @@ function searchResultsHtml(q, filter = 'all', nbId = '') {
    ===================================================================== */
 
 const ICONS = {
+  suoni: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></svg>',
+  pausa: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9h11v5a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5z"/><path d="M16 10h1.5a2.5 2.5 0 0 1 0 5H16"/><path d="M9 3c-.8 1 .8 2 0 3M12.5 3c-.8 1 .8 2 0 3"/></svg>',
   doppioni: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="11" height="13" rx="2"/><path d="M8 8h3M8 11h3"/><circle cx="16.5" cy="15.5" r="3.5"/><path d="m19 18 2.5 2.5"/></svg>',
   graph: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="7" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8.3 7.1l7.4-.2M7.3 8.2l3.6 7.6M16.8 9.2l-3.6 6.6"/></svg>',
   ask: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/><path d="M10 9.5a2 2 0 1 1 2.8 1.8c-.5.3-.8.7-.8 1.2M12 14.5v.01"/></svg>',

@@ -7832,3 +7832,55 @@ html.lowstim .notes { line-height: calc(var(--read-lh, 1.6) + 0.1); }
 .eq-sugg { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .eq-sugg .lbl { font-size: 0.85rem; color: var(--muted); }
 .eq-sugg-t { cursor: pointer; border: 1px dashed var(--accent); background: transparent; color: var(--accent); }
+
+/* v4.91: ⇆ Affianca e ⚙ restano sempre visibili a destra nella barra delle schede */
+.tabs .tab-pin { display: flex; gap: 6px; flex: none; margin-left: auto; position: sticky; right: 0; padding-left: 14px; background: linear-gradient(to right, transparent, var(--bg) 12px); z-index: 1; }
+.tab.tab-split { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+
+/* ---------- v4.91: Suoni per studiare ---------- */
+.amb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; margin: 8px 0 16px; }
+.amb-card { display: grid; gap: 4px; text-align: left; padding: 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); color: var(--text); cursor: pointer; font: inherit; }
+.amb-card.on { border-color: var(--accent); background: var(--accent-soft); }
+.amb-n { font-weight: 700; }
+.amb-d { font-size: 0.86rem; color: var(--muted); }
+.amb-ctl { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px; margin-bottom: 18px; }
+.amb-ctl .field { min-width: 180px; }
+.amb-h2 { margin-top: 18px; }
+.amb-yt-add { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.amb-yt-add .input { flex: 1 1 220px; }
+.amb-yt-list li { display: flex; align-items: center; gap: 6px; }
+.amb-yt-list li > .row { flex: 1; }
+.amb-pill { position: fixed; left: 12px; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); z-index: 60; display: flex; align-items: center; gap: 4px; padding: 4px 4px 4px 12px; border-radius: 99px; background: var(--surface); border: 1px solid var(--accent); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25); font-size: 0.85rem; }
+.amb-pill-t { color: var(--text); text-decoration: none; font-weight: 600; }
+.amb-pill-x { border: 0; background: var(--surface-2); color: var(--text); border-radius: 99px; width: 28px; height: 28px; cursor: pointer; }
+@media (max-width: 899px) { .amb-pill { bottom: calc(76px + env(safe-area-inset-bottom, 0px)); } }
+@media (min-width: 900px) { .amb-pill { left: 264px; } }
+.amb-yt { position: fixed; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); z-index: 61; width: 280px; border-radius: 12px; overflow: hidden; background: #000; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35); border: 1px solid var(--line); }
+.amb-yt iframe { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; }
+.amb-yt-bar { display: flex; align-items: center; gap: 4px; padding: 4px 6px; background: var(--surface); font-size: 0.8rem; }
+.amb-yt-bar span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.amb-yt-bar button { border: 0; background: transparent; color: var(--text); cursor: pointer; padding: 2px 6px; }
+.amb-yt.min { width: 200px; }
+.amb-yt.min iframe { height: 1px; aspect-ratio: auto; opacity: 0.01; }
+@media (max-width: 899px) { .amb-yt { bottom: calc(76px + env(safe-area-inset-bottom, 0px)); } }
+
+/* ---------- v4.91: Pausa (Sudoku) ---------- */
+.sd-new { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+.sd-grid { display: grid; grid-template-columns: repeat(9, 1fr); width: min(100%, 460px); aspect-ratio: 1; margin: 10px auto; border: 2px solid var(--text); border-radius: 8px; overflow: hidden; }
+.sd-c { position: relative; border: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--surface); color: var(--accent); font-family: inherit; font-weight: 700; font-size: clamp(1.05rem, 4.6vw, 1.6rem); line-height: 1; padding: 0; cursor: pointer; }
+.sd-c.fx { color: var(--text); }
+.sd-c.br { border-right: 2px solid var(--text); }
+.sd-c.bb { border-bottom: 2px solid var(--text); }
+.sd-c.peer { background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.sd-c.same { background: color-mix(in srgb, var(--accent) 22%, var(--surface)); }
+.sd-c.sel { background: color-mix(in srgb, var(--accent) 35%, var(--surface)); }
+.sd-c.bad { color: #ef4444; }
+.sd-notes { position: absolute; inset: 2px; display: grid; grid-template-columns: repeat(3, 1fr); font-size: clamp(0.5rem, 1.6vw, 0.66rem); font-weight: 600; color: var(--muted); }
+.sd-notes i { font-style: normal; display: grid; place-items: center; }
+.sd-pad { display: grid; grid-template-columns: repeat(9, 1fr); gap: 6px; width: min(100%, 460px); margin: 6px auto; }
+.sd-k { padding: 12px 0; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font-family: inherit; font-weight: 700; font-size: 1.25rem; line-height: 1; cursor: pointer; }
+.sd-k.full { opacity: 0.35; }
+.sd-k2 { grid-column: span 2; font-size: 0.9rem; }
+.sd-k2.on { background: var(--accent); color: var(--bg); }
+.sd-foot { display: flex; justify-content: center; gap: 10px; margin: 10px 0 30px; }
+.sd-win { text-align: center; padding: 12px; border-radius: 12px; background: var(--accent-soft); margin: 8px auto; max-width: 460px; font-weight: 600; }
