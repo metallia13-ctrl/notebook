@@ -1642,6 +1642,9 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "4.92", title: "Trova doppioni, Suoni e Pausa nella barra laterale", html: `      <ul>
+        <li>Corretto: <strong>Trova doppioni</strong>, <strong>Suoni</strong> e <strong>Pausa</strong> ora sono anche nella barra laterale, tra gli Strumenti (puoi nasconderli da Impostazioni › Barra laterale, come le altre voci).</li>
+      </ul>` },
   { v: "4.91", title: "Suoni per studiare, Pausa con il Sudoku, Affianca sempre a portata", html: `      <ul>
         <li><strong>⇆ Affianca nella barra delle schede</strong>: resta in alto mentre scorri, insieme a Cloze, Leggi, Mappe…, sempre visibile a destra (con ⚙).</li>
         <li><strong>Nuovo: 🎧 Suoni</strong> (Strumenti e Altro): rumore <strong>marrone</strong>, rosa, bianco, pioggia, onde, ventilatore, generati dall’app senza internet e senza pubblicità. Continuano mentre giri per l’app (e di solito anche a schermo spento, con i comandi nella tendina di Android). Volume, spegnimento dopo 25/50/90/120 minuti, una pastiglia in basso per fermarli.</li>
