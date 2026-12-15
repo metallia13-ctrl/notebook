@@ -7080,6 +7080,7 @@ function viewOutlineDrill(kind, id, scopeId) {
     <header class="page-head">
       <div><h1>Ripeti con la scaletta</h1><p class="lede">${esc(o.topic)}</p></div>
     </header>
+    ${kind === 'sec' && o.sec && state.liteHalf === o.sec.id && typeof Lite !== 'undefined' && Lite.can(o.sec) ? `<p class="callout lite-tip">🔑 <b>Mezzo ripasso</b>: di’ a voce solo i punti della scaletta, senza entrare nei dettagli. Alla fine tocca “Mezzo ripasso”: il ripasso vero torna fra ${Lite.halfDays(o.sec)} giorni.</p>` : ''}
     <div class="old-src" role="group" aria-label="Quale scaletta">
       ${srcBtn('saved', saved ? '📋 La mia scaletta' : '📋 La mia (non c’è)', !!saved)}
       ${srcBtn('heads', '§ Dai titoli degli appunti', !!heads)}
@@ -7138,7 +7139,7 @@ function viewOutlineDrill(kind, id, scopeId) {
   if (done && o.sec && kind === 'sec' && $('#oldGrade')) {
     const slot = $('#oldGrade');
     slot.innerHTML = '<div id="oldGradeIn"></div>';
-    gradeBar(o.sec, $('#oldGradeIn'), { mode: 'oral' });
+    gradeBar(o.sec, $('#oldGradeIn'), { mode: 'oral', lite: ['half'] });
   }
   const view = $('#view');
   const onClick = async e => {
@@ -7418,7 +7419,7 @@ function viewPresent(kind, a, b) {
     </div>`);
   hydrateImages($('#presCard'));
   $('.pres-step.is-new')?.scrollIntoView({ block: 'nearest' });
-  if (P.done && src.gradeSec && $('#presGrade')) gradeBar(src.gradeSec, $('#presGrade'), { mode: 'oral' });
+  if (P.done && src.gradeSec && $('#presGrade')) gradeBar(src.gradeSec, $('#presGrade'), { mode: 'oral', lite: explain ? ['half'] : ['read'] });
   const rerender = () => { presRerender = true; viewPresent(kind, a, b); const c = $('#presCard'); if (c) c.focus({ preventScroll: true }); };
   // v4.99: il titolo della diapositiva: scritto da te o preso da una frase selezionata
   const setSlideTitle = async (sl, t) => {

@@ -8,6 +8,7 @@
    --------------------------------------------------------------------- */
 function viewReview(onlyExam = false) {
   const t = todayStr();
+  state.liteSession = false;
   const ex = examRec();
   if (onlyExam && !ex) onlyExam = false;
   const pool = onlyExam ? liveSecs().filter(s => inExam(s, ex)) : liveSecs();
@@ -45,6 +46,7 @@ function viewReview(onlyExam = false) {
       </div>
       <div class="actions">
         ${due.length || dueAds.length ? '<button class="btn primary" data-act="start">Inizia il ripasso</button>' : ''}
+        ${due.length ? '<button class="btn" data-act="lite-start" title="Non riesci a ripetere? Rileggi le sezioni una dopo l’altra: per ognuna il ripasso vero torna domani">🌧 Ripasso leggero</button>' : ''}
         ${ex ? '' : '<button class="btn ghost" data-act="exam-new">Modalità esame</button>'}
       </div>
     </header>
@@ -52,7 +54,7 @@ function viewReview(onlyExam = false) {
     ${cardsNow ? `
       <div class="callout">
         <p>Hai anche ${cardsNow} flashcard da studiare.</p>
-        <div class="inline">${studyBtns('all', cc, { cls: 'sm' })}</div>
+        <div class="inline">${studyBtns('all', cc, { cls: 'sm' })}${cc.r + cc.l ? '<a class="btn sm ghost" href="#/sfoglia/all" title="Domanda e risposta senza valutarti: tornano domani per il ripasso vero">🃏 Sfoglia</a>' : ''}</div>
       </div>` : ''}
     ${dueAds.length ? `<h2 class="sub">✨ Nuove aggiunte da ripassare</h2><ul class="list">${dueAds.map(addonRow).join('')}</ul>` : ''}
     ${due.length ? `${dueAds.length ? '<h2 class="sub">Sezioni</h2>' : ''}<ul class="list">${due.map(s => sectionRow(s, { showNb: true, review: true })).join('')}</ul>` : ''}
@@ -72,6 +74,12 @@ function viewReview(onlyExam = false) {
   `);
   bindExamBanner();
   on('[data-review]', 'click', () => { state.fromReview = true; });
+  on('[data-act="lite-start"]', 'click', () => {
+    state.fromReview = true;
+    state.liteSession = true;
+    state.liteRead = due[0].id;
+    go(`#/sec/${due[0].id}/read`);
+  });
   on('[data-act="start"]', 'click', () => {
     state.fromReview = true;
     if (dueAds.length) go(`#/sec/${dueAds[0].sec.id}/addon/${dueAds[0].addon.id}`);
@@ -1100,6 +1108,7 @@ function renderStudy() {
       <button class="btn sm ghost" data-act="cedit">✎ Modifica</button>
       <button class="btn sm ghost" data-act="postpone">Rimanda…</button>
       <button class="btn sm ghost" data-act="suspend">Sospendi</button>
+      ${session.mode !== 'tornate' ? `<a class="btn sm ghost" href="#/sfoglia/${encodeURIComponent(sc)}" title="Oggi non ce la fai? Sfogliale senza valutarti: tornano domani per il ripasso vero">🃏 Solo sfogliare</a>` : ''}
     </div>
     ${sec && session.revealed ? `<p class="source">Dalla sezione <a href="#/sec/${sec.id}/read">${esc(sec.title)}</a></p>` : ''}
     ${session.revealed && card.pdf && pdfById(card.pdf.id) ? `<p class="source">Dal PDF <a href="#/pdf/${card.pdf.id}/${card.pdf.page}">${esc(pdfById(card.pdf.id).name)}, pagina ${card.pdf.page}</a></p>` : ''}

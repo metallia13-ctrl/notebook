@@ -136,6 +136,142 @@ async function undoSpread(u) {
   return n;
 }
 
+/* =====================================================================
+   v5.11: ripasso leggero, per quando ripetere è troppo
+   📖 Riletta: il ripasso vero torna domani. 🎧 Ascoltata fino in fondo: vale come riletta.
+   🔑 Mezzo ripasso (solo la scaletta a voce): torna fra metà del tempo che darebbe “Bene”.
+   🕒 Rimanda: nessuno sforzo, scegli tu il giorno.
+   Intervallo, facilità e storico dei ripassi restano com’erano: non è un ripasso vero.
+   La giornata però conta per la serie. srs.lite = quante versioni leggere di fila,
+   srs.reads = le ultime, srs.lp = com’era prima dell’ultima (per “Annulla”).
+   ===================================================================== */
+const LITE_HOW = {
+  read: { ic: '📖', t: 'Riletta' },
+  listen: { ic: '🎧', t: 'Ascoltata fino in fondo' },
+  half: { ic: '🔑', t: 'Mezzo ripasso' },
+  later: { ic: '🕒', t: 'Rimandata' }
+};
+const Lite = {
+  can(sec) { return !!(sec && !sec.studyhub && !sec.archived && isDue(sec)); },
+  // il mezzo ripasso: metà di quello che darebbe “Bene”, almeno 2 giorni (la riletta ne dà 1)
+  halfDays(sec) { const good = nextSrs(sec.srs, 4).interval; return Math.max(2, Math.round(good / 2)); },
+  count(sec) { return +(sec?.srs?.lite || 0); },
+  canListen() { return !!(typeof canSpeak !== 'undefined' && canSpeak) || !!(typeof Voice !== 'undefined' && Voice.useGemini && Voice.useGemini()); },
+  async apply(sec, how, day = null) {
+    const before = JSON.parse(JSON.stringify(sec.srs || newSrs()));
+    const today = todayStr();
+    const snap = JSON.parse(JSON.stringify(before));
+    delete snap.lp;
+    const s = { ...snap };
+    s.due = how === 'later' ? day : how === 'half' ? addDays(today, this.halfDays(sec)) : addDays(today, 1);
+    if (how !== 'later') {
+      s.lite = (+s.lite || 0) + 1;
+      s.reads = [...(Array.isArray(s.reads) ? s.reads : []), { date: today, how }].slice(-30);
+      Stats.addLite();
+    }
+    s.lp = snap;
+    sec.srs = s;
+    await saveSection(sec);
+    return before;
+  },
+  async undo(sec, before) {
+    sec.srs = before;
+    await saveSection(sec);
+    toast('Annullato: torna da ripassare come prima');
+    route();
+  },
+  // il prossimo passo: nel ripasso si va alla sezione dopo, altrimenti si resta sugli appunti
+  next(sec, how) {
+    if (!state.fromReview) {
+      if (location.hash.startsWith(`#/sec/${sec.id}`)) route(); else go(`#/sec/${sec.id}/read`);
+      return;
+    }
+    const n = liveSecs().filter(isDue).sort(sortDue).find(x => x.id !== sec.id);
+    if (!n) { state.liteSession = false; go('#/review'); return; }
+    if (state.liteSession) {
+      state.liteRead = n.id;
+      if (how === 'listen' && this.canListen()) state.autoListen = n.id;
+      go(`#/sec/${n.id}/read`);
+    } else go(`#/sec/${n.id}/${defaultMode(n)}`);
+  },
+  async act(sec, how, { day = null, stay = false } = {}) {
+    if (!this.can(sec)) { toast(sec && sec.studyhub ? 'Questa sezione la pianifica StudyHub' : 'Questa sezione oggi non è da ripassare'); return false; }
+    if (how === 'later' && !day) { day = await pickPostponeDay(); if (!day) return false; }
+    const before = await this.apply(sec, how, day);
+    const L = LITE_HOW[how];
+    const n = this.count(sec);
+    const when = fmtDue(sec.srs.due);
+    const msg = how === 'later' ? `${L.ic} Rimandata a ${when}`
+      : `${L.ic} ${L.t}: il ripasso vero torna ${when}${n >= 3 ? `. È la ${n}ª volta di fila in versione leggera` : ''}`;
+    toast(msg, '', { label: 'Annulla', fn: () => this.undo(sec, before) });
+    if (!stay) this.next(sec, how);
+    return true;
+  },
+  // il foglio con tutte le versioni leggere
+  async sheet(sec) {
+    if (!this.can(sec)) return;
+    const half = this.halfDays(sec);
+    const n = this.count(sec);
+    const ch = await actionSheet(n >= 2 ? `Ripasso leggero (già ${n} volte di fila)` : 'Ripasso leggero', [
+      { key: 'read', label: '📖 Rileggila, poi segna “Riletta” · ripasso vero domani' },
+      ...(this.canListen() ? [{ key: 'listen', label: '🎧 Ascoltala fino in fondo · vale come riletta' }] : []),
+      { key: 'half', label: `🔑 Mezzo ripasso: ripeti a voce solo la scaletta · torna fra ${half} giorni` },
+      { key: 'later', label: '🕒 Rimanda senza fare niente…' },
+      { key: 'mark', label: '✓ L’ho già riletta (sul libro o altrove)' }
+    ]);
+    if (!ch) return;
+    if (ch === 'read') { state.liteRead = sec.id; go(`#/sec/${sec.id}/read`); if (location.hash === `#/sec/${sec.id}/read`) route(); setTimeout(() => $('.lite-end')?.scrollIntoView({ block: 'nearest' }), 60); return; }
+    if (ch === 'listen') { state.liteRead = sec.id; state.autoListen = sec.id; if (location.hash === `#/sec/${sec.id}/read`) route(); else go(`#/sec/${sec.id}/read`); return; }
+    if (ch === 'half') { state.liteHalf = sec.id; go(`#/scaletta/sec/${sec.id}`); return; }
+    if (ch === 'later') { await this.act(sec, 'later'); return; }
+    if (ch === 'mark') await this.act(sec, 'read');
+  },
+  // sotto il titolo della sezione, quando è da ripassare
+  headHtml(sec) {
+    if (!this.can(sec)) return '';
+    const n = this.count(sec);
+    return `<div class="lite-row"><button type="button" class="btn sm lite-btn" data-act="lite" title="Non riesci a ripetere? Rileggi, ascolta, fai un mezzo ripasso o rimanda">🌧 Ripasso leggero</button>${n >= 2 ? `<span class="lite-n">già ${n} volte di fila in versione leggera</span>` : ''}</div>`;
+  },
+  // in fondo agli appunti (in Leggi): resta in vista mentre rileggi, se l’hai scelto o è una giornata no
+  readBarHtml(sec) {
+    if (!this.can(sec) || !String(sec.md || '').trim()) return '';
+    const sticky = state.liteRead === sec.id || Energy.level() === 'no' || Energy.restart();
+    return `<div class="lite-end${sticky ? ' sticky' : ''}" role="group" aria-label="Riletta">
+      <span class="lite-end-t">${sticky ? 'Finito di rileggere?' : 'Oggi non riesci a ripeterla?'}</span>
+      <span class="lite-end-b">
+        <button type="button" class="btn sm primary" data-lite="read" title="Il ripasso vero torna domani">📖 Riletta</button>
+        <button type="button" class="btn sm ghost" data-lite="more" title="Ascolto, mezzo ripasso, rimanda">Altro…</button>
+      </span>
+    </div>`;
+  },
+  bindRead(body, sec) {
+    $$('[data-lite]', body).forEach(b => b.addEventListener('click', () => {
+      if (b.dataset.lite === 'read') { b.disabled = true; this.act(sec, 'read').then(ok => { if (!ok) b.disabled = false; }); }
+      else this.sheet(sec);
+    }));
+  },
+  // sotto i pulsanti di valutazione (Presenta, Scaletta): “non ho ripetuto davvero”
+  gradeRowHtml(sec, kinds) {
+    if (!this.can(sec)) return '';
+    const b = {
+      read: '<button type="button" class="btn sm ghost" data-glite="read" title="Il ripasso vero torna domani">📖 Ho solo riletto · domani</button>',
+      half: `<button type="button" class="btn sm ghost" data-glite="half" title="Hai ripetuto solo la scaletta: torna fra ${this.halfDays(sec)} giorni">🔑 Mezzo ripasso · ${this.halfDays(sec)} g</button>`
+    };
+    const list = kinds.filter(k => b[k]);
+    return list.length ? `<div class="lite-grade"><span>Non era un ripasso vero?</span>${list.map(k => b[k]).join('')}</div>` : '';
+  },
+  // ascolto finito: vale come riletta (solo se oggi è da ripassare)
+  async heard(sec, { quiet = false } = {}) {
+    if (!this.can(sec)) return false;
+    if (quiet) {
+      const before = await this.apply(sec, 'listen');
+      toast(`🎧 “${sec.title}” ascoltata: vale come riletta`, '', { label: 'Annulla', fn: () => this.undo(sec, before) });
+      return true;
+    }
+    return this.act(sec, 'listen');
+  }
+};
+
 /* ---------- le poche cose di oggi (giornata no e ripartenza) ---------- */
 const minsTxt = m => { const n = Math.max(1, Math.round(m)); return `circa ${n} min`; };
 function examTodayPick() {
@@ -159,10 +295,10 @@ function careItems() {
   const out = [];
   const cc = cardCounts(state.cards);
   const old = cc.r + cc.l;
-  if (old) out.push({ t: 'Le flashcard più fragili', s: `quelle che rischi di dimenticare · ${minsTxt(old * 0.3)}`, acts: [['Inizia', '#/study/all/ripassa', 'primary'], ['🎧 A occhi chiusi', '#/ascolta/all', '']] });
+  if (old) out.push({ t: 'Le flashcard più fragili', s: `quelle che rischi di dimenticare · ${minsTxt(old * 0.3)}`, acts: [['Inizia', '#/study/all/ripassa', 'primary'], ['🎧 A occhi chiusi', '#/ascolta/all', ''], ['🃏 Sfoglia', '#/sfoglia/all', '']] });
   else if (state.cards.some(c => c.srs && c.srs.state === 'review')) out.push({ t: 'Flashcard', s: 'per oggi non ce n’è da ripassare', done: true });
   const sec = liveSecs().filter(isDue).sort(sortDue)[0];
-  if (sec) out.push({ t: `Rivedi “${sec.title}”`, s: 'a diapositive, un pezzo alla volta, senza contare quanto manca', acts: [['Apri', `#/presenta/sec/${sec.id}`, out.length ? '' : 'primary']] });
+  if (sec) out.push({ t: `Rivedi “${sec.title}”`, s: 'a diapositive, un pezzo alla volta, oppure solo rileggila: il ripasso vero torna domani', acts: [['Apri', `#/presenta/sec/${sec.id}`, out.length ? '' : 'primary'], ['📖 Rileggi', `#/sec/${sec.id}/read`, '']] });
   const ex = typeof eqPrepOf === 'function' ? examTodayPick() : null;
   if (ex) {
     const q = ex.o.x.q.length > 70 ? `${ex.o.x.q.slice(0, 69)}…` : ex.o.x.q;
@@ -616,6 +752,124 @@ function viewListen(scope = 'all', mode = '') {
   };
   document.addEventListener('keydown', onKey);
   addCleanup(() => { document.removeEventListener('click', onPad); document.removeEventListener('keydown', onKey); });
+}
+
+/* =====================================================================
+   v5.11: 🃏 Flashcard da sfogliare
+   Domanda e risposta, senza valutarti. Ogni flashcard sfogliata torna domani per il
+   ripasso vero, con l’intervallo e la facilità di prima (come “Rimanda”).
+   ===================================================================== */
+let browseSt = null;
+let browseOff = null;
+function brNewState(scope) {
+  const now = Date.now();
+  const end = dayStartMs(addDays(todayStr(), 1));
+  const queue = scopeCards(scope)
+    .filter(c => c.srs && (c.srs.state === 'review' ? c.srs.due <= now : (c.srs.state === 'learning' || c.srs.state === 'relearning') && c.srs.due < end))
+    .sort((a, b) => a.srs.due - b.srs.due || a.order - b.order)
+    .map(c => c.id);
+  return { scope, queue, i: 0, open: false, moved: [], done: false };
+}
+function viewBrowse(scope = 'all') {
+  scope = scope || 'all';
+  // ridisegnando tolgo i tasti della volta prima
+  if (browseOff) browseOff();
+  if (!browseSt || browseSt.scope !== scope || (browseSt.done && !browseSt.moved.length)) browseSt = brNewState(scope);
+  const st = browseSt;
+  // le flashcard tolte o già ripassate nel frattempo si saltano
+  while (!st.done && st.i < st.queue.length) {
+    const c = cardById(st.queue[st.i]);
+    if (c && !c.suspended && c.srs && c.srs.state !== 'new') break;
+    st.queue.splice(st.i, 1);
+  }
+  if (st.i >= st.queue.length) st.done = true;
+  const c = st.done ? null : cardById(st.queue[st.i]);
+  const open = st.open || !!S().browseOpen;
+  const name = scope === 'all' ? 'Flashcard' : scopeTitle(scope);
+  const tomorrow = fmtDue(addDays(todayStr(), 1));
+  const n = st.moved.length;
+  setView(`<div class="browse">
+    <a class="back" href="${scopeBack(scope)}">${esc(name)}</a>
+    <header class="page-head"><div>
+      <h1>Sfoglia le flashcard</h1>
+      <p class="lede">${esc(scope === 'all' ? 'Quelle in scadenza' : scopeTitle(scope))} · senza valutarti: tornano domani per il ripasso vero</p>
+    </div></header>
+    ${st.done ? `
+      <div class="br-end">
+        <h2>${n ? 'Fatto' : 'Niente da sfogliare'}</h2>
+        <p>${n ? `Hai sfogliato ${n} ${n === 1 ? 'flashcard' : 'flashcard'}: ${n === 1 ? 'torna' : 'tornano'} ${esc(tomorrow)} per il ripasso vero, con l’intervallo di prima.` : 'Adesso non ci sono flashcard in scadenza qui.'}</p>
+        <div class="inline">
+          ${n ? '<button type="button" class="btn ghost" data-br="undoall" title="Le flashcard sfogliate tornano da ripassare oggi">Annulla: rimettile a oggi</button>' : ''}
+          <a class="btn primary" href="${scopeBack(scope)}" data-br="close">Fine</a>
+        </div>
+      </div>` : `
+      <p class="br-count" aria-live="polite">${n ? `${n} ${n === 1 ? 'sfogliata' : 'sfogliate'}` : 'Leggi la domanda, poi la risposta'}${showLeftPref() ? ` · ${st.queue.length - st.i} da vedere` : ''}</p>
+      <article class="fcard study br-card ${c.type === 'occlusion' ? 'is-io' : ''}">${cardFaceHtml(c, open)}</article>
+      <div class="study-actions br-acts">
+        <button type="button" class="btn" data-br="back" ${n ? '' : 'disabled'} aria-label="La precedente">◂</button>
+        ${open
+          ? `<button type="button" class="btn primary big" data-br="next" aria-keyshortcuts="Space ArrowRight">Avanti ▸ <small>torna ${esc(tomorrow)}</small></button>`
+          : '<button type="button" class="btn primary big" data-br="open" aria-keyshortcuts="Space">Mostra la risposta</button>'}
+      </div>
+      <div class="study-tools">
+        <label class="check"><input type="checkbox" data-br-open ${S().browseOpen ? 'checked' : ''}><span>Risposta già aperta</span></label>
+        <button type="button" class="btn sm ghost" data-br="skip" title="Non la sposto: resta da ripassare oggi">Salta</button>
+        <button type="button" class="btn sm ghost" data-br="stop">Basta così</button>
+      </div>
+      <p class="hint">Sfogliare non è un ripasso: serve a non perdere il filo nei giorni no. Le flashcard che vedi tornano domani, quelle che non vedi restano a oggi.</p>`}
+  </div>`);
+  if (typeof hydrateImages === 'function') hydrateImages($('#view'));
+  const again = () => viewBrowse(scope);
+  const step = async k => {
+    if (st.busy) return;
+    st.busy = true;
+    try { await doStep(k); } finally { st.busy = false; }
+  };
+  const doStep = async k => {
+    if (k === 'open') { st.open = true; again(); return; }
+    if (k === 'next' && c) {
+      const prev = c.srs.due;
+      postponeCard(c, addDays(todayStr(), 1));
+      await saveCard(c);
+      Stats.addLite();
+      st.moved.push([c.id, prev, c.srs.due]);
+      st.i++; st.open = false; again(); return;
+    }
+    if (k === 'skip' && c) { st.queue.splice(st.i, 1); st.open = false; again(); return; }
+    if (k === 'back' && st.moved.length) {
+      const [id, prev, to] = st.moved.pop();
+      const x = cardById(id);
+      if (x && x.srs.due === to) { x.srs.due = prev; await saveCard(x); Stats.addLite(-1); }
+      const at = st.queue.indexOf(id);
+      if (at >= 0) st.i = at; else { st.queue.splice(st.i, 0, id); }
+      st.open = true; st.done = false; again(); return;
+    }
+    if (k === 'stop') { st.done = true; again(); return; }
+    if (k === 'undoall') {
+      const back = [];
+      st.moved.forEach(([id, prev, to]) => { const x = cardById(id); if (x && x.srs.due === to) { x.srs.due = prev; back.push(x); } });
+      if (back.length) await saveCards(back);
+      toast(back.length ? `Fatto: ${back.length} ${back.length === 1 ? 'flashcard torna' : 'flashcard tornano'} da ripassare oggi` : 'Niente da rimettere: erano già cambiate');
+      browseSt = null;
+      go(scopeBack(scope));
+    }
+  };
+  $('#view .browse').addEventListener('click', e => {
+    const b = e.target.closest('[data-br]');
+    if (!b) return;
+    if (b.dataset.br === 'close') { browseSt = null; return; }
+    if (b.tagName === 'BUTTON') { b.disabled = true; step(b.dataset.br); }
+  });
+  $('[data-br-open]')?.addEventListener('change', e => { S().browseOpen = e.target.checked; Settings.save(); again(); });
+  const onKey = e => {
+    if (isTyping() || $('#modalRoot').children.length || st.done) return;
+    if (e.key === ' ' || e.key === 'ArrowRight' || e.key === 'Enter') { e.preventDefault(); step(open ? 'next' : 'open'); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); step('back'); }
+  };
+  document.addEventListener('keydown', onKey);
+  const off = () => { document.removeEventListener('keydown', onKey); if (browseOff === off) browseOff = null; };
+  browseOff = off;
+  addCleanup(off);
 }
 
 /* =====================================================================

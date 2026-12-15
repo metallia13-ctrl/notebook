@@ -10,7 +10,7 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '5.10';
+const APP_VERSION = '5.11';
 
 /* v4.72: registro degli errori. Quello che va storto (errori del programma e messaggi rossi)
    resta annotato su questo dispositivo: lo vedi in Impostazioni → Backup e app e lo puoi copiare. */
@@ -1279,6 +1279,9 @@ function nextSrs(srs, q, mode = '') {
   s.history.push({ date: today, q, mode });
   if (s.history.length > 200) s.history = s.history.slice(-200);
   s.prev = prev;
+  // v5.11: un ripasso vero chiude la serie delle versioni leggere (riletta, ascolto, mezzo ripasso)
+  delete s.lite;
+  delete s.lp;
   return s;
 }
 
@@ -2347,6 +2350,7 @@ function route() {
     case 'incomplete': return viewIncomplete();
     case 'vie': return viewVie(p1, p2);
     case 'ascolta': return viewListen(p1, p2);
+    case 'sfoglia': return viewBrowse(p1);
     default: return viewNotebooks();
   }
 }
@@ -4702,11 +4706,13 @@ const Stats = {
     this.save();
   },
   addReview() { this.day().r += 1; this.save(); pushStatsSoon(); },
+  // v5.11: riletture, ascolti, mezzi ripassi e flashcard sfogliate: non sono ripassi, ma la giornata conta
+  addLite(n = 1) { const x = this.day(); x.rl = Math.max(0, (x.rl || 0) + n); this.save(); pushStatsSoon(); },
   // v4.72: una giornata no (o i giorni saltati, se lo dici tu) non interrompe la serie
   markGentle(d = todayStr()) { this.day(d).g = 1; this.save(); pushStatsSoon(5000); }
 };
 // un giorno “conta” per la serie se hai studiato, valutato qualcosa o era una giornata no
-const dayCounts = s => !!(s && (s.t || s.r || s.g));
+const dayCounts = s => !!(s && (s.t || s.r || s.g || s.rl));
 // Conta il tempo passato su sezioni (tranne Modifica) e flashcard, solo se stai usando l’app
 const Tracker = {
   last: Date.now(),
@@ -4719,7 +4725,7 @@ const Tracker = {
     const [p0, p1, p2] = decodeURIComponent(location.hash.replace(/^#\/?/, '')).split('/');
     if (p0 === 'sec' && p2 !== 'edit') return secById(p1)?.notebookId || '';
     if (p0 === 'pdf') return pdfById(p1)?.notebookId || '';
-    if (p0 === 'ascolta') return p1 && p1 !== 'all' && !p1.startsWith('tag-') && !p1.startsWith('sec-') ? p1 : '';
+    if (p0 === 'ascolta' || p0 === 'sfoglia') return p1 && p1 !== 'all' && !p1.startsWith('tag-') && !p1.startsWith('sec-') ? p1 : '';
     if (p0 === 'study') {
       if (!p1 || p1 === 'all' || p1.startsWith('tag-')) return '';
       if (p1.startsWith('sec-')) return secById(p1.slice(4))?.notebookId || '';
@@ -5716,6 +5722,7 @@ async function restoreBackup(bk) {
       if (!cur) { st.d[day] = v; return; }
       cur.t = Math.max(cur.t || 0, v.t || 0);
       cur.r = Math.max(cur.r || 0, v.r || 0);
+      if (v.rl) cur.rl = Math.max(cur.rl || 0, v.rl);
       if (v.g) cur.g = 1;
       Object.entries(v.nb || {}).forEach(([id, t]) => { cur.nb[id] = Math.max(cur.nb[id] || 0, t); });
     });
@@ -5781,6 +5788,7 @@ function statsMerged() {
     const x = d[day] || (d[day] = { t: 0, r: 0, nb: {} });
     x.t += v.t || 0;
     x.r += v.r || 0;
+    if (v.rl) x.rl = (x.rl || 0) + v.rl;
     if (v.g) x.g = 1;
     Object.entries(v.nb || {}).forEach(([id, t]) => { x.nb[id] = (x.nb[id] || 0) + t; });
   });

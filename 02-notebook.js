@@ -1709,7 +1709,8 @@ function srsLabel(s) {
   if (s.studyhub) return s.studyhub.status === 'received' ? 'Studiata, ripassi pianificati da StudyHub' : 'Studiata, in attesa di StudyHub';
   if (!s.srs || !s.srs.due) return 'Nuova, non ancora pianificata';
   const reps = s.srs.history?.length || 0;
-  const tail = reps ? `, ripassata ${reps} ${reps === 1 ? 'volta' : 'volte'}` : '';
+  const lite = +(s.srs.lite || 0);
+  const tail = (reps ? `, ripassata ${reps} ${reps === 1 ? 'volta' : 'volte'}` : '') + (lite ? ` · ${lite === 1 ? 'l’ultima volta' : `le ultime ${lite} volte`} in versione leggera` : '');
   if (s.srs.due < todayStr()) return `Ripasso in ritardo, previsto ${fmtDue(s.srs.due)}${tail}`;
   if (s.srs.due === todayStr()) return `Da ripassare oggi${tail}`;
   return `Prossimo ripasso ${fmtDue(s.srs.due)}${tail}`;
@@ -1762,6 +1763,7 @@ function viewSection(id, mode) {
       ${spCfg && (sec.sp?.links || []).map(secById).filter(Boolean).length ? `<p class="meta sp-linked">Collegata a: ${(sec.sp.links || []).map(secById).filter(Boolean).map(x => `<a href="#/sec/${x.id}/read">${esc(x.title)}</a>`).join(', ')}</p>` : ''}
       ${archiveBannerHtml(sec)}
       ${sec.archived ? '' : `<p class="meta">${esc(srsLabel(sec))}</p>`}
+      ${typeof Lite !== 'undefined' ? Lite.headHtml(sec) : ''}
       ${sec.incomplete ? `<button class="inc-chip" type="button" data-act="inc" title="Cosa manca">⚠ Incompleta${incompleteNote(sec) ? `: ${esc(incompleteNote(sec).slice(0, 60))}${incompleteNote(sec).length > 60 ? '…' : ''}` : ''}</button>` : ''}
       ${tagChips(tagsOf(sec))}
       <div class="sec-extra">
@@ -1814,6 +1816,7 @@ function viewSection(id, mode) {
   if (sec.archived) bindArchiveBanner(sec);
   on('[data-act="sec-tags"]', 'click', async () => { if (await secTagsSheet(sec)) route(); });
   on('[data-act="srs-manage"]', 'click', () => resetSectionReview(sec));
+  on('[data-act="lite"]', 'click', () => Lite.sheet(sec));
   on('[data-act="labels"]', 'click', () => startLabels(sec));
   on('[data-act="focus"]', 'click', () => Focus.start(sec.id));
   if (mode !== 'edit') { Resume.save(location.hash || `#/sec/${sec.id}/${mode}`, window.scrollY); Resume.refresh(); }
@@ -1868,7 +1871,10 @@ async function undoSectionReview(secId, snapshot = null) {
 async function resetSectionReview(sec) {
   const canUndo = !sec.studyhub && !!(sec.srs?.prev || (sec.srs?.history && sec.srs.history.length));
   const hasSrs = !!(sec.studyhub || sec.srs?.due || (sec.srs?.history && sec.srs.history.length));
+  const liteOk = typeof Lite !== 'undefined' && Lite.can(sec);
   const ch = await actionSheet('Gestisci ripasso', [
+    ...(liteOk ? [{ key: 'lite', label: '🌧 Ripasso leggero: riletta, ascolto, mezzo ripasso…' }, { key: 'later', label: '🕒 Rimanda a un altro giorno…' }] : []),
+    ...(sec.srs?.lp && !sec.studyhub ? [{ key: 'undolite', label: `Annulla l’ultima riletta o rinvio (torna ${fmtDue(sec.srs.lp.due || todayStr())})` }] : []),
     ...(sec.md.trim() ? [{ key: 'paradiff', label: '🏷️ Differenzia paragrafi (Studia / Ripassa)…' }] : []),
     ...(sec.md.trim() ? [{ key: 'addon', label: '✨ Ripasso a parte per nuove aggiunte…' }] : []),
     ...(canUndo ? [{ key: 'undo', label: 'Annulla l’ultimo ripasso' }] : []),
@@ -1876,6 +1882,15 @@ async function resetSectionReview(sec) {
     ...(hasSrs ? [{ key: 'reset', label: 'Togli dal ripasso (torna “Nuova”)', danger: true }] : [])
   ]);
   if (!ch) return;
+  if (ch === 'lite') { Lite.sheet(sec); return; }
+  if (ch === 'later') { await Lite.act(sec, 'later'); return; }
+  if (ch === 'undolite') {
+    sec.srs = JSON.parse(JSON.stringify(sec.srs.lp));
+    await saveSection(sec);
+    toast('Annullata l’ultima versione leggera');
+    route();
+    return;
+  }
   if (ch === 'paradiff') {
     if (await openParaDiffSheet(sec)) route();
     return;
@@ -1924,7 +1939,7 @@ async function resetSectionReview(sec) {
   }
 }
 
-function gradeBar(sec, slot, { mode, suggested } = {}) {
+function gradeBar(sec, slot, { mode, suggested, lite = null } = {}) {
   slot.innerHTML = `
     <div class="grade">
       <p class="grade-q"><span>${suggested ? 'Valutazione suggerita evidenziata. Quanto ricordavi?' : 'Quanto ricordavi?'}</span>${typeof helpBtn === 'function' ? helpBtn('srsAlgo') : ''}</p>
@@ -1935,6 +1950,7 @@ function gradeBar(sec, slot, { mode, suggested } = {}) {
             <span>${g.label}</span><small>${fmtInterval(nx.interval)}</small></button>`;
         }).join('')}
       </div>
+      ${lite && typeof Lite !== 'undefined' ? Lite.gradeRowHtml(sec, lite) : ''}
     </div>`;
   let graded = false;
   const grade = async q => {
@@ -1964,6 +1980,15 @@ function gradeBar(sec, slot, { mode, suggested } = {}) {
     afterGrade(sec, q);
   };
   $$('.gbtn', slot).forEach(b => b.addEventListener('click', () => grade(+b.dataset.q)));
+  // v5.11: “non era un ripasso vero”: riletta o mezzo ripasso
+  $$('[data-glite]', slot).forEach(b => b.addEventListener('click', async () => {
+    if (graded) return;
+    graded = true;
+    $$('.gbtn, [data-glite]', slot).forEach(x => { x.disabled = true; });
+    delete drafts[sec.id];
+    delete drafts['oral:' + sec.id];
+    if (!(await Lite.act(sec, b.dataset.glite))) { graded = false; $$('.gbtn, [data-glite]', slot).forEach(x => { x.disabled = false; }); }
+  }));
   const onKey = e => {
     if (isTyping() || $('#modalRoot').children.length) return;
     const i = ['1', '2', '3', '4'].indexOf(e.key);
@@ -2422,8 +2447,10 @@ function modeRead(sec, body) {
     ${eqSecBlockHtml(sec)}
     ${lessonBlockHtml(sec)}
     ${sourcesBlockHtml(sec)}
+    ${typeof Lite !== 'undefined' ? Lite.readBarHtml(sec) : ''}
   `;
   bindAddonBanner(body, sec);
+  if (typeof Lite !== 'undefined') Lite.bindRead(body, sec);
   bindLessonBlock(body, sec);
   bindSourcesBlock(body, sec, () => saveSection(sec), isCase(sec) ? 'caso' : 'sezione');
   $$('[data-eqopen]', body).forEach(b => b.addEventListener('click', async () => { const x = examQs().find(r => r.id === b.dataset.eqopen); if (x && await eqSheet(x)) route(); }));
@@ -2540,7 +2567,14 @@ function modeRead(sec, body) {
     setupReadingTools(notesEl, sec);
     linkStamps(notesEl, sec);
     setupNotesInk(notesEl, sec, $('[data-act="ink"]', body));
-    setupListen(notesEl, $('[data-act="listen"]', body), readFolds);
+    // v5.11: ascoltata fino in fondo vale come riletta, se oggi è da ripassare
+    setupListen(notesEl, $('[data-act="listen"]', body), readFolds, { onEnd: () => Lite.heard(sec) });
+    if (state.autoListen === sec.id) {
+      state.autoListen = null;
+      const lb = $('[data-act="listen"]', body);
+      if (lb && !lb.hidden) setTimeout(() => { if (lb.isConnected) lb.click(); }, 300);
+      else toast('Su questo dispositivo non posso leggere ad alta voce: rileggila e segna “Riletta”');
+    }
     setupFirstPassControls(sec, body, notesEl);
     // v4.58: Badge cliccabili sui titoli (visibili solo quando attivi "Differenzia" o hai già segnato almeno 1 paragrafo)
     let paraEditOn = hasDiff || sessionStorage.getItem(`nb-pdiff-ed:${sec.id}`) === '1';
@@ -9399,7 +9433,7 @@ function pickItalianVoice() {
   if (S().ttsSystemVoice) { const chosen = vs.find(v => v.name === S().ttsSystemVoice); if (chosen) return chosen; }
   return vs.find(v => /^it[-_]IT/i.test(v.lang) && /google/i.test(v.name)) || vs.find(v => /^it/i.test(v.lang)) || null;
 }
-function setupListen(article, btn, folds) {
+function setupListen(article, btn, folds, { onEnd = null } = {}) {
   if (!article || !btn || !canSpeak) return;
   btn.hidden = false;
   const blocks = () => $$('h1, h2, h3, h4, p, li, tr, blockquote, pre', article).filter(el => {
@@ -9420,6 +9454,8 @@ function setupListen(article, btn, folds) {
   let playing = false;
   let wake = null;
   let token = 0;
+  // i paragrafi ascoltati fino alla fine (per sapere se hai sentito quasi tutto)
+  let heard = new Set();
   const bar = document.createElement('div');
   bar.className = 'ink-bar tts-bar';
   bar.hidden = true;
@@ -9447,12 +9483,19 @@ function setupListen(article, btn, folds) {
     const my = ++token;
     Voice.stop();
     const el = list[i];
-    if (!el) { stop(); toast('Fine della sezione'); return; }
+    if (!el) {
+      const most = list.length && heard.size >= Math.ceil(list.length * 0.6);
+      stop();
+      if (most && onEnd) Promise.resolve(onEnd()).then(done => { if (!done) toast('Fine della sezione'); });
+      else toast('Fine della sezione');
+      return;
+    }
     mark();
     if (Voice.useGemini()) {
       const nextEl = list[i + 1];
       Voice.play(textOf(el), +(S().ttsRate || 1)).then(r => {
         if (my !== token || !playing || r === 'stopped') return;
+        heard.add(i);
         i++;
         speakCur();
       }).catch(err => {
@@ -9470,7 +9513,7 @@ function setupListen(article, btn, folds) {
     const v = pickItalianVoice();
     if (v) u.voice = v;
     u.rate = +(S().ttsRate || 1);
-    u.onend = () => { if (my !== token || !playing) return; i++; speakCur(); };
+    u.onend = () => { if (my !== token || !playing) return; heard.add(i); i++; speakCur(); };
     u.onerror = e => { if (my === token && e.error !== 'interrupted' && e.error !== 'canceled') { i++; if (playing) speakCur(); } };
     speechSynthesis.speak(u);
   };
@@ -9489,6 +9532,7 @@ function setupListen(article, btn, folds) {
   const start = from => {
     list = blocks();
     if (!list.length) { toast('Niente da leggere in questa sezione'); return; }
+    heard = new Set();
     i = Math.max(0, list.indexOf(from));
     Playlist.stop(true);
     bar.hidden = false;
@@ -14150,6 +14194,7 @@ const Playlist = {
     if (parts.length && foldAccents(parts[0]).replace(/[^a-z0-9]+/g, '') === foldAccents(sec.title).replace(/[^a-z0-9]+/g, '')) parts.shift();
     this.parts = [`${sec.title}.`, ...parts];
     this.pi = 0;
+    this.heard = 0;
     this.paint();
     if ('mediaSession' in navigator) {
       try {
@@ -14224,7 +14269,14 @@ const Playlist = {
   },
   advance() {
     this.pi++;
-    if (this.pi >= this.parts.length) { this.jumpSec(1); return; }
+    this.heard = (this.heard || 0) + 1;
+    if (this.pi >= this.parts.length) {
+      // v5.11: una sezione da ripassare ascoltata (quasi) tutta vale come riletta
+      const sec = this.secs[this.si];
+      if (sec && this.heard >= Math.ceil(this.parts.length * 0.6) && typeof Lite !== 'undefined' && Lite.can(sec)) Lite.heard(sec, { quiet: true }).catch(() => {});
+      this.jumpSec(1);
+      return;
+    }
     this.paint();
     this.speak();
   },
