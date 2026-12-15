@@ -10,7 +10,7 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '5.01';
+const APP_VERSION = '5.02';
 
 /* v4.72: registro degli errori. Quello che va storto (errori del programma e messaggi rossi)
    resta annotato su questo dispositivo: lo vedi in Impostazioni → Backup e app e lo puoi copiare. */
@@ -2678,6 +2678,7 @@ const Sync = {
       m.error = '';
       this.saveMeta(m);
       this.errShown = false;
+      this.retried = false;
       setSyncStatus();
       await prunePdfBlobs();
       if (typeof pdfOcrPrune === 'function') await pdfOcrPrune();
@@ -2693,11 +2694,13 @@ const Sync = {
       m.error = e.message;
       this.saveMeta(m);
       setSyncStatus();
+      // v5.02: appena riaperta, sul telefono la rete a volte non è ancora pronta: riprovo una volta da sola
+      if (silent && !this.retried) { this.retried = true; this.again = true; return false; }
       if (!silent || !this.errShown) { toast(e.message, 'err'); this.errShown = true; }
       return false;
     } finally {
       this.busy = false;
-      if (this.again) { this.again = false; this.schedule(1500); }
+      if (this.again) { this.again = false; this.schedule(this.retried && m.error ? 4000 : 1500); }
     }
   }
 };

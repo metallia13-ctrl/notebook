@@ -1495,7 +1495,8 @@ async function init() {
     if (document.visibilityState === 'visible') {
       Bridge.prune();
       updateBadge();
-      if (Sync.configured() && Date.now() - (Sync.meta().lastSync || 0) > 60000) Sync.run({ silent: true });
+      // v5.02: quando riapri l’app (anche dopo poco) prende subito le modifiche degli altri dispositivi
+      if (Sync.configured() && Date.now() - (Sync.meta().lastSync || 0) > 15000) Sync.run({ silent: true });
     } else {
       await Resume.flushSync(true);
       if (Sync.timer) Sync.run({ silent: true }); // modifiche in sospeso: prova a inviarle subito
@@ -1519,6 +1520,7 @@ async function init() {
   });
   window.addEventListener('online', () => { if (Sync.configured()) Sync.schedule(1000); });
   setupPwa();
+  PullSync.init();
   UpdateBar.init();
   ShDock.init();
   Nav.init();
@@ -1584,6 +1586,102 @@ async function init() {
   if (Sync.configured()) Sync.run({ silent: true });
 }
 
+/* ---------------------------------------------------------------------
+   v5.02: tira giù la pagina per sincronizzare
+   Nella home, nella pagina di un notebook e nel Ripasso: con la pagina in
+   cima, trascina in giù e rilascia quando la freccia diventa ⟳.
+   --------------------------------------------------------------------- */
+const PullSync = {
+  MAX: 110, GO: 72,
+  el: null, y0: 0, x0: 0, dy: 0, on: false, busy: false,
+  here() {
+    const h = decodeURIComponent(location.hash.replace(/^#\/?/, '')) || 'notebooks';
+    const [p0, p1] = h.split('/');
+    return (p0 === 'notebooks' && !p1) || (p0 === 'nb' && !!p1) || (p0 === 'review' && !p1);
+  },
+  blocked(t) {
+    if ($('#modalRoot').children.length || document.querySelector('.overlay')) return true;
+    // dentro un riquadro che scorre e non è in cima, il gesto è suo
+    for (let el = t; el && el !== document.body; el = el.parentElement) {
+      if (el.matches && el.matches('input, textarea, select, [contenteditable="true"], canvas')) return true;
+      if (el.scrollTop > 0) return true;
+    }
+    return false;
+  },
+  paint() {
+    const k = Math.min(1, this.dy / this.GO);
+    this.el.hidden = false;
+    this.el.style.transform = `translate(-50%, ${Math.round(Math.min(this.dy, this.MAX) * 0.7) - 46}px)`;
+    this.el.style.opacity = String(Math.min(1, 0.25 + k));
+    this.el.classList.toggle('ready', k >= 1);
+    this.el.querySelector('.ps-ic').style.transform = this.busy ? '' : `rotate(${Math.round(k * 180)}deg)`;
+  },
+  hide() {
+    this.el.classList.remove('ready', 'spin');
+    if (!this.busy) this.el.querySelector('.ps-ic').textContent = '↓';
+    this.el.style.transform = 'translate(-50%, -46px)';
+    this.el.style.opacity = '0';
+    setTimeout(() => { if (!this.on && !this.busy) this.el.hidden = true; }, 250);
+  },
+  async fire() {
+    if (!Sync.configured()) { this.hide(); toast('Configura prima la sincronizzazione in Impostazioni', 'err'); return; }
+    this.busy = true;
+    this.dy = this.GO;
+    this.paint();
+    this.el.classList.add('spin');
+    this.el.querySelector('.ps-ic').textContent = '⟳';
+    this.el.setAttribute('aria-label', 'Sincronizzazione in corso');
+    try {
+      // se ne sta già girando una, aspetto che finisca e ne faccio un’altra subito
+      let tries = 0;
+      while (Sync.busy && tries++ < 300) await new Promise(r => setTimeout(r, 200));
+      await Sync.run();
+    } finally {
+      this.busy = false;
+      this.el.removeAttribute('aria-label');
+      this.hide();
+    }
+  },
+  init() {
+    if (this.el || EMBED) return;
+    this.el = document.createElement('div');
+    this.el.className = 'pull-sync';
+    this.el.hidden = true;
+    this.el.setAttribute('role', 'status');
+    this.el.innerHTML = '<span class="ps-ic" aria-hidden="true">↓</span>';
+    document.body.append(this.el);
+    const onRoute = () => document.documentElement.classList.toggle('ptr-here', this.here());
+    window.addEventListener('hashchange', onRoute);
+    onRoute();
+    document.addEventListener('touchstart', e => {
+      this.on = false;
+      if (this.busy || e.touches.length !== 1 || window.scrollY > 0 || !this.here() || this.blocked(e.target)) return;
+      this.on = true;
+      this.y0 = e.touches[0].clientY;
+      this.x0 = e.touches[0].clientX;
+      this.dy = 0;
+    }, { passive: true });
+    document.addEventListener('touchmove', e => {
+      if (!this.on) return;
+      const t = e.touches[0];
+      const dy = t.clientY - this.y0, dx = Math.abs(t.clientX - this.x0);
+      // uno scorrimento in orizzontale o verso l’alto non è il gesto
+      if (window.scrollY > 0 || (this.dy < 10 && dx > dy)) { this.on = false; this.dy = 0; this.hide(); return; }
+      this.dy = Math.max(0, dy * 0.6);
+      if (this.dy > 4) this.paint();
+    }, { passive: true });
+    const end = () => {
+      if (!this.on) return;
+      this.on = false;
+      if (this.dy >= this.GO) this.fire();
+      else this.hide();
+      this.dy = 0;
+    };
+    document.addEventListener('touchend', end, { passive: true });
+    document.addEventListener('touchcancel', () => { this.on = false; this.dy = 0; this.hide(); }, { passive: true });
+  }
+};
+
 /* ---------- Protezione dell’archivio, su richiesta ---------- */
 async function askPersist() {
   if (!navigator.storage || !navigator.storage.persist) { toast('Questo browser non permette di proteggere l’archivio: tieni attivo Drive o fai un backup ogni tanto', 'err'); return false; }
@@ -1642,6 +1740,10 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.02", title: "Tira giù per sincronizzare", html: `      <ul>
+        <li>Nella home, nella pagina di un notebook e nel Ripasso, con la pagina in cima, <strong>trascina in giù</strong>: quando la freccia si gira, rilascia e parte la sincronizzazione con Drive.</li>
+        <li>Quando riapri l’app sincronizza subito anche se era passato poco (prima aspettava un minuto), e se appena riaperta la rete non è ancora pronta riprova da sola dopo qualche secondo.</li>
+      </ul>` },
   { v: "5.01", title: "Foto con la fotocamera nelle sezioni", html: `      <ul>
         <li><strong>📷 Foto</strong> in cima a ogni sezione: scatti con la fotocamera, giri la foto con ⟲ ⟳ se serve e ritagli solo la figura che ti interessa (per esempio di un atlante che non trovi online).</li>
         <li>Poi scrivi una didascalia, se vuoi, e scegli <strong>Un’altra foto</strong> per continuare o <strong>Fatto</strong>. Alla fine scegli sotto quale titolo della sezione metterle, oppure in fondo.</li>
