@@ -155,6 +155,10 @@ function viewSettings() {
         <label class="check"><input type="checkbox" id="stBlueAuto" ${st.blueAuto ? 'checked' : ''}><span>Automatico dalle 21 alle 7</span></label>
         <label class="field narrow"><span>Intensità</span><input type="range" id="stBlueLevel" min="10" max="70" step="5" value="${+st.blueLevel || 35}"></label>
       </div>
+      <div class="field"><span class="lbl">Selezione del testo</span>
+        <label class="check"><input type="checkbox" id="stHideNativeSel" ${st.hideNativeSel !== false ? 'checked' : ''}><span>Nascondi il menu di Chrome (Copia, Ricerca web…) quando compare la barra dell’app</span></label>
+        <p class="hint">Sperimentale, su telefono e tablet. Dopo che compare la barra, le maniglie per allungare la selezione spariscono: se ti serve una parte diversa, riseleziona.</p>
+      </div>
       <div class="field"><span class="lbl">Voce per l’ascolto</span>
         <select class="input" id="stTtsEngine">
           <option value="system" ${st.ttsEngine !== 'gemini' ? 'selected' : ''}>Voce del telefono</option>
@@ -312,6 +316,7 @@ function viewSettings() {
   $('#stCremMorning')?.addEventListener('change', e => { if (/^\d{2}:\d{2}$/.test(e.target.value)) { S().cremMorning = e.target.value; Settings.save(); } });
   const blueSave = () => { st.blueOn = $('#stBlue').checked; st.blueAuto = $('#stBlueAuto').checked; st.blueLevel = +$('#stBlueLevel').value; Settings.save(); applyBlueLight(); NavTheme.paint(); };
   ['#stBlue', '#stBlueAuto'].forEach(id => $(id).addEventListener('change', blueSave));
+  $('#stHideNativeSel')?.addEventListener('change', e => { st.hideNativeSel = e.target.checked; Settings.save(); });
   $('#stBlueLevel').addEventListener('input', blueSave);
   const fillSys = () => {
     const sel = $('#stTtsSys');
@@ -1336,6 +1341,12 @@ function watchKeyboard() {
 // mappe, atlanti, quiz, flashcard, clinica…) con navigazione autonoma e sincronizzazione live
 function initEmbed() {
   document.body.classList.add('embed');
+  // v5.04: aperto da un collegamento a un paragrafo
+  try {
+    const qh = new URLSearchParams(location.search).get('h');
+    const m0 = location.hash.match(/^#\/sec\/([^/]+)/);
+    if (qh && m0) XrefJump.set(m0[1], qh);
+  } catch { /* niente */ }
   const toParent = msg => { try { parent.postMessage(msg, location.origin); } catch { /* niente */ } };
   const describeHash = hash => {
     const h = decodeURIComponent(String(hash || '').replace(/^#\/?/, '')) || 'notebooks';
@@ -1387,6 +1398,8 @@ function initEmbed() {
   window.addEventListener('message', e => {
     if (e.origin !== location.origin || !e.data) return;
     if (e.data.nbEmbed === 'go' && typeof e.data.hash === 'string') {
+      const mh = e.data.hash.match(/^#\/sec\/([^/]+)/);
+      if (mh) XrefJump.set(mh[1], e.data.h || '');
       if (location.hash === e.data.hash) route();
       else location.hash = e.data.hash;
     } else if (e.data.nbEmbed === 'back') {
@@ -1405,6 +1418,24 @@ async function init() {
   Live.init();
   watchScrollRows();
   if (EMBED) initEmbed();
+  // v5.04: un collegamento a un’altra sezione si apre in Affianca, sul paragrafo giusto
+  document.addEventListener('click', e => {
+    const x = e.target.closest && e.target.closest('a.xref');
+    if (!x || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const id = (x.getAttribute('href') || '').match(/#\/sec\/([^/?]+)/)?.[1];
+    if (!id) return;
+    const h = x.dataset.h || '';
+    if (EMBED) {
+      // nel pannello si va avanti lì dentro
+      XrefJump.set(id, h);
+      if (location.hash.startsWith(`#/sec/${id}/read`) || location.hash === `#/sec/${id}`) { e.preventDefault(); XrefJump.run(id); }
+      return;
+    }
+    if (x.closest('.split-dock')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    Split.show({ kind: 'sec', id, h });
+  }, true);
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { if (S().theme === 'auto') applyTheme(); });
   try {
     await DB.open();
@@ -1740,6 +1771,13 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.04", title: "Collegamenti a un paragrafo, schermo intero da Affianca", html: `      <ul>
+        <li><strong>🔗 Collega</strong> nella barra della selezione in Leggi: scegli la sezione e il paragrafo. Toccando le parole collegate, la sezione si apre <strong>in Affianca proprio su quel paragrafo</strong>, aperto anche se era chiuso ed evidenziato per un attimo. Negli appunti il collegamento è <code>[[Titolo#Paragrafo|parole]]</code>.</li>
+        <li>Anche i collegamenti di prima (<code>[[Titolo]]</code>) ora si aprono in Affianca. Dentro Affianca si va avanti nel pannello; “Apri qui” la porta nella finestra principale. Al computer, Ctrl+clic apre come prima.</li>
+        <li>Se cambi il titolo di una sezione, i collegamenti ai suoi paragrafi si aggiornano come gli altri.</li>
+        <li><strong>⛶ Schermo intero</strong> anche nella barra del pannello Affianca.</li>
+        <li>Sperimentale: quando selezioni col dito o la penna e compare la barra dell’app, il <strong>menu di Chrome</strong> (Copia, Ricerca web…) viene nascosto. Le maniglie per allungare la selezione spariscono: se serve, riseleziona. Si spegne in Impostazioni → Lettura e aspetto.</li>
+      </ul>` },
   { v: "5.03", title: "Atlante: ritaglia e tutti gli strumenti delle immagini", html: `      <ul>
         <li>Nel visore dell’Atlante c’è <strong>✂ Ritaglia</strong> per ogni foto, anche per quelle caricate direttamente: tieni solo la parte utile, l’originale resta da parte e con “Cambia il ritaglio” la riallarghi quando vuoi.</li>
         <li>Se sulla foto non hai ancora messo segni, definizioni o etichette, nel ritaglio la puoi anche <strong>girare con ⟲ ⟳</strong>. Vale anche per le immagini delle sezioni.</li>
@@ -2660,6 +2698,7 @@ const Split = {
           <button type="button" class="btn sm ghost" data-sp="pick" title="Scegli un’altra sezione, PDF, mappa o strumento">Cambia</button>
           ${helpBtn('splitView')}
           <button type="button" class="btn sm ghost" data-sp="open" title="Apri questa pagina nella finestra principale">Apri qui</button>
+          ${FullScreen.supported() ? '<button type="button" class="sh-ic split-fs" data-sp="fs" data-fs-btn></button>' : ''}
           <button type="button" class="sh-ic" data-sp="close" aria-label="Chiudi il pannello" title="Chiudi">${SH_ICONS.close}</button>
         </div>
         <div class="split-pdfbar" hidden>
@@ -2673,6 +2712,7 @@ const Split = {
       <div class="split-body" tabindex="-1"></div>`;
     document.body.append(el);
     this.el = el;
+    FullScreen.paint();
     // v4.22: idrata sempre immagini e blocchi HTML nel pannello Affianca (è fuori da #view/#modalRoot)
     const spObs = new MutationObserver(list => list.forEach(m => m.addedNodes.forEach(n => {
       if (n.nodeType === 1) { hydrateImages(n); hydrateHtmlBlocks(n); }
@@ -2771,7 +2811,8 @@ const Split = {
     this.apply();
     if (!was) setTimeout(() => window.dispatchEvent(new Event('resize')), 30);
     this.item = item;
-    this.setPrefs({ last: item });
+    const { h: jumpH = '', ...lastItem } = item;
+    this.setPrefs({ last: lastItem });
     const body = $('.split-body', this.el);
     if (this.io) { this.io.disconnect(); this.io = null; }
     this.rendered.clear();
@@ -2822,7 +2863,7 @@ const Split = {
       if (this.frame && this.frame.isConnected && this.frameReady) {
         try {
           this.frame.title = titleLbl;
-          this.frame.contentWindow?.postMessage({ nbEmbed: 'go', hash: targetHash }, location.origin);
+          this.frame.contentWindow?.postMessage({ nbEmbed: 'go', hash: targetHash, h: jumpH }, location.origin);
           return;
         } catch { /* ricarico il frame */ }
       }
@@ -2831,7 +2872,7 @@ const Split = {
       fr.className = 'split-frame';
       fr.title = titleLbl;
       const u = new URL('index.html', document.baseURI);
-      u.search = '?embed=1';
+      u.search = jumpH ? `?embed=1&h=${encodeURIComponent(jumpH)}` : '?embed=1';
       u.hash = targetHash;
       fr.src = u.href;
       body.append(fr);
@@ -2997,6 +3038,7 @@ const Split = {
     if (data.title) $('.split-name', this.el).textContent = data.title;
   },
   act(a) {
+    if (a === 'fs') { FullScreen.toggle(); return; }
     if (a === 'close') this.close();
     else if (a === 'pick') this.pick();
     else if (a === 'back') {

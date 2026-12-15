@@ -4738,7 +4738,7 @@ function graphData(nb) {
   });
   // rimandi [[…]] tra le sezioni
   const byTitle = new Map(secs.map(s => [s.title.trim().toLowerCase(), s]));
-  secs.forEach(s => [...String(s.md || '').matchAll(XREF_RE)].forEach(m => { const t = byTitle.get(m[1].trim().toLowerCase()); if (t) link(s.id, t.id, 'xref'); }));
+  secs.forEach(s => [...String(s.md || '').matchAll(XREF_RE)].forEach(m => { const t = byTitle.get(m[1].trim().toLowerCase()) || byTitle.get(xrefTarget(m[1]).title.toLowerCase()); if (t) link(s.id, t.id, 'xref'); }));
   // domande d’esame: pesano sulle loro sezioni; quelle senza sezione sono nodi a parte
   const st = eqStructOf(nb.id);
   const w = eqWeightFn(nb.id);

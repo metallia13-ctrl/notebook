@@ -10,7 +10,7 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '5.03';
+const APP_VERSION = '5.04';
 
 /* v4.72: registro degli errori. Quello che va storto (errori del programma e messaggi rossi)
    resta annotato su questo dispositivo: lo vedi in Impostazioni → Backup e app e lo puoi copiare. */
@@ -1395,7 +1395,7 @@ function renderMd(md) {
     html = src2.split(/\n{2,}/).map(p => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`).join('')
       .replace(/&lt;mark class=&quot;(cz|hl hl-[cafismygbpovrtl])&quot;&gt;/g, '<mark class="$1">').replace(/&lt;\/mark&gt;/g, '</mark>')
       .replace(/&lt;u class=&quot;(ul(?: ul-[cafismygbpovrtl])?)&quot;&gt;/g, '<u class="$1">').replace(/&lt;\/u&gt;/g, '</u>')
-      .replace(/&lt;a class=&quot;xref&quot; href=&quot;(#\/sec\/[a-z0-9]+)&quot;&gt;(.*?)&lt;\/a&gt;/g, '<a class="xref" href="$1">$2</a>')
+      .replace(/&lt;a class=&quot;xref&quot; href=&quot;(#\/sec\/[a-z0-9]+)&quot;(?: data-h=&quot;([^&]*)&quot;)?[^&]*?(?:&quot;[^&]*?)*&gt;(.*?)&lt;\/a&gt;/g, (m, href, h, txt) => `<a class="xref" href="${href}"${h ? ` data-h="${h}"` : ''}>${txt}</a>`)
       .replace(/&lt;span class=&quot;xref missing&quot;[^&]*?(?:&quot;[^&]*?)*&gt;(.*?)&lt;\/span&gt;/g, '<span class="xref missing">$1</span>')
       .replace(/&lt;img class=&quot;nb-img&quot; data-img=&quot;([a-z0-9]+)&quot;[^&]*?(?:&quot;[^&]*?)*&gt;/g, '<img class="nb-img" data-img="$1" alt="">');
   }
@@ -4897,21 +4897,36 @@ function viewTag(name) {
 /* ---------- Collegamenti tra pagine: [[Titolo]] o [[Titolo|testo]] ---------- */
 const XREF_RE = /\[\[([^\[\]\n|]+?)(?:\|([^\[\]\n]+?))?\]\]/g;
 const secByTitle = t => { const k = String(t || '').trim().toLowerCase(); return k ? liveSecs().find(s => s.title.trim().toLowerCase() === k) : null; };
+// v5.04: [[Titolo#Paragrafo|testo]] porta a un paragrafo preciso della sezione
+function xrefTarget(t) {
+  const raw = String(t || '').trim();
+  let s = secByTitle(raw);
+  if (s) return { s, title: raw, h: '' };
+  const i = raw.lastIndexOf('#');
+  if (i > 0) {
+    const tt = raw.slice(0, i).trim();
+    s = secByTitle(tt);
+    if (s) return { s, title: tt, h: raw.slice(i + 1).trim() };
+    return { s: null, title: tt, h: raw.slice(i + 1).trim() };
+  }
+  return { s: null, title: raw, h: '' };
+}
+const xrefTitleIs = (t, k) => { const x = String(t || '').trim().toLowerCase(); return x === k || x.startsWith(`${k}#`); };
 function renderXrefs(src) {
   return src.replace(XREF_RE, (m, t, label) => {
-    const s = secByTitle(t);
-    const txt = esc((label || t).trim());
-    return s ? `<a class="xref" href="#/sec/${s.id}">${txt}</a>` : `<span class="xref missing" title="Nessuna sezione con questo titolo">${txt}</span>`;
+    const { s, h } = xrefTarget(t);
+    const txt = esc((label || (h ? `${t.slice(0, t.lastIndexOf('#')).trim()} › ${h}` : t)).trim());
+    return s ? `<a class="xref" href="#/sec/${s.id}"${h ? ` data-h="${esc(h)}" title="${esc(`${s.title} › ${h}`)}"` : ` title="${esc(s.title)}"`}>${txt}</a>` : `<span class="xref missing" title="Nessuna sezione con questo titolo">${txt}</span>`;
   });
 }
-const xrefPlain = s => String(s || '').replace(XREF_RE, (m, t, label) => (label || t).trim());
+const xrefPlain = s => String(s || '').replace(XREF_RE, (m, t, label) => (label || t.replace(/#.*$/, '')).trim());
 const lowerMemo = new WeakMap();
 const lowerMd = s => { const c = lowerMemo.get(s); if (c && c.md === s.md) return c.l; const l = (s.md || '').toLowerCase(); lowerMemo.set(s, { md: s.md, l }); return l; };
 function backlinksOf(sec) {
   const k = sec.title.trim().toLowerCase();
   if (!k) return [];
   return liveSecs().filter(s => s.id !== sec.id && (s.md || '').includes('[[') && lowerMd(s).includes('[[' + k)
-    && [...s.md.matchAll(XREF_RE)].some(m => m[1].trim().toLowerCase() === k));
+    && [...s.md.matchAll(XREF_RE)].some(m => xrefTitleIs(m[1], k)));
 }
 async function renameXrefs(oldTitle, newTitle, skipId) {
   const k = oldTitle.trim().toLowerCase();
@@ -4919,7 +4934,7 @@ async function renameXrefs(oldTitle, newTitle, skipId) {
   let n = 0;
   for (const s of state.sections) {
     if (s.id === skipId || !(s.md || '').toLowerCase().includes('[[' + k)) continue;
-    const md = s.md.replace(XREF_RE, (m, t, label) => (t.trim().toLowerCase() === k ? `[[${newTitle}${label ? `|${label}` : ''}]]` : m));
+    const md = s.md.replace(XREF_RE, (m, t, label) => (xrefTitleIs(t, k) ? `[[${newTitle}${t.trim().slice(k.length)}${label ? `|${label}` : ''}]]` : m));
     if (md !== s.md) { s.md = md; await saveSection(s); n++; }
   }
   return n;

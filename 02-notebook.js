@@ -1800,6 +1800,7 @@ function viewSection(id, mode) {
   }
   const body = $('#modeBody');
   ({ read: modeRead, map: modeMap, cloze: modeCloze, blank: modeBlank, oral: (s, b) => modeBlank(s, b, { oral: true }), quiz: modeQuiz, dquiz: modeDiscQuiz, cards: modeCards, video: modeVideo, audio: modeAudio, html: modeHtml, papers: modePapers, edit: modeEdit, case: modeCase }[mode])(sec, body);
+  if (XrefJump.want && XrefJump.want.secId === sec.id) XrefJump.run(sec.id);
 }
 
 async function undoSectionReview(secId, snapshot = null) {
@@ -6943,6 +6944,7 @@ function readingToolsHtml() {
       ${HL_COLORS.map(c => `<button type="button" class="rt-dot hl-${c.key} ul-${c.key}" data-rt-col="${c.key}" data-rt="${c.key}" title="${esc(hlColTip(c, 'Evidenzia'))}" aria-label="${esc(c.name)}"></button>`).join('')}
     </span>
     <button type="button" class="rt-btn" data-rt="none" title="Togli evidenziatura e sottolineatura" aria-label="Togli evidenziatura e sottolineatura">✕</button>
+    <button type="button" class="rt-btn" data-rt="link" title="Collega queste parole a un’altra sezione (anche a un suo paragrafo): toccandole si apre in Affianca">🔗 Collega</button>
     <button type="button" class="rt-btn" data-rt="map" title="Aggiunge questo testo come nodo nella mappa aperta (in Affianca o nella sezione)">Alla mappa</button>
     <button type="button" class="rt-btn" data-rt="gloss" title="Aggiungi al glossario">Glossario</button>
     <button type="button" class="rt-btn" data-rt="clin" title="Crea una nota clinica">Nota clinica</button>
@@ -7108,6 +7110,83 @@ async function moveBlockFlow(sec, selText, occurrence) {
   });
 }
 
+/* ---------------------------------------------------------------------
+   v5.04: collegamenti a un paragrafo di un’altra sezione
+   Selezioni delle parole in Leggi → 🔗 Collega → scegli la sezione e il paragrafo.
+   Negli appunti diventa [[Titolo#Paragrafo|parole]]; toccandolo si apre in Affianca
+   proprio lì, con il paragrafo aperto ed evidenziato per un attimo.
+   --------------------------------------------------------------------- */
+function secHeadings(md) {
+  const out = [];
+  let fence = false;
+  String(md || '').split('\n').forEach(l => {
+    if (/^\s*(```|~~~)/.test(l)) fence = !fence;
+    const m = !fence && l.match(/^(#{1,4})\s+(.+?)\s*#*\s*$/);
+    if (m) out.push({ lv: m[1].length, t: stripMarks(m[2]).replace(/\{\{[a-z]{1,2}\||\}\}/g, '').replace(/\*\*|__|`/g, '').replace(/[\[\]|#]/g, ' ').replace(/\s+/g, ' ').trim() });
+  });
+  return out.filter(h => h.t);
+}
+async function xrefPickTarget(fromSec) {
+  const s = await sectionPickerSheet('Collega a una sezione', null);
+  if (!s) return null;
+  const hs = secHeadings(s.md);
+  if (!hs.length) return { s, h: '' };
+  const opts = [{ key: '-', label: `📄 Tutta la sezione “${s.title}”` }, ...hs.slice(0, 80).map((h, i) => ({ key: String(i), label: `${' '.repeat(Math.max(0, h.lv - 2))}${h.t}` }))];
+  const k = await actionSheet(`A quale paragrafo di “${s.title}”?`, opts);
+  if (k === null || k === undefined) return null;
+  return { s, h: k === '-' ? '' : hs[+k].t };
+}
+async function xrefFromSelection(sec, c) {
+  const r = findSourceRange(sec.md, c.text, c.occurrence);
+  if (!r) { toast('Non trovo queste parole negli appunti: selezionale dentro una sola riga', 'err'); return; }
+  const piece = sec.md.slice(r.start, r.end);
+  if (/\n/.test(piece) || piece.length > 160) { toast('Per un collegamento seleziona poche parole su una sola riga', 'err'); return; }
+  if (/\[\[|\]\]/.test(piece)) { toast('Qui c’è già un collegamento', 'err'); return; }
+  const tgt = await xrefPickTarget(sec);
+  if (!tgt) return;
+  const title = tgt.s.title.replace(/[\[\]|]/g, ' ').trim();
+  const label = piece.replace(/[\[\]|]/g, ' ');
+  const prevMd = sec.md;
+  sec.md = `${sec.md.slice(0, r.start)}[[${title}${tgt.h ? `#${tgt.h}` : ''}|${label}]]${sec.md.slice(r.end)}`;
+  await saveSection(sec);
+  const y = window.scrollY;
+  route();
+  window.scrollTo(0, y);
+  toast(`Collegato a “${tgt.s.title}${tgt.h ? ` › ${tgt.h}` : ''}”: toccalo per aprirlo in Affianca`, '', {
+    label: 'Annulla',
+    fn: async () => { if (sec.md.includes(`|${label}]]`)) { sec.md = prevMd; await saveSection(sec); const yy = window.scrollY; route(); window.scrollTo(0, yy); } }
+  });
+}
+// porta al paragrafo appena la sezione è disegnata
+const XrefJump = {
+  want: null,
+  set(secId, h) { this.want = h ? { secId, h, at: Date.now() } : null; },
+  key: t => foldAccents(String(t || '')).replace(/[^a-z0-9]+/g, ''),
+  async run(secId) {
+    const w = this.want;
+    if (!w || w.secId !== secId || Date.now() - w.at > 20000) return;
+    this.want = null;
+    const k = this.key(w.h);
+    for (let i = 0; i < 30; i++) {
+      const hs = $$('#modeBody h1, #modeBody h2, #modeBody h3, #modeBody h4');
+      let el = hs.find(h => this.key(h.textContent) === k) || hs.find(h => { const x = this.key(h.textContent); return x && (x.startsWith(k) || k.startsWith(x)); });
+      if (el) {
+        // apro i paragrafi chiusi che lo contengono, e il suo
+        let f = el.closest('.fold');
+        while (f) { if (f.classList.contains('closed')) setFold(f, false); f = f.parentElement?.closest('.fold'); }
+        await sleep(60);
+        el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        el.classList.add('xref-flash');
+        setTimeout(() => el.classList.remove('xref-flash'), 2400);
+        return;
+      }
+      if (i > 8 && hs.length) break;
+      await sleep(120);
+    }
+    toast(`Non trovo il paragrafo “${w.h}”: forse ha cambiato nome`);
+  }
+};
+
 /* v3.41: la barra della selezione compare solo a selezione finita.
    Se compariva mentre trascinavi la penna o il dito, la punta ci passava sopra
    e il browser allungava la selezione fino in fondo alla pagina. */
@@ -7115,9 +7194,28 @@ const SelGesture = {
   down: false,
   lastType: 'mouse',
   subs: new Set(),
+  reapplying: false,
+  // v5.04: su Android, dopo una selezione col dito o la penna, Chrome mostra il suo menu
+  // (Copia, Seleziona tutto, Ricerca web…) sopra la barra dell’app. Rimettendo la stessa
+  // selezione da programma il menu di solito sparisce; le maniglie per allungarla però
+  // spariscono anche loro: si riseleziona. Si spegne in Impostazioni → Lettura e aspetto.
+  quietNative() {
+    if (S().hideNativeSel === false || !this.touchy()) return;
+    const sel = document.getSelection();
+    if (!sel || !sel.rangeCount || sel.isCollapsed) return;
+    const r = sel.getRangeAt(0).cloneRange();
+    this.reapplying = true;
+    sel.removeAllRanges();
+    requestAnimationFrame(() => {
+      try { sel.addRange(r); } catch { /* niente */ }
+      setTimeout(() => { this.reapplying = false; }, 150);
+    });
+  },
   // il menu “tasto destro” dell’app è per il mouse: con penna e dita c’è già la barra
   touchy() { return this.lastType === 'pen' || this.lastType === 'touch'; },
   init() {
+    // mentre rimetto la selezione, gli altri non devono accorgersi che per un attimo è sparita
+    document.addEventListener('selectionchange', e => { if (this.reapplying) e.stopImmediatePropagation(); }, true);
     document.addEventListener('pointerdown', e => {
       this.lastType = e.pointerType || 'mouse';
       if (e.target.closest && e.target.closest('.rt-bar, .rt-menu')) return;
@@ -7171,9 +7269,9 @@ function placeSelBar(bar, container) {
 // mostra la barra quando la selezione è ferma e nessun dito o penna sta trascinando
 function stableSelection(bar, check, { delay = 380, place = null } = {}) {
   let t = 0;
-  const later = () => { clearTimeout(t); t = setTimeout(() => { if (!SelGesture.down && check()) { bar.hidden = false; if (place) place(); } }, delay); };
+  const later = () => { clearTimeout(t); t = setTimeout(() => { if (!SelGesture.down && check()) { bar.hidden = false; if (place) place(); SelGesture.quietNative(); } }, delay); };
   SelGesture.subs.add(later);
-  return { changed() { bar.hidden = true; later(); }, cancel() { clearTimeout(t); }, done() { clearTimeout(t); SelGesture.subs.delete(later); } };
+  return { changed() { if (SelGesture.reapplying) return; bar.hidden = true; later(); }, cancel() { clearTimeout(t); }, done() { clearTimeout(t); SelGesture.subs.delete(later); } };
 }
 /* v4.29: estrae il testo selezionato preservando elenchi puntati/numerati annidati e tutti i livelli di rientro */
 function extractSelectedListMd(container, range) {
@@ -7441,7 +7539,7 @@ function setupReadingTools(container, sec) {
     const c = cur || pieces[pieces.length - 1];
     if (!c) return;
     document.getSelection()?.removeAllRanges();
-    if (pieces.length > 1 && !['gloss', 'clin', 'move', 'edit', 'card', 'map'].includes(kind)) {
+    if (pieces.length > 1 && !['gloss', 'clin', 'move', 'edit', 'card', 'map', 'link'].includes(kind)) {
       // tutte le parti in un colpo, dalla più in fondo, così le posizioni prima non cambiano
       const rs = [];
       let lost = 0;
@@ -7509,6 +7607,7 @@ function setupReadingTools(container, sec) {
       return;
     }
     if (kind === 'move') { await moveBlockFlow(sec, c.text, c.occurrence); return; }
+    if (kind === 'link') { await xrefFromSelection(sec, c); return; }
     if (kind === 'pnote') {
       const r = findSourceRange(sec.md, c.text, c.occurrence);
       if (!r) { toast('Non trovo questo punto negli appunti: aggiungila da Modifica', 'err'); return; }
