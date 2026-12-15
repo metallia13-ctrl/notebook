@@ -1642,6 +1642,12 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.01", title: "Foto con la fotocamera nelle sezioni", html: `      <ul>
+        <li><strong>📷 Foto</strong> in cima a ogni sezione: scatti con la fotocamera, giri la foto con ⟲ ⟳ se serve e ritagli solo la figura che ti interessa (per esempio di un atlante che non trovi online).</li>
+        <li>Poi scrivi una didascalia, se vuoi, e scegli <strong>Un’altra foto</strong> per continuare o <strong>Fatto</strong>. Alla fine scegli sotto quale titolo della sezione metterle, oppure in fondo.</li>
+        <li>In Modifica c’è anche <strong>Inserisci → 📷 Foto con la fotocamera</strong>: le foto vanno dove sta il cursore.</li>
+        <li>Si salva solo il ritaglio, già alleggerito, e si sincronizza come le altre immagini. Poi puoi usarlo per l’image occlusion, le etichette e le scritte, come ogni immagine.</li>
+      </ul>` },
   { v: "5.00", title: "OCR su tutti i dispositivi e segnalibri dall’indice stampato", html: `      <ul>
         <li><strong>🔤 L’OCR si sincronizza</strong>: il testo riconosciuto su un dispositivo arriva anche sugli altri con la sincronizzazione di Drive. Riconosci l’atlante sul telefono e sul tablet lo selezioni, evidenzi e cerchi senza rifare niente, e viceversa. Vale anche per le pagine riconosciute prima di questa versione. Se due dispositivi riconoscono pagine diverse dello stesso PDF, si tengono tutte; <em>Togli il testo riconosciuto</em> lo toglie ovunque.</li>
         <li><strong>📑 Segnalibri dall’indice stampato</strong> (pannello → Segnalibri, oppure Altro ▾): scrivi in quali pagine c’è il sommario, l’AI lo legge (anche se è una scansione) e scegli se prendere solo i capitoli o anche i paragrafi.</li>

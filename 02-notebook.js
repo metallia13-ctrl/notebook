@@ -840,7 +840,9 @@ async function imgInkComposite(baseBlob, strokes, W, H) {
    Le scritte fatte sull’immagine e le etichette si spostano con il ritaglio.
    ===================================================================== */
 const imgCropOf = sec => (sec && sec.imgCrop && typeof sec.imgCrop === 'object' ? sec.imgCrop : {});
-function imageCropEditor(im, start, { title = 'Ritaglia l’immagine', note = '' } = {}) {
+// v5.01: src (indirizzo di un’immagine non ancora salvata), rotate (pulsanti per girarla:
+// cambia blob, w e h di `im`), okLabel (il testo del pulsante che conferma)
+function imageCropEditor(im, start, { title = 'Ritaglia l’immagine', note = '', src = '', rotate = false, okLabel = 'Ritaglia' } = {}) {
   return new Promise(resolve => {
     let box = { ...(start || { x: 0, y: 0, w: 1, h: 1 }) };
     const host = document.createElement('div');
@@ -857,15 +859,19 @@ function imageCropEditor(im, start, { title = 'Ritaglia l’immagine', note = ''
           <div class="crop-box">${['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map(h => `<i class="crop-h h-${h}" data-h="${h}"></i>`).join('')}</div>
         </div></div>
         <footer class="io-foot crop-foot">
+          ${rotate ? '<button type="button" class="btn ghost" data-cr="rl" title="Gira a sinistra" aria-label="Gira a sinistra">⟲</button><button type="button" class="btn ghost" data-cr="rr" title="Gira a destra" aria-label="Gira a destra">⟳</button>' : ''}
           <button type="button" class="btn ghost" data-cr="full" title="Tutta l’immagine, senza ritaglio">Immagine intera</button>
           <span class="crop-size" aria-live="polite"></span>
           <button type="button" class="btn ghost" data-cr="no">Annulla</button>
-          <button type="button" class="btn primary" data-cr="ok">Ritaglia</button>
+          <button type="button" class="btn primary" data-cr="ok">${esc(okLabel)}</button>
         </footer>
       </div>`;
     document.body.append(host);
+    const imgEl = $('.crop-stage img', host);
+    if (src) { imgEl.src = src; imgEl.dataset.state = 'ok'; }
     hydrateImages(host);
     const body = $('.crop-body', host), stage = $('.crop-stage', host), bx = $('.crop-box', host);
+    let ownUrl = '';
     const fit = () => {
       const aw = Math.max(80, body.clientWidth - 24), ah = Math.max(80, body.clientHeight - 24);
       const k = Math.min(aw / (im.w || 1), ah / (im.h || 1));
@@ -924,7 +930,22 @@ function imageCropEditor(im, start, { title = 'Ritaglia l’immagine', note = ''
     };
     stage.addEventListener('pointerup', up);
     stage.addEventListener('pointercancel', up);
-    const close = v => { window.removeEventListener('resize', onResize); document.removeEventListener('keydown', onKey, true); host.remove(); resolve(v); };
+    const close = v => { window.removeEventListener('resize', onResize); document.removeEventListener('keydown', onKey, true); if (ownUrl) URL.revokeObjectURL(ownUrl); host.remove(); resolve(v); };
+    let turning = false;
+    const turn = async dir => {
+      if (turning || !im.blob) return;
+      turning = true;
+      try {
+        const r = await rotateImageBlob(im.blob, dir);
+        Object.assign(im, { blob: r.blob, w: r.w, h: r.h });
+        if (ownUrl) URL.revokeObjectURL(ownUrl);
+        ownUrl = URL.createObjectURL(r.blob);
+        imgEl.src = ownUrl;
+        box = { x: 0, y: 0, w: 1, h: 1 };
+        fit(); paint();
+      } catch (err) { toast(err.message || 'Non riesco a girare l’immagine', 'err'); }
+      turning = false;
+    };
     const onKey = e => {
       if ($('#modalRoot').children.length) return;
       if (e.key === 'Escape') { e.stopPropagation(); close(null); }
@@ -935,6 +956,7 @@ function imageCropEditor(im, start, { title = 'Ritaglia l’immagine', note = ''
       const b = e.target.closest('[data-cr]');
       if (!b) return;
       if (b.dataset.cr === 'no') close(null);
+      else if (b.dataset.cr === 'rl' || b.dataset.cr === 'rr') turn(b.dataset.cr === 'rl' ? -1 : 1);
       else if (b.dataset.cr === 'full') { box = { x: 0, y: 0, w: 1, h: 1 }; paint(); }
       else {
         const r4 = v => +Math.max(0, Math.min(1, v)).toFixed(4);
@@ -960,6 +982,122 @@ async function cropBlob(im, box) {
     return await canvasToImage(cv, 0.92);
   } finally { URL.revokeObjectURL(u); }
 }
+/* ---------------------------------------------------------------------
+   v5.01: foto con la fotocamera nelle sezioni
+   Scatti, giri e ritagli la parte utile (per esempio una figura
+   dell’atlante), aggiungi una didascalia e, se vuoi, scatti la successiva.
+   Si salva solo il ritaglio, già ridotto: la foto intera non occupa spazio.
+   --------------------------------------------------------------------- */
+async function rotateImageBlob(blob, dir) {
+  let bmp;
+  try { bmp = await createImageBitmap(blob); } catch { throw new Error('Non riesco a leggere l’immagine'); }
+  const c = document.createElement('canvas');
+  c.width = bmp.height; c.height = bmp.width;
+  const ctx = c.getContext('2d');
+  ctx.translate(c.width / 2, c.height / 2);
+  ctx.rotate(dir * Math.PI / 2);
+  ctx.drawImage(bmp, -bmp.width / 2, -bmp.height / 2);
+  if (bmp.close) bmp.close();
+  return canvasToImage(c, 0.92);
+}
+function chooseCameraPhoto() {
+  return new Promise(resolve => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.setAttribute('capture', 'environment');
+    input.style.display = 'none';
+    input.addEventListener('change', () => { resolve(input.files[0] || null); input.remove(); }, { once: true });
+    input.addEventListener('cancel', () => { resolve(null); input.remove(); }, { once: true });
+    document.body.appendChild(input);
+    input.click();
+  });
+}
+// didascalia e “un’altra foto?”: { caption, more } oppure null se chiudi
+function photoCaptionSheet(im, n) {
+  return new Promise(resolve => {
+    const url = URL.createObjectURL(im.blob);
+    let done = false;
+    const { el, close } = openSheet(`
+      <h2>Foto ${n} pronta</h2>
+      <img class="cam-prev" src="${url}" alt="">
+      <label class="field"><span>Didascalia (facoltativa)</span><input class="input" id="camCap" maxlength="160" placeholder="Es. Plesso brachiale, vista anteriore" autocomplete="off"></label>
+      <div class="modal-actions">
+        <button class="btn ghost" type="button" data-cm="more">📷 Un’altra foto</button>
+        <button class="btn primary" type="button" data-cm="end">Fatto</button>
+      </div>`, { label: 'Foto pronta', onClose: v => { URL.revokeObjectURL(url); if (!done) resolve(v || { caption: '', more: false }); } });
+    const inp = $('#camCap', el);
+    const finish = more => { done = true; const caption = inp.value.replace(/[\[\]\n]/g, ' ').trim(); close(); resolve({ caption, more }); };
+    el.addEventListener('click', e => { const b = e.target.closest('[data-cm]'); if (b) finish(b.dataset.cm === 'more'); });
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); finish(false); } });
+    setTimeout(() => inp.focus(), 60);
+  });
+}
+// scatta una o più foto; restituisce [{ id, caption }] delle immagini salvate
+async function capturePhotos(notebookId) {
+  const out = [];
+  for (;;) {
+    const file = await chooseCameraPhoto();
+    if (!file) break;
+    let tmp;
+    try {
+      const r = await compressImage(file, { max: 3200, quality: 0.92 });
+      tmp = { id: 'cam', blob: r.blob, w: r.w, h: r.h };
+    } catch (err) { toast(err.message || 'Non riesco a leggere la foto', 'err'); break; }
+    const url = URL.createObjectURL(tmp.blob);
+    let box;
+    try {
+      box = await imageCropEditor(tmp, null, {
+        title: 'Ritaglia la foto', src: url, rotate: true, okLabel: 'Usa questa parte',
+        note: 'Tieni solo la figura che ti serve. Con ⟲ ⟳ la giri; “Immagine intera” la tiene tutta.'
+      });
+    } finally { URL.revokeObjectURL(url); }
+    if (!box) { toast(out.length ? 'Ultima foto scartata' : 'Foto scartata'); break; }
+    let im;
+    try {
+      const full = box.x < 0.002 && box.y < 0.002 && box.w > 0.996 && box.h > 0.996;
+      const part = full ? tmp : await cropBlob(tmp, box);
+      im = await saveImage(await compressImage(part.blob, { max: 2200, quality: 0.86 }), notebookId);
+    } catch (err) { toast(err.message || 'Non riesco a salvare la foto', 'err'); break; }
+    const ans = await photoCaptionSheet(im, out.length + 1);
+    out.push({ id: im.id, caption: ans.caption });
+    if (!ans.more) break;
+  }
+  return out;
+}
+const photosMd = list => list.map(p => imageMd(p.id, p.caption)).join('\n\n');
+// dalla lettura: le foto vanno sotto il paragrafo che scegli, o in fondo
+async function addCameraPhotosToSection(sec) {
+  const list = await capturePhotos(sec.notebookId);
+  if (!list.length) return false;
+  const lines = String(sec.md || '').replace(/\s+$/, '').split('\n');
+  const heads = [];
+  let fence = false;
+  lines.forEach((l, i) => {
+    if (/^\s*(```|~~~)/.test(l)) fence = !fence;
+    const m = !fence && l.match(/^(#{1,4})\s+(.+?)\s*#*\s*$/);
+    if (m) heads.push({ i, lv: m[1].length, t: m[2] });
+  });
+  let at = lines.length;
+  if (heads.length) {
+    const opts = heads.slice(0, 60).map((h, k) => ({ key: String(k), label: `${' '.repeat(Math.max(0, h.lv - 2))}${stripMarks(h.t)}` }));
+    opts.push({ key: 'end', label: '⤓ In fondo alla sezione' });
+    const k = await actionSheet(list.length === 1 ? 'Sotto quale titolo va la foto?' : `Sotto quale titolo vanno le ${list.length} foto?`, opts);
+    // se chiudi senza scegliere, le foto vanno in fondo: già scattate, non si perdono
+    if (k && k !== 'end') {
+      const h = heads[+k];
+      at = lines.length;
+      for (const n of heads) if (n.i > h.i && n.lv <= h.lv) { at = n.i; break; }
+      while (at > h.i + 1 && !lines[at - 1].trim()) at--;
+    }
+  }
+  lines.splice(at, 0, ...(at > 0 && lines[at - 1].trim() ? [''] : []), photosMd(list), ...(at < lines.length && lines[at].trim() ? [''] : []));
+  sec.md = lines.join('\n').replace(/^\n+/, '');
+  await saveSection(sec);
+  toast(list.length === 1 ? 'Foto aggiunta alla sezione' : `${list.length} foto aggiunte alla sezione`);
+  return true;
+}
+
 async function cropSectionImage(sec, imageId) {
   const imX = imageById(imageId);
   if (!sec || !imX || !imX.blob) { toast('Immagine non disponibile su questo dispositivo', 'err'); return false; }
@@ -1518,6 +1656,7 @@ function viewSection(id, mode) {
         ${caseSec ? '<button class="btn sm" type="button" data-act="case-meta">Dati del caso</button><button class="btn sm" type="button" data-act="case-photo">＋ Foto</button><button class="btn sm" type="button" data-act="case-pdf">＋ PDF</button>' : ''}
         ${semSec ? '<button class="btn sm" type="button" data-act="semei-meta">Dati della scheda</button><button class="btn sm" type="button" data-act="case-photo">＋ Foto</button>' : ''}
         ${spCfg ? `<button class="btn sm" type="button" data-act="sp-meta">${spCfg.kind === 'diary' ? 'Dati della giornata' : 'Dati della scheda'}</button><button class="btn sm" type="button" data-act="case-photo">＋ Foto</button>` : ''}
+        ${caseSec || semSec || spCfg ? '' : '<button class="btn sm" type="button" data-act="sec-cam" title="Scatta una foto (per esempio di una figura dell’atlante), ritagliala e mettila nella sezione">📷 Foto</button>'}
         <button class="btn sm" type="button" data-act="sec-tags" title="Aggiungi o togli tag${AI.ready() ? ', anche proposti dall’AI' : ''}"># Tag${tagsOf(sec).length ? ` (${tagsOf(sec).length})` : ''}</button>
         <a class="btn sm" href="#/pdfs/${sec.id}">PDF${pdfsOf(sec.id).length + pdfRefsOf(sec).length ? ` (${pdfsOf(sec.id).length + pdfRefsOf(sec).length})` : ''}</a>
         ${clipsForSec(sec).length ? `<a class="btn sm" href="#/raccolta/sec/${sec.id}" title="Dalla Raccolta: elementi con un tag uguale al titolo o ai tag della sezione">📌 Raccolta (${clipsForSec(sec).length})</a>` : ''}
@@ -1570,6 +1709,7 @@ function viewSection(id, mode) {
   on('[data-act="semei-meta"]', 'click', async () => { if (await semeiSheet(sec)) { toast('Dati della scheda salvati'); route(); } });
   on('[data-act="sp-meta"]', 'click', async () => { if (await specialSheet(spCfg, sec)) { toast('Dati salvati'); route(); } });
   on('[data-act="case-photo"]', 'click', async () => { if (await addPhotosTo(sec)) route(); });
+  on('[data-act="sec-cam"]', 'click', async () => { if (await addCameraPhotosToSection(sec)) route(); });
   on('[data-act="case-pdf"]', 'click', async () => { if (await addPdfTo(sec)) route(); });
   // Cambiare scheda non riempie la cronologia: il tasto Indietro torna al notebook.
   on('.tabs a', 'click', e => { e.preventDefault(); Nav.replace(e.currentTarget.getAttribute('href')); });
@@ -4697,6 +4837,7 @@ function modeEdit(sec, body, opts = {}) {
       <button class="ed-mitem" type="button" data-ins="table">▦ Tabella</button>
       <button class="ed-mitem" type="button" data-ins="ascii">📐 Schema ASCII</button>
       <button class="ed-mitem" type="button" data-act="xref">🔗 Link a pagina</button>
+      <button class="ed-mitem" type="button" data-act="cam">📷 Foto con la fotocamera</button>
       <button class="ed-mitem" type="button" data-act="img">🖼 Immagine da file</button>
       <button class="ed-mitem" type="button" data-act="paste-img">📋 Incolla immagine dagli appunti</button>
       <button class="ed-mitem" type="button" data-act="pdf-fig">📄 Figura da PDF</button>
@@ -5263,6 +5404,11 @@ function modeEdit(sec, body, opts = {}) {
     closePops();
     const im = await addImageFromDevice(sec.notebookId);
     if (im) { pushHist(true); insertAtCursor(ta, `\n\n${imageMd(im.id)}\n\n`); pushHist(true); refresh(); }
+  }, body);
+  on('[data-act="cam"]', 'click', async () => {
+    closePops();
+    const list = await capturePhotos(sec.notebookId);
+    if (list.length) insertMdInEditor(photosMd(list));
   }, body);
   on('[data-act="pdf-fig"]', 'click', async () => {
     closePops();

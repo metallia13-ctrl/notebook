@@ -7955,3 +7955,6 @@ html.lowstim .notes { line-height: calc(var(--read-lh, 1.6) + 0.1); }
 .toc-m.both, .toc-m.num, .toc-m.title { color: #15803d; }
 .toc-m.guess { color: #c27c00; }
 .toc-m.none { color: var(--muted); }
+
+/* v5.01: foto con la fotocamera */
+.cam-prev { display: block; max-width: 100%; max-height: 42vh; margin: 8px auto 12px; border-radius: 10px; border: 1px solid var(--line); object-fit: contain; background: #fff; }
