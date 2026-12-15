@@ -7942,3 +7942,16 @@ html.lowstim .notes { line-height: calc(var(--read-lh, 1.6) + 0.1); }
 .pres-title-pen { font-size: 0.5em; margin-left: 10px; opacity: 0.35; vertical-align: middle; }
 .pres-title-ed:hover .pres-title-pen { opacity: 0.8; }
 .pres-seltitle { position: fixed; z-index: 300; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3); }
+
+/* v5.00: segnalibri dall’indice stampato */
+.pdf-plist li.bm-lv { padding-left: calc(var(--d, 0) * 14px); }
+.pdf-toc-bar { top: 58px; }
+.toc-prev { max-height: min(52vh, 460px); overflow: auto; margin: 8px 0; padding: 0; border: 1px solid var(--line); border-radius: 12px; }
+.toc-prev li { gap: 8px; padding-top: 6px; padding-bottom: 6px; padding-right: 10px; border-bottom: 1px solid var(--line); font-size: 0.9rem; }
+.toc-prev li:last-child { border-bottom: 0; }
+.toc-prev li.bm-lv { padding-left: calc(10px + var(--d, 0) * 14px); }
+.toc-prev .pdf-pitem-t { flex: 1; min-width: 0; }
+.toc-m { flex: none; width: 1.2em; text-align: center; font-weight: 700; }
+.toc-m.both, .toc-m.num, .toc-m.title { color: #15803d; }
+.toc-m.guess { color: #c27c00; }
+.toc-m.none { color: var(--muted); }

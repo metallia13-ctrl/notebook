@@ -142,7 +142,7 @@ async function deletePdf(id) {
   await DB.removeMany([['pdfblobs', id]]);
   localPdfIds.delete(id);
   await dropPdfText([id]);
-  await pdfOcrDrop(id);
+  await pdfOcrDrop(id, { sync: true });
 }
 function choosePdfFile() {
   return new Promise(resolve => {
@@ -1520,6 +1520,131 @@ function viewPdf(id, pageParam, modeParam = '') {
     if (e.target.closest('[data-pdf="bookmark"], [data-pm="add"], [data-pdf="listen"]')) { const s1 = readSelection(); R.bmSel = s1 ? { s: s1, t: Date.now() } : null; }
   }, true);
 
+  // ---------- v5.00: segnalibri dall’indice stampato
+  const tocBar = document.createElement('div');
+  tocBar.className = 'pdf-ocr-bar pdf-toc-bar';
+  tocBar.hidden = true;
+  tocBar.setAttribute('role', 'status');
+  $('.pdf-main', app).prepend(tocBar);
+  let tocCtl = null;
+  const tocPaint = msg => {
+    tocBar.hidden = false;
+    tocBar.innerHTML = `<span class="pob-t">${esc(msg)}</span><button type="button" class="btn sm ghost" data-toc="stop">Ferma</button>`;
+  };
+  tocBar.addEventListener('click', e => { if (e.target.closest('[data-toc="stop"]') && tocCtl) tocCtl.abort(); });
+  addCleanup(() => { if (tocCtl) tocCtl.abort(); });
+  const tocAskOffset = async () => {
+    const v = await modal({
+      title: 'Che numero è stampato qui?',
+      text: `Guarda la pagina ${R.cur} del PDF, quella aperta ora: scrivi il numero di pagina stampato sul foglio (in alto o in basso). Mi serve per sapere di quanto sono sfasate le pagine.`,
+      input: true, value: '', placeholder: 'Es. 12', confirm: 'Usa questo numero'
+    });
+    if (!v) return null;
+    const k = /^\d+$/.test(v.trim()) ? +v.trim() : romanToInt(v.trim());
+    if (!k) { toast('Scrivi solo il numero, per esempio 12', 'err'); return null; }
+    return R.cur - k;
+  };
+  const tocPreview = (res, n0) => new Promise(resolve => {
+    const ok = res.list.filter(x => x.page);
+    const sure = ok.filter(x => x.how !== 'guess').length;
+    const mark = { both: ['✓', 'Numero stampato e titolo trovati'], num: ['✓', 'Numero stampato trovato'], title: ['✓', 'Titolo trovato nella pagina'], guess: ['≈', 'Stimata dallo sfasamento: controllala'] };
+    const { el, close } = openSheet(`
+      <h2>Segnalibri dall’indice</h2>
+      <p class="hint">${ok.length} ${ok.length === 1 ? 'voce' : 'voci'} su ${res.list.length}: ${sure} ${sure === 1 ? 'pagina verificata' : 'pagine verificate'} (✓)${ok.length - sure ? `, ${ok.length - sure} ${ok.length - sure === 1 ? 'stimata' : 'stimate'} (≈)` : ''}${res.list.length - ok.length ? `, ${res.list.length - ok.length} senza pagina` : ''}. A destra: pagina stampata → pagina del PDF.</p>
+      ${n0 ? `<p class="hint">I ${n0} segnalibri creati prima dall’indice verranno sostituiti; quelli messi da te restano.</p>` : ''}
+      <ul class="pdf-plist toc-prev">${res.list.map(x => `<li class="bm-lv" style="--d:${(x.lv || 1) - 1}"><span class="toc-m ${x.how || 'none'}" title="${x.page ? mark[x.how][1] : 'Pagina non trovata'}">${x.page ? mark[x.how][0] : '✕'}</span><span class="pdf-pitem-t">${esc(x.title)}</span><span class="pdf-pitem-p">${esc(String(x.pp))} → ${x.page || '?'}</span></li>`).join('')}</ul>
+      ${res.truncated ? '<p class="hint">L’indice era lungo e la risposta si è interrotta: se mancano voci in fondo, rifallo con meno pagine per volta.</p>' : ''}
+      <div class="modal-actions">
+        <button class="btn ghost" type="button" data-tp="off" title="Se le pagine sono sbagliate tutte della stessa quantità">Le pagine sono sfasate?</button>
+        <button class="btn ghost" type="button" data-tp="no">Annulla</button>
+        <button class="btn primary" type="button" data-tp="yes" ${ok.length ? '' : 'disabled'}>Crea ${ok.length} ${ok.length === 1 ? 'segnalibro' : 'segnalibri'}</button>
+      </div>`, { label: 'Segnalibri dall’indice', onClose: v => resolve(v) });
+    el.addEventListener('click', e => { const b = e.target.closest('[data-tp]'); if (b && !b.disabled) close(b.dataset.tp); });
+  });
+  const tocFlow = async () => {
+    if (!R.doc) { toast('Aspetta che il PDF sia aperto'); return; }
+    if (tocCtl) { toast('Sto già leggendo l’indice'); return; }
+    const N = R.doc.numPages;
+    const v = await modal({
+      title: 'Segnalibri dall’indice',
+      text: `In quali pagine del PDF c’è l’indice (il sommario)? Usa i numeri del contatore in alto, per esempio 5-8. Ogni voce diventa un segnalibro alla pagina giusta: confronto il numero stampato nel libro con quello delle pagine, così lo sfasamento non conta.${AI.ready() ? '' : ' Senza chiave AI leggo il testo delle pagine: sulle scansioni serve prima l’OCR.'}`,
+      input: true, value: meta.tocPages || String(R.cur), placeholder: 'Es. 5-8', confirm: 'Leggi l’indice'
+    });
+    if (!v) return;
+    const m = v.replace(/\s+/g, '').match(/^(\d+)(?:[-–—](\d+))?$/);
+    const from = m ? +m[1] : 0, to = m ? +(m[2] || m[1]) : 0;
+    if (!m || from < 1 || to < from || to > N) { toast(`Scrivi una pagina o un intervallo tra 1 e ${N}, per esempio 5-8`, 'err'); return; }
+    if (to - from > 39) { toast('Al massimo 40 pagine di indice per volta', 'err'); return; }
+    meta.tocPages = `${from}${to > from ? `-${to}` : ''}`;
+    tocCtl = new AbortController();
+    const signal = tocCtl.signal;
+    try {
+      tocPaint(AI.ready() ? `📑 ${AI.name()} legge l’indice (pagine ${meta.tocPages})…` : '📑 Leggo l’indice…');
+      const read = await pdfTocRead({ doc: R.doc, blob: R.blob, from, to, signal, onWait: ms => tocPaint(`📑 ${AI.name()} è occupato: riprovo tra ${Math.round(ms / 1000)} secondi…`) });
+      let entries = read.entries;
+      if (R.destroyed) return;
+      // quali livelli
+      const lvs = new Set(entries.map(e => e.lv));
+      if (lvs.size > 1) {
+        tocBar.hidden = true;
+        const cnt = k => entries.filter(e => e.lv <= k).length;
+        const opts = [{ key: '1', label: `Solo i capitoli (${cnt(1)})` }, { key: '2', label: `Capitoli e paragrafi (${cnt(2)})` }];
+        if (lvs.has(3)) opts.push({ key: '3', label: `Tutte le voci (${entries.length})` });
+        const k = await actionSheet('Quali voci diventano segnalibri?', opts);
+        if (!k) return;
+        entries = entries.filter(e => e.lv <= +k);
+      }
+      let offset = null, res = null;
+      for (;;) {
+        res = await pdfTocMap(R.doc, entries, { offset, skip: { from, to }, signal, onProgress: (i, t) => { if (i === 1 || i % 3 === 0 || i === t) tocPaint(`📑 Cerco le pagine: voce ${i} di ${t}…`); } });
+        if (R.destroyed) return;
+        tocBar.hidden = true;
+        // non trovo nessun numero stampato: chiedo lo sfasamento
+        if (offset === null && res.est === null && !res.list.some(x => x.how && x.how !== 'guess')) {
+          toast('Non riesco a leggere i numeri stampati sulle pagine: dimmi tu lo sfasamento');
+          offset = await tocAskOffset();
+          if (offset === null) return;
+          continue;
+        }
+        const n0 = meta.bookmarks.filter(b => b.toc).length;
+        const ans = await tocPreview(res, n0);
+        if (ans === 'off') { const o = await tocAskOffset(); if (o === null) return; offset = o; tocPaint(`📑 Ricalcolo con lo sfasamento di ${o} pagine…`); continue; }
+        if (ans !== 'yes') return;
+        break;
+      }
+      // i segnalibri: sostituisco quelli fatti prima dall’indice, non tocco i tuoi
+      const old = meta.bookmarks.filter(b => b.toc);
+      if (old.length) { markGone(meta, old.map(b => b.id)); meta.bookmarks = meta.bookmarks.filter(b => !b.toc); }
+      const mine = new Set(meta.bookmarks.map(b => `${b.page}|${tocCompact(b.title)}`));
+      const now = Date.now();
+      let made = 0;
+      res.list.forEach((x, i) => {
+        if (!x.page || mine.has(`${x.page}|${tocCompact(x.title)}`)) return;
+        meta.bookmarks.push({ id: uid(), page: x.page, y: x.y || 0, title: x.title.slice(0, 120), created: now + i, toc: 1, lv: x.lv || 1, pp: String(x.pp), est: x.how === 'guess' ? 1 : 0 });
+        made++;
+      });
+      sortBm();
+      saveSoon();
+      refreshBm();
+      openPanel('marks');
+      toast(`${made} ${made === 1 ? 'segnalibro creato' : 'segnalibri creati'} dall’indice${old.length ? ' (quelli di prima sono stati sostituiti)' : ''}`, '', {
+        label: 'Annulla', fn: () => {
+          const added = meta.bookmarks.filter(b => b.toc && b.created >= now);
+          markGone(meta, added.map(b => b.id));
+          meta.bookmarks = meta.bookmarks.filter(b => !added.includes(b));
+          if (old.length) { unGone(meta, old.map(b => b.id)); meta.bookmarks.push(...old); }
+          sortBm(); saveSoon(); refreshBm();
+        }
+      });
+    } catch (err) {
+      if (err && err.name === 'AbortError') toast('Lettura dell’indice fermata');
+      else toast(err && err.message ? err.message : 'Non riesco a leggere l’indice', 'err');
+    } finally {
+      tocCtl = null;
+      tocBar.hidden = true;
+    }
+  };
+
   // ---------- pannello laterale
   const openPanel = tab => {
     R.tab = tab || R.tab || 'marks';
@@ -1554,12 +1679,13 @@ function viewPdf(id, pageParam, modeParam = '') {
     panelBody.innerHTML = `
       ${meta.bookmarks.length > 3 ? `<input type="search" class="input search pdf-bm-q" id="bmQ" placeholder="Cerca tra i segnalibri e l’indice" aria-label="Cerca tra i segnalibri">` : ''}
       <button class="btn sm block" type="button" data-pm="add">Aggiungi un segnalibro qui (pagina ${R.cur})</button>
+      <button class="btn sm block" type="button" data-bmtoc title="Ogni voce dell’indice stampato diventa un segnalibro alla pagina giusta">📑 ${meta.bookmarks.some(b => b.toc) ? 'Rifai i segnalibri dall’indice stampato' : 'Segnalibri dall’indice stampato'}</button>
       ${meta.bookmarks.length ? `<button class="btn sm block" type="button" data-bmall>Collega i segnalibri alle sezioni</button>` : ''}
       ${meta.bookmarks.length ? `<ul class="pdf-plist">${meta.bookmarks.map(b => {
         const linked = refsOfBookmark(meta.id, b.id);
         return `
-        <li class="${linked.length ? 'has-sec' : ''}"><button type="button" class="pdf-pitem ${b.page === R.cur ? 'cur' : ''}" data-go="${b.page}" data-goy="${b.y || 0}">
-          <span class="pdf-bm-ic">${ICON_BM}</span><span class="pdf-pitem-t">${esc(b.title)}</span><span class="pdf-pitem-p">p. ${b.page}</span></button>
+        <li class="${linked.length ? 'has-sec' : ''}${b.toc ? ' bm-lv' : ''}"${b.toc ? ` style="--d:${Math.max(0, (b.lv || 1) - 1)}"` : ''}><button type="button" class="pdf-pitem ${b.page === R.cur ? 'cur' : ''}" data-go="${b.page}" data-goy="${b.y || 0}"${b.toc ? ` title="Dall’indice: pagina stampata ${esc(b.pp || '')}${b.est ? ', posizione stimata' : ''}"` : ''}>
+          <span class="pdf-bm-ic">${ICON_BM}</span><span class="pdf-pitem-t">${esc(b.title)}</span><span class="pdf-pitem-p">${b.est ? '≈ ' : ''}p. ${b.page}</span></button>
           <button type="button" class="btn sm ghost" data-bmlink="${b.id}" aria-label="Collega a una sezione" title="Collega a una sezione del notebook">🔗</button>
           <button type="button" class="btn sm ghost" data-bmren="${b.id}" aria-label="Rinomina">✎</button>
           <button type="button" class="btn sm ghost" data-bmdel="${b.id}" aria-label="Elimina">✕</button>
@@ -2019,6 +2145,7 @@ function viewPdf(id, pageParam, modeParam = '') {
       if (s2) { toast(`“${b.title}” collegato a “${s2.title}”`); refreshPanel('marks'); }
       return;
     }
+    if (e.target.closest('[data-bmtoc]')) { tocFlow(); return; }
     if (e.target.closest('[data-bmall]')) {
       const n = await pdfBmBulkSheet(meta);
       if (n) { toast(`${n} ${n === 1 ? 'segnalibro collegato' : 'segnalibri collegati'} alle sezioni`); refreshPanel('marks'); }
@@ -2237,13 +2364,15 @@ function viewPdf(id, pageParam, modeParam = '') {
       { key: 'sheet-blank', label: `Foglio bianco dopo pagina ${R.cur}` },
       { key: 'export', label: 'Scarica il PDF con le annotazioni', disabled: !R.doc },
       { key: 'ocr', label: '🔤 Riconosci il testo delle pagine scansionate (OCR)…', disabled: !R.doc },
+      { key: 'toc', label: '📑 Segnalibri dall’indice stampato…', disabled: !R.doc },
       ...(pdfOcrCount(meta.id) ? [{ key: 'ocr-drop', label: `Togli il testo riconosciuto (${pdfOcrCount(meta.id)} ${pdfOcrCount(meta.id) === 1 ? 'pagina' : 'pagine'})` }] : [])
     ]);
     if (!k) return;
     if (k === 'ocr') { ocrMenu(); return; }
+    if (k === 'toc') { tocFlow(); return; }
     if (k === 'ocr-drop') {
       if (!(await modal({ title: 'Togliere il testo riconosciuto?', text: 'Le pagine scansionate tornano senza testo selezionabile. Le evidenziazioni già fatte restano.', confirm: 'Togli', danger: true }))) return;
-      await pdfOcrDrop(meta.id);
+      await pdfOcrDrop(meta.id, { sync: true });
       await pdfOcrLoad(meta.id);
       ocrRefreshPages(null);
       toast('Testo riconosciuto tolto');
@@ -2304,7 +2433,7 @@ function viewPdf(id, pageParam, modeParam = '') {
         if (R.destroyed) break;
         const rec = await pdfOcrLoad(meta.id);
         rec.pages[n] = res;
-        await pdfOcrSave(meta.id);
+        await pdfOcrSave(meta.id, [n]);
         OCR.done++;
         if (!res.lines.length) empty++;
         ocrRefreshPages([n]);
@@ -2341,6 +2470,14 @@ function viewPdf(id, pageParam, modeParam = '') {
     else if (a === 'go') ocrMenu();
     else if (a === 'stop') { OCR.stop = true; ocrPaint('Mi fermo dopo questa pagina…'); }
   });
+  // v5.00: testo riconosciuto arrivato da un altro dispositivo mentre il PDF è aperto
+  const onOcrSync = e => {
+    if (R.destroyed || !R.doc || !(e.detail || []).includes(meta.id)) return;
+    ocrRefreshPages(null);
+    ocrHint();
+  };
+  window.addEventListener('nb-ocr-sync', onOcrSync);
+  addCleanup(() => window.removeEventListener('nb-ocr-sync', onOcrSync));
 
   let exporting = false;
   const exportNow = async () => {
@@ -2766,8 +2903,8 @@ async function pdfDocFor(meta) {
    Riconosce le parole delle pagine scansionate e le mette sopra la pagina
    come testo invisibile, al posto giusto: lì poi selezioni, evidenzi,
    sottolinei, crei cloze e flashcard, cerchi e ascolti come in un PDF
-   normale. Ogni pagina si riconosce una volta sola e resta salvata su
-   questo dispositivo (archivio “pdfocr”). La prima volta scarica il
+   normale. Ogni pagina si riconosce una volta sola e resta salvata
+   (archivio “pdfocr”); dalla 5.00 passa anche agli altri dispositivi. La prima volta scarica il
    riconoscimento (qualche MB), poi lavora anche senza rete.
    ===================================================================== */
 const OCR_TESS_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
@@ -2782,8 +2919,347 @@ async function pdfOcrLoad(id) {
 }
 const pdfOcrPage = (id, n) => { const r = pdfOcrCache.get(id); return r && r.pages ? r.pages[n] || null : null; };
 const pdfOcrCount = id => { const r = pdfOcrCache.get(id); return r && r.pages ? Object.keys(r.pages).length : 0; };
-async function pdfOcrSave(id) { const r = pdfOcrCache.get(id); if (r) { r.t = Date.now(); try { await DB.put('pdfocr', r); } catch { /* niente */ } } }
-async function pdfOcrDrop(id) { pdfOcrCache.delete(id); try { await DB.removeMany([['pdfocr', id]]); } catch { /* già tolto */ } }
+// ns: le pagine appena riconosciute, da mandare agli altri dispositivi
+async function pdfOcrSave(id, ns = []) {
+  const r = pdfOcrCache.get(id);
+  if (!r) return;
+  const now = Date.now();
+  r.t = now;
+  if (ns.length) {
+    r.cu = r.cu || {};
+    ns.forEach(n => { r.cu[ocrChunkOf(n)] = now; });
+    OcrSync.touch(id, now);
+  }
+  try { await DB.put('pdfocr', r); } catch { /* niente */ }
+  if (ns.length) scheduleSync();
+}
+// sync: true quando lo togli tu (o elimini il PDF): sparisce anche dagli altri dispositivi
+async function pdfOcrDrop(id, { sync = false } = {}) {
+  if (sync) {
+    const r = await pdfOcrLoad(id);
+    const cs = new Set([...Object.keys(r.cu || {}).map(Number), ...Object.keys(r.pages || {}).map(n => ocrChunkOf(+n))]);
+    if (cs.size) {
+      const now = Date.now();
+      try {
+        await DB.bulkPut('deleted', [...cs].map(c => ({ id: `pdfocr:${id}~${c}`, store: 'pdfocr', recId: `${id}~${c}`, notebookId: ocrShardOf(id), updated: now })));
+        scheduleSync();
+      } catch { /* niente */ }
+    }
+  }
+  pdfOcrCache.delete(id);
+  OcrSync.forget(id);
+  try { await DB.removeMany([['pdfocr', id]]); } catch { /* già tolto */ }
+}
+/* ---------------------------------------------------------------------
+   v5.00: il testo riconosciuto passa da un dispositivo all’altro.
+   Su Drive va a gruppi di 10 pagine, in un file a parte per ogni PDF
+   (“notebook-ocr_….json”), così gli altri dati restano leggeri.
+   Se due dispositivi riconoscono pagine diverse dello stesso gruppo,
+   si tengono tutte.
+   --------------------------------------------------------------------- */
+const OCR_CHUNK = 10;
+const ocrChunkOf = n => Math.floor((n - 1) / OCR_CHUNK);
+const ocrShardOf = id => `ocr_${id}`;
+const OcrSync = {
+  KEY: 'nb-ocr-sync',
+  read() { try { return JSON.parse(localStorage.getItem(this.KEY) || '{}') || {}; } catch { return {}; } },
+  write(m) { try { localStorage.setItem(this.KEY, JSON.stringify(m)); } catch { /* spazio pieno */ } },
+  touch(id, t) { const m = this.read(); m[id] = Math.max(m[id] || 0, t); this.write(m); },
+  forget(id) { const m = this.read(); if (id in m) { delete m[id]; this.write(m); } }
+};
+// i gruppi di pagine cambiati dopo `since` (tutti, se since è 0)
+async function pdfOcrCollect(since) {
+  let recs = [];
+  try {
+    // la prima volta con questa versione: il testo riconosciuto prima va mandato anche lui
+    if (!localStorage.getItem('nb-ocr-sync-v1')) {
+      const now = Date.now();
+      for (const r0 of await DB.all('pdfocr')) {
+        if (!r0 || !r0.id) continue;
+        const r = pdfOcrCache.get(r0.id) || r0;
+        if (!Object.keys(r.pages || {}).length) continue;
+        r.cu = r.cu || {};
+        // solo i gruppi senza data: quelli arrivati da Drive ce l’hanno già
+        let n0 = 0;
+        Object.keys(r.pages).forEach(n => { const c = ocrChunkOf(+n); if (!r.cu[c]) { r.cu[c] = now; n0++; } });
+        if (!n0) continue;
+        await DB.put('pdfocr', r);
+        OcrSync.touch(r.id, now);
+      }
+      localStorage.setItem('nb-ocr-sync-v1', '1');
+    }
+    if (!since) recs = await DB.all('pdfocr');
+    else {
+      const m = OcrSync.read();
+      for (const id of Object.keys(m)) {
+        if (m[id] <= since) continue;
+        const r = await pdfOcrLoad(id);
+        if (r) recs.push(r);
+      }
+    }
+  } catch { return []; }
+  const out = [];
+  for (const r of recs) {
+    if (!r || !r.id || !pdfById(r.id)) continue;
+    const groups = {};
+    Object.keys(r.pages || {}).forEach(n => { (groups[ocrChunkOf(+n)] = groups[ocrChunkOf(+n)] || {})[n] = r.pages[n]; });
+    Object.keys(groups).forEach(c => {
+      const t = (r.cu || {})[c] || r.t || 1;
+      if (since && t <= since) return;
+      out.push({ store: 'pdfocr', id: `${r.id}~${c}`, updated: t, notebookId: ocrShardOf(r.id), data: { pdfId: r.id, c: +c, pages: groups[c] } });
+    });
+  }
+  return out;
+}
+// le pagine riconosciute su un altro dispositivo
+async function pdfOcrApplyRemote(recs, tombs = new Map()) {
+  const changed = new Set();
+  const touched = new Set();
+  for (const r of recs) {
+    const m = String(r.id || '').match(/^(.+)~(\d+)$/);
+    if (!m) continue;
+    const id = m[1], c = +m[2];
+    if (!pdfById(id)) continue;
+    const t = tombs.get(`pdfocr:${r.id}`);
+    if (!r.deleted && t && t.updated >= (r.updated || 0)) continue;
+    const loc = await pdfOcrLoad(id);
+    loc.cu = loc.cu || {};
+    loc.pages = loc.pages || {};
+    const lu = loc.cu[c] || 0;
+    const inChunk = n => ocrChunkOf(+n) === c;
+    if (r.deleted) {
+      if (lu > (r.updated || 0)) continue;
+      const gone = Object.keys(loc.pages).filter(inChunk);
+      gone.forEach(n => { delete loc.pages[n]; });
+      delete loc.cu[c];
+      if (gone.length) changed.add(id);
+      touched.add(id);
+      continue;
+    }
+    if (!r.data || !r.data.pages || (r.updated || 0) <= lu) continue;
+    const remote = r.data.pages;
+    const extra = Object.keys(loc.pages).filter(n => inChunk(n) && !remote[n]);
+    Object.keys(remote).forEach(n => { if (inChunk(n) && remote[n] && Array.isArray(remote[n].lines)) loc.pages[n] = remote[n]; });
+    // pagine riconosciute solo qui: restano e tornano su Drive insieme alle altre
+    if (extra.length) { const now = Math.max(Date.now(), (r.updated || 0) + 1); loc.cu[c] = now; OcrSync.touch(id, now); }
+    else loc.cu[c] = r.updated;
+    changed.add(id);
+    touched.add(id);
+  }
+  for (const id of touched) { try { const rec = pdfOcrCache.get(id); if (rec) { rec.t = Date.now(); await DB.put('pdfocr', rec); } } catch { /* niente */ } }
+  if (changed.size) {
+    await dropPdfText([...changed]);
+    window.dispatchEvent(new CustomEvent('nb-ocr-sync', { detail: [...changed] }));
+  }
+  return changed.size;
+}
+/* ---------------------------------------------------------------------
+   v5.00: segnalibri dall’indice stampato
+   L’indice dice “pagina 125”, ma nel PDF quella pagina è spesso la 131
+   (copertina, prefazione, tavole senza numero…). Per ogni voce cerco la
+   pagina del PDF che ha stampato davvero quel numero (in alto o in basso),
+   e controllo che ci sia il titolo. Funziona anche sulle scansioni con l’OCR.
+   --------------------------------------------------------------------- */
+const PDF_NUM_RE = /^[\[(\-–—·•|]*\s*(\d{1,4})\s*[\])\-–—·•|]*$/;
+const tocCompact = s => foldAccents(s).replace(/[^a-z0-9]+/g, '');
+// le righe della pagina, dall’alto (y 0) in basso (y 1)
+async function pdfPageLines(doc, n, cache) {
+  if (cache && cache.has(n)) return cache.get(n);
+  const out = { lines: [] };
+  try {
+    const page = await doc.getPage(n);
+    const vp = page.getViewport({ scale: 1 });
+    const tc = await page.getTextContent();
+    const rows = [];
+    for (const it of tc.items) {
+      const str = String(it.str || '');
+      if (!str || !it.transform) continue;
+      const [x, y] = vp.convertToViewportPoint(it.transform[4], it.transform[5]);
+      const h = Math.max(2, Math.abs(it.height || it.transform[3] || 8));
+      let row = rows.find(r => Math.abs(r.y - y) < Math.max(2.5, Math.min(r.h, h) * 0.5));
+      // gli spazi da soli separano le parole, ma non fanno una riga nuova
+      if (!str.trim() && !row) continue;
+      if (!row) { row = { y, h, items: [] }; rows.push(row); }
+      row.items.push({ x, w: Math.abs(it.width || 0), h, s: str });
+    }
+    rows.sort((a, b) => a.y - b.y);
+    out.lines = rows.map(r => {
+      r.items.sort((a, b) => a.x - b.x);
+      while (r.items.length && !r.items[0].s.trim()) r.items.shift();
+      let t = '';
+      r.items.forEach((it, i) => {
+        const prev = r.items[i - 1];
+        if (prev && it.x - (prev.x + prev.w) > it.h * 0.18 && !/\s$/.test(t)) t += ' ';
+        t += it.s;
+      });
+      return { y: Math.max(0, Math.min(1, (r.y - r.h) / vp.height)), yb: r.y / vp.height, x: r.items[0].x / vp.width, t: t.replace(/\s+/g, ' ').trim() };
+    }).filter(l => l.t);
+  } catch { /* pagina illeggibile */ }
+  if (cache) cache.set(n, out);
+  return out;
+}
+// il numero stampato sulla pagina: una riga con solo il numero, o il numero all’inizio o alla fine
+// dell’intestazione o del piè di pagina
+function pdfPrintedNo(pl) {
+  let best = null;
+  for (const l of pl.lines) {
+    const edge = Math.min(l.yb, 1 - l.yb);
+    if (edge > 0.11) continue;
+    const toks = l.t.split(' ');
+    const cands = [];
+    const whole = l.t.match(PDF_NUM_RE);
+    if (whole) cands.push([+whole[1], 0]);
+    else if (toks.length <= 14 && edge <= 0.08) {
+      const a = toks[0].match(PDF_NUM_RE), z = toks[toks.length - 1].match(PDF_NUM_RE);
+      if (a) cands.push([+a[1], 0.06]);
+      if (z) cands.push([+z[1], 0.06]);
+    }
+    cands.forEach(([v, pen]) => { const sc = edge + pen; if (v > 0 && (!best || sc < best.sc)) best = { v, sc }; });
+  }
+  return best ? best.v : null;
+}
+const romanToInt = s => {
+  const m = { i: 1, v: 5, x: 10, l: 50, c: 100, d: 500, m: 1000 };
+  const t = String(s || '').toLowerCase();
+  if (!/^[ivxlcdm]+$/.test(t)) return 0;
+  let v = 0;
+  for (let i = 0; i < t.length; i++) { const a = m[t[i]], b = m[t[i + 1]] || 0; v += a < b ? -a : a; }
+  return v;
+};
+// legge le voci dell’indice: con l’AI (anche sulle scansioni) o dal testo delle pagine
+async function pdfTocRead({ doc, blob, from, to, signal, onWait }) {
+  if (AI.ready() && blob) {
+    const job = { pdf: { bytes: new Uint8Array(await blob.arrayBuffer()) } };
+    const b64 = await subsetPdfBase64(job, from, to);
+    const system = [
+      'Ricevi le pagine dell’indice (sommario) di un libro o di un atlante.',
+      'Trascrivi ogni voce che ha un numero di pagina, nell’ordine, una per riga, in questo formato esatto:',
+      'livello|titolo|pagina',
+      '- livello: 1 per parti e capitoli, 2 per paragrafi, 3 per sottoparagrafi (dai rientri, dalla numerazione e dallo stile).',
+      '- titolo: come è scritto, con la sua numerazione (es. 3.2), senza i puntini di guida.',
+      '- pagina: il numero di pagina stampato accanto alla voce, così com’è (cifre o numeri romani). Se è un intervallo, solo il primo numero.',
+      'Salta le voci senza numero di pagina. Non scrivere nient’altro.'
+    ].join('\n');
+    const r = await AI.generate({ system, text: 'Trascrivi le voci di questo indice nel formato richiesto.', pdfBase64: b64, maxTokens: 32768, signal, onWait });
+    const out = [];
+    String(r.text || '').split('\n').forEach(line => {
+      const m = line.replace(/^[\s*\-•]+/, '').match(/^(\d)\s*\|\s*(.+?)\s*\|\s*([0-9]{1,4}|[ivxlcdm]{1,8})\b/i);
+      if (m && m[2].trim()) out.push({ lv: Math.max(1, Math.min(3, +m[1])), title: m[2].replace(/[.·…_\s]{3,}$/, '').trim().slice(0, 160), pp: m[3] });
+    });
+    if (!out.length) throw new Error('L’AI non ha trovato voci con il numero di pagina in queste pagine.');
+    return { entries: out, truncated: !!r.truncated, ai: true };
+  }
+  // senza AI: le righe che finiscono con un numero di pagina
+  const rows = [];
+  for (let n = from; n <= to; n++) {
+    const pl = await pdfPageLines(doc, n);
+    pl.lines.forEach(l => {
+      if (Math.min(l.yb, 1 - l.yb) < 0.05) return;  // intestazione e piè di pagina
+      const m = l.t.match(/^(.*?\p{L}.*?)[\s.·…_\-–—]*\s(\d{1,4}|[ivxlc]{1,7})$/iu);
+      if (m && m[1].replace(/[.·…_\s]/g, '').length >= 2) rows.push({ x: l.x, title: m[1].replace(/[.·…_\s]+$/, '').trim().slice(0, 160), pp: m[2] });
+    });
+  }
+  if (!rows.length) {
+    const hasText = rows.length || (await pdfPageLines(doc, from)).lines.length;
+    throw new Error(hasText
+      ? 'Non trovo voci con il numero di pagina in queste pagine: controlla che siano quelle dell’indice.'
+      : 'Queste pagine non hanno testo: fai prima riconoscere il testo (Altro → OCR) oppure aggiungi una chiave AI in Impostazioni.');
+  }
+  // livelli dai rientri: fino a tre gradini
+  const xs = [...new Set(rows.map(r => Math.round(r.x * 50)))].sort((a, b) => a - b).slice(0, 3);
+  rows.forEach(r => { const k = Math.round(r.x * 50); let lv = 1; xs.forEach((x, i) => { if (k >= x) lv = i + 1; }); r.lv = lv; });
+  return { entries: rows.map(({ x, ...e }) => e), truncated: false, ai: false };
+}
+// trova la pagina del PDF di ogni voce
+async function pdfTocMap(doc, entries, { offset = null, skip = null, signal, onProgress = () => {} } = {}) {
+  const N = doc.numPages;
+  const cache = new Map();
+  const lines = n => pdfPageLines(doc, n, cache);
+  const nums = new Map();
+  const isToc = n => !!(skip && n >= skip.from && n <= skip.to);
+  const numOf = async n => { if (isToc(n)) return null; if (!nums.has(n)) nums.set(n, pdfPrintedNo(await lines(n))); return nums.get(n); };
+  // 1) le etichette delle pagine, se il PDF le ha davvero
+  let labels = null;
+  try { labels = await doc.getPageLabels(); } catch { labels = null; }
+  if (labels && labels.every((l, i) => String(l) === String(i + 1))) labels = null;
+  const labelMap = new Map();
+  (labels || []).forEach((l, i) => { const k = String(l || '').trim().toLowerCase(); if (k && !labelMap.has(k)) labelMap.set(k, i + 1); });
+  // 2) lo sfasamento iniziale: dai numeri stampati su qualche pagina sparsa
+  let est = offset;
+  if (est === null) {
+    const counts = new Map();
+    const a = Math.max(1, Math.floor(N * 0.06)), steps = Math.min(16, N);
+    for (let i = 0; i < steps; i++) {
+      if (signal?.aborted) throw new DOMException('Fermato', 'AbortError');
+      const n = Math.min(N, Math.round(a + (N - a) * i / Math.max(1, steps - 1)));
+      const v = await numOf(n);
+      if (v) counts.set(n - v, (counts.get(n - v) || 0) + 1);
+    }
+    const top = [...counts.entries()].sort((x, y) => y[1] - x[1])[0];
+    if (top && top[1] >= 2) est = top[0];
+  }
+  let last = est;
+  const out = [];
+  let i = 0;
+  for (const e of entries) {
+    if (signal?.aborted) throw new DOMException('Fermato', 'AbortError');
+    onProgress(++i, entries.length);
+    const r = { ...e, page: 0, y: 0, how: '' };
+    const lab = labelMap.get(String(e.pp).trim().toLowerCase());
+    const p = /^\d+$/.test(e.pp) ? +e.pp : 0;
+    const key = tocCompact(e.title.replace(/^[\dIVXivx]+(\.\d+)*[.)]?\s+/, '')).slice(0, 26) || tocCompact(e.title).slice(0, 26);
+    const hasTitle = async n => {
+      // le pagine dell’indice hanno tutti i titoli: lì non vale
+      if (key.length < 5 || isToc(n)) return null;
+      const pl = await lines(n);
+      // il titolo nel corpo della pagina (non nell’intestazione, dove ripetono il capitolo)
+      const body = pl.lines.filter(l => l.yb > 0.07 && l.yb < 0.95);
+      for (let k = 0; k < body.length; k++) {
+        const two = tocCompact(body[k].t + (body[k + 1] ? ` ${body[k + 1].t}` : ''));
+        if (two.includes(key)) return body[k];
+      }
+      return null;
+    };
+    let guess = 0;
+    if (lab) guess = lab;
+    else if (p && last !== null) guess = p + last;
+    else if (p) {
+      // nessuna stima ancora: cerco in avanti la pagina con quel numero stampato, o con il titolo
+      for (let n = Math.min(N, p); n <= Math.min(N, p + 80) && !guess; n++) if ((await numOf(n)) === p || (await hasTitle(n))) guess = n;
+    }
+    if (!guess) { out.push(r); continue; }
+    guess = Math.max(1, Math.min(N, guess));
+    const win = [0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5, -6, 6].map(d => guess + d).filter(n => n >= 1 && n <= N);
+    let byNum = 0;
+    if (lab) byNum = lab;
+    else for (const n of win) { if ((await numOf(n)) === p) { byNum = n; break; } }
+    let line = byNum ? await hasTitle(byNum) : null;
+    // tavole o pagine senza numero in mezzo: la pagina giusta può essere parecchio più avanti
+    if (!byNum && p && !(await hasTitle(guess))) {
+      for (let n = guess + 7; n <= Math.min(N, guess + 40); n++) {
+        if ((await numOf(n)) === p) { byNum = n; line = await hasTitle(n); break; }
+        const tl = await hasTitle(n);
+        if (tl) { r.page = n; r.how = 'title'; line = tl; break; }
+      }
+    }
+    if (byNum) { r.page = byNum; r.how = line ? 'both' : 'num'; }
+    else if (!r.page) {
+      for (const n of win.slice(0, 7)) { line = await hasTitle(n); if (line) { r.page = n; r.how = 'title'; break; } }
+      if (!r.page) { r.page = guess; r.how = 'guess'; }
+    }
+    if (line) r.y = Math.max(0, +(line.y - 0.015).toFixed(3));
+    if (p && r.how !== 'guess') last = r.page - p;
+    out.push(r);
+  }
+  return { list: out, est };
+}
+// il testo riconosciuto di PDF eliminati altrove, solo su questo dispositivo
+async function pdfOcrPrune() {
+  try {
+    const keys = await DB.run('pdfocr', 'readonly', tx => tx.objectStore('pdfocr').getAllKeys());
+    for (const id of keys || []) if (!pdfById(id)) await pdfOcrDrop(id);
+  } catch { /* niente */ }
+}
 // le parole riconosciute nel formato del testo di pdf.js: così tutto il resto del lettore le usa senza saperlo
 function pdfOcrTextContent(pg) {
   const items = [];

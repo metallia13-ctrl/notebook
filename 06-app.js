@@ -965,8 +965,8 @@ function viewGuide() {
       </ul>`)}
     ${sec('Lettore PDF', `
       <ul>
-        <li>I <strong>PDF</strong> (voce del menu, pulsante “PDF” nel notebook e nella sezione) possono stare in una sezione oppure valere per <strong>tutto il notebook</strong>, come un manuale della materia: quando carichi un PDF scegli “Tutto il notebook” o una sezione, e da Opzioni puoi spostarlo. Con la sincronizzazione attiva il file va su Drive (a pezzi da 3 MB, nella cartella “pdf”) e sugli altri dispositivi si scarica la prima volta che lo apri. Annotazioni, segnalibri e Trascina si sincronizzano come il resto.</li>
-        <li><strong>Segnalibri</strong>: tocca “Segnalibro” in alto, o premi B, per segnare la pagina che stai leggendo. Il nome si prende dalla prima riga della pagina e puoi cambiarlo. Li ritrovi nel pannello, insieme all’indice del PDF se ce l’ha.</li>
+        <li>I <strong>PDF</strong> (voce del menu, pulsante “PDF” nel notebook e nella sezione) possono stare in una sezione oppure valere per <strong>tutto il notebook</strong>, come un manuale della materia: quando carichi un PDF scegli “Tutto il notebook” o una sezione, e da Opzioni puoi spostarlo. Con la sincronizzazione attiva il file va su Drive (a pezzi da 3 MB, nella cartella “pdf”) e sugli altri dispositivi si scarica la prima volta che lo apri. Annotazioni, segnalibri, Trascina e il testo riconosciuto con l’OCR si sincronizzano come il resto.</li>
+        <li><strong>Segnalibri</strong>: tocca “Segnalibro” in alto, o premi B, per segnare la pagina che stai leggendo. Il nome si prende dalla prima riga della pagina e puoi cambiarlo. Li ritrovi nel pannello, insieme all’indice del PDF se ce l’ha. Con <strong>📑 Segnalibri dall’indice stampato</strong> (nel pannello o in Altro ▾) indichi le pagine del sommario e ogni voce diventa un segnalibro alla pagina giusta: l’app confronta il numero stampato sul foglio, non il contatore del PDF.</li>
         <li><strong>Seleziona</strong> del testo per evidenziarlo in cinque colori, sottolinearlo, aggiungere una nota, crearne una flashcard o mandarlo a <strong>Trascina</strong>. Sul PC funziona anche il tasto destro.</li>
         <li>Tocca un’evidenziazione per cambiarne il colore, trasformarla in sottolineatura, aggiungere una nota o eliminarla.</li>
         <li><strong>Occlusione</strong>: trascina sulle pagine per coprire etichette, valori o parti di uno schema. “Ripassa le occlusioni” le rende piene: tocchi un riquadro per scoprirlo e di nuovo per ricoprirlo. Toccando un riquadro fuori dal ripasso scrivi cosa c’è sotto, lo elimini o crei le flashcard della pagina (una per riquadro, con la pagina come immagine).</li>
@@ -1642,6 +1642,12 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.00", title: "OCR su tutti i dispositivi e segnalibri dall’indice stampato", html: `      <ul>
+        <li><strong>🔤 L’OCR si sincronizza</strong>: il testo riconosciuto su un dispositivo arriva anche sugli altri con la sincronizzazione di Drive. Riconosci l’atlante sul telefono e sul tablet lo selezioni, evidenzi e cerchi senza rifare niente, e viceversa. Vale anche per le pagine riconosciute prima di questa versione. Se due dispositivi riconoscono pagine diverse dello stesso PDF, si tengono tutte; <em>Togli il testo riconosciuto</em> lo toglie ovunque.</li>
+        <li><strong>📑 Segnalibri dall’indice stampato</strong> (pannello → Segnalibri, oppure Altro ▾): scrivi in quali pagine c’è il sommario, l’AI lo legge (anche se è una scansione) e scegli se prendere solo i capitoli o anche i paragrafi.</li>
+        <li>Per ogni voce l’app cerca la pagina che ha <strong>stampato quel numero</strong>, in alto o in basso, e controlla che ci sia il titolo: copertina, prefazione e tavole senza numero non la ingannano. Prima di creare i segnalibri vedi l’elenco: ✓ pagina verificata, ≈ stimata. Se le pagine non hanno numeri leggibili, ti chiede che numero è stampato sulla pagina aperta.</li>
+        <li>Rifacendolo, i segnalibri creati prima dall’indice si sostituiscono; quelli messi da te restano. Sulle scansioni senza chiave AI serve prima l’OCR.</li>
+      </ul>` },
   { v: "4.99", title: "Presentazione: titoli delle diapositive a scelta", html: `      <ul>
         <li><strong>🏷 Usa come titolo</strong>: in ▶ Presenta selezioni una frase della diapositiva (es. “Strutture funzionalmente associate”) e compare il pulsante: diventa il titolo della diapositiva.</li>
         <li><strong>Tocca il titolo</strong> (c’è la ✎) per scriverlo a mano o per <em>Ripristinare l’automatico</em>.</li>
@@ -1823,7 +1829,7 @@ const CHANGES = [
   { v: "4.67", title: "OCR: il testo delle scansioni diventa selezionabile", html: `      <ul>
         <li><strong>🔤 Riconosci il testo (OCR)</strong>: quando apri una pagina scansionata (senza testo selezionabile), in alto compare <em>Riconosci il testo</em>; lo trovi anche in <em>Altro ▾</em>. Puoi farlo per la pagina che stai leggendo, da lì alla fine o per tutte le pagine scansionate; le pagine che hanno già il loro testo si saltano da sole.</li>
         <li>Le parole riconosciute stanno sopra la pagina, invisibili, al loro posto: lì selezioni, <strong>evidenzi, sottolinei, crei cloze e flashcard</strong>, usi <em>Trascina</em>, la <strong>ricerca</strong> (anche quella generale dell’app) e l’<strong>ascolto</strong>, come in un PDF normale.</li>
-        <li>Funziona sul dispositivo con Tesseract, gratis e senza usare l’AI. La prima volta scarica il riconoscimento (qualche MB, serve internet), poi lavora anche senza rete. Ogni pagina si riconosce una volta sola e resta salvata su questo dispositivo; mentre lavora puoi continuare a leggere, e con <em>Ferma</em> ti fermi quando vuoi.</li>
+        <li>Funziona sul dispositivo con Tesseract, gratis e senza usare l’AI. La prima volta scarica il riconoscimento (qualche MB, serve internet), poi lavora anche senza rete. Ogni pagina si riconosce una volta sola e resta salvata (dalla 5.00 anche sugli altri dispositivi); mentre lavora puoi continuare a leggere, e con <em>Ferma</em> ti fermi quando vuoi.</li>
         <li>Pensato per le scansioni stampate (libri, dispense, slide). Per gli appunti scritti a mano resta l’importazione con Gemini. <em>Altro ▾ → Togli il testo riconosciuto</em> lo cancella.</li>
       </ul>` },
   { v: "4.66", title: "Dimensione delle immagini nelle sezioni", html: `      <ul>

@@ -10,7 +10,7 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '4.99';
+const APP_VERSION = '5.00';
 
 /* v4.72: registro degli errori. Quello che va storto (errori del programma e messaggi rossi)
    resta annotato su questo dispositivo: lo vedi in Impostazioni → Backup e app e lo puoi copiare. */
@@ -219,7 +219,7 @@ const DB = {
         if (!db.objectStoreNames.contains('pdftext')) db.createObjectStore('pdftext', { keyPath: 'id' });
         // v7: com’era un elemento all’ultima sincronizzazione, per unire le modifiche di due dispositivi
         if (!db.objectStoreNames.contains('bases')) db.createObjectStore('bases', { keyPath: 'id' });
-        // v8 (app 4.67): il testo riconosciuto con l’OCR nelle pagine scansionate, solo su questo dispositivo
+        // v8 (app 4.67): il testo riconosciuto con l’OCR nelle pagine scansionate (dalla 5.00 sincronizzato a gruppi di pagine)
         if (!db.objectStoreNames.contains('pdfocr')) db.createObjectStore('pdfocr', { keyPath: 'id' });
         // v9 (app 4.87): le versioni precedenti delle sezioni, solo su questo dispositivo
         // v10 (app 4.93): i file audio caricati per studiare (solo su questo dispositivo)
@@ -2680,6 +2680,7 @@ const Sync = {
       this.errShown = false;
       setSyncStatus();
       await prunePdfBlobs();
+      if (typeof pdfOcrPrune === 'function') await pdfOcrPrune();
       SyncBase.prune();
       setTimeout(() => PdfCloud.uploadPending(), 400);
       if (changed) refreshAfterSync();
@@ -2765,6 +2766,8 @@ async function collectChanges(since) {
       });
     }
   }
+  // v5.00: il testo riconosciuto con l’OCR (a gruppi di pagine)
+  if (typeof pdfOcrCollect === 'function') out.push(...await pdfOcrCollect(since));
   const dels = await DB.all('deleted');
   for (const t of dels) {
     if (since === 0 || t.updated > since) out.push({ store: t.store, id: t.recId, updated: t.updated, notebookId: t.notebookId, deleted: true });
@@ -2882,6 +2885,11 @@ async function applyRemote(records, m = Sync.meta(), merged = []) {
   for (const st of SYNC_STORES) if (puts[st].length) await DB.bulkPut(st, puts[st], { raw: true });
   if (dels.length) await DB.removeMany(dels);
   await SyncBase.write(basePuts, baseDels);
+  // v5.00: il testo riconosciuto con l’OCR su un altro dispositivo (dopo i PDF, che servono per riconoscerlo)
+  const ocrRecs = records.filter(r => r && r.store === 'pdfocr' && r.id);
+  if (ocrRecs.length && typeof pdfOcrApplyRemote === 'function') {
+    try { await pdfOcrApplyRemote(ocrRecs, tombs); } catch { /* riprova al prossimo giro */ }
+  }
   updateBadge();
   return changed;
 }
