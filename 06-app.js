@@ -1516,10 +1516,13 @@ async function init() {
     // v5.06: se il clic ha già aperto qualcosa (per esempio il visore dell’Atlante), non lo copro
     if (e.defaultPrevented || $('#modalRoot').children.length) return;
     if (img && !img.closest('.io') && img.dataset.state === 'ok') {
-      const ctx = secOfImage(img.dataset.img);
+      // sulla pagina di una sezione che contiene l’immagine vale quella sezione
+      const here = currentSectionContext();
+      const hereHas = here && ((secById(here.sectionId) || {}).md || '').includes(`(img:${img.dataset.img})`);
+      const ctx = hereHas ? here : secOfImage(img.dataset.img);
       const sec = ctx && secById(ctx.sectionId);
       const nb = sec && nbById(sec.notebookId);
-      if (nb && (nb.kind === 'anat' || nb.kind === 'atlas') && typeof openAtlasViewer === 'function' && !location.hash.startsWith(`#/sec/${sec.id}`)) {
+      if (!hereHas && nb && (nb.kind === 'anat' || nb.kind === 'atlas') && typeof openAtlasViewer === 'function') {
         const slides = atlasSlidesFrom([sec]);
         const startIdx = Math.max(0, slides.findIndex(sl => sl.imgId === img.dataset.img));
         if (slides.length) { openAtlasViewer({ kind: nb.kind, items: slides, startIdx, onChanged: () => route() }); return; }
@@ -1783,6 +1786,19 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.08", title: "L’Atlante diventa un archivio di tavole", html: `      <ul>
+        <li><strong>Una tavola = un’immagine</strong>, raggruppate per regione (con quante ce ne sono). Cerchi per struttura, regione, tag, didascalia e anche nelle definizioni. Viste: Grandi, Piccole, Elenco. Le schede senza immagini restano in fondo.</li>
+        <li><strong>📷 Scatta</strong>: una o più foto di fila, ognuna ritagliata e con il suo nome; alla fine scegli regione e apparato e diventano tavole. <strong>＋ Carica</strong> per prenderne tante dalla galleria: ora non prepara più i titoli da compilare.</li>
+        <li>Sulle tavole, 🔗 indica in quante sezioni le hai usate e 🏷 che hanno le etichette. Nel visore, sotto il titolo, le <strong>sezioni che la usano</strong> (le tocchi per aprirle) e 📌 per metterla in un’altra. In ⋯ Altro: ✎ nome, regione e tag.</li>
+        <li>Dalle sezioni, toccando un’immagine presa dall’Atlante c’è <strong>🗺 Nell’Atlante</strong>, anche se l’hai ritagliata o ci hai scritto sopra.</li>
+        <li><strong>🎯 Ripassa</strong>: sfoglia senza nomi (in ordine o mescolate), etichette (una a caso o scelta), indovina dall’immagine; anche solo per una regione.</li>
+        <li>I dati restano quelli di prima: schede, note, etichette, annotazioni e definizioni non cambiano.</li>
+      </ul>` },
+  { v: "5.07", title: "Le immagini dell’Atlante nelle sezioni", html: `      <ul>
+        <li>In cima a ogni sezione c’è <strong>🗺 Dall’Atlante</strong>: cerchi per scheda, regione, tag o didascalia, scegli una o più immagini e il titolo sotto cui metterle. In Modifica c’è anche Inserisci → 🗺 Immagine dall’Atlante, dove sta il cursore.</li>
+        <li>Dal visore dell’Atlante: <strong>⋯ Altro → 📌 Metti in una sezione</strong>, sotto il paragrafo che scegli.</li>
+        <li>È la stessa immagine, non una copia, quindi non occupa altro spazio, e le definizioni compaiono in tutti e due i posti. Se nella sezione la ritagli o ci scrivi sopra, nell’Atlante resta com’era.</li>
+      </ul>` },
   { v: "5.06", title: "Atlante: il visore completo si apre davvero", html: `      <ul>
         <li>Toccando una foto nella pagina dell’Atlante si apriva per un attimo il visore completo, subito coperto da un ingrandimento semplice con solo “Definizioni” e “Chiudi”. Ora resta il visore, con ✂ Ritaglia, ⋯ Altro, Annota, Etichette e Occlusion.</li>
         <li>L’ingrandimento semplice, quando lo apri da fuori della sezione (per esempio dalla Raccolta), riconosce la sezione che contiene l’immagine e mostra tutti i suoi strumenti.</li>

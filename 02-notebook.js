@@ -1066,6 +1066,25 @@ async function capturePhotos(notebookId) {
   return out;
 }
 const photosMd = list => list.map(p => imageMd(p.id, p.caption)).join('\n\n');
+// v5.07: mette del Markdown in fondo al paragrafo n-esimo (con i suoi sottoparagrafi), o in fondo se n < 0
+function insertMdUnderHeading(sec, block, n = -1) {
+  const lines = String(sec.md || '').replace(/\s+$/, '').split('\n');
+  const heads = [];
+  let fence = false;
+  lines.forEach((l, i) => {
+    if (/^\s*(```|~~~)/.test(l)) fence = !fence;
+    const m = !fence && l.match(/^(#{1,4})\s+(.+?)\s*#*\s*$/);
+    if (m) heads.push({ i, lv: m[1].length });
+  });
+  let at = lines.length;
+  const h = n >= 0 ? heads[n] : null;
+  if (h) {
+    for (const x of heads) if (x.i > h.i && x.lv <= h.lv) { at = x.i; break; }
+    while (at > h.i + 1 && !lines[at - 1].trim()) at--;
+  }
+  lines.splice(at, 0, ...(at > 0 && lines[at - 1].trim() ? [''] : []), block, ...(at < lines.length && lines[at].trim() ? [''] : []));
+  sec.md = lines.join('\n').replace(/^\n+/, '');
+}
 // dalla lettura: le foto vanno sotto il paragrafo che scegli, o in fondo
 async function addCameraPhotosToSection(sec) {
   const list = await capturePhotos(sec.notebookId);
@@ -1491,12 +1510,31 @@ function openImageInkEditor(sec, imageId) {
       try {
         if (!strokes.length) { await clearAll(); return; }
         let origIm = orig;
+        // v5.07: un’immagine usata anche altrove (per esempio presa dall’Atlante) non si tocca:
+        // le scritte vanno su una copia che sostituisce l’immagine solo in questa sezione
+        const shared = !origIm && liveSecs().some(x => x.id !== sec.id && (x.md || '').includes(`(img:${imageId})`));
         if (!origIm) {
-          // la prima volta: l’immagine pulita resta da parte, per poter cambiare o togliere le scritte
-          origIm = await saveImage({ blob: im.blob, w: im.w, h: im.h }, im.notebookId);
-          if (rec && rec.orig) await removeOrphanImages([rec.orig]);
+          if (shared) origIm = im;
+          else {
+            // la prima volta: l’immagine pulita resta da parte, per poter cambiare o togliere le scritte
+            origIm = await saveImage({ blob: im.blob, w: im.w, h: im.h }, im.notebookId);
+            if (rec && rec.orig) await removeOrphanImages([rec.orig]);
+          }
         }
         const out = await imgInkComposite(origIm.blob, strokes, W, H);
+        if (shared) {
+          const nim = await saveImage({ blob: out.blob, w: W, h: H }, sec.notebookId);
+          sec.md = String(sec.md).split(`(img:${imageId})`).join(`(img:${nim.id})`);
+          const nextInk = { ...imgInkOf(sec) };
+          delete nextInk[imageId];
+          nextInk[nim.id] = { orig: origIm.id, strokes, t: Date.now() };
+          sec.imgInk = nextInk;
+          await saveSection(sec);
+          scheduleSync();
+          toast('Scritte salvate: l’immagine originale (usata anche altrove) resta com’era');
+          close(true);
+          return;
+        }
         Object.assign(im, { blob: out.blob, w: W, h: H, size: out.blob.size, mime: out.blob.type, updated: Date.now() });
         await DB.put('images', im);
         forgetImageUrl(im.id);
@@ -1728,6 +1766,7 @@ function viewSection(id, mode) {
         ${semSec ? '<button class="btn sm" type="button" data-act="semei-meta">Dati della scheda</button><button class="btn sm" type="button" data-act="case-photo">＋ Foto</button>' : ''}
         ${spCfg ? `<button class="btn sm" type="button" data-act="sp-meta">${spCfg.kind === 'diary' ? 'Dati della giornata' : 'Dati della scheda'}</button><button class="btn sm" type="button" data-act="case-photo">＋ Foto</button>` : ''}
         ${caseSec || semSec || spCfg ? '' : '<button class="btn sm" type="button" data-act="sec-cam" title="Scatta una foto (per esempio di una figura dell’atlante), ritagliala e mettila nella sezione">📷 Foto</button>'}
+        ${caseSec || semSec || spCfg || (nb && (nb.kind === 'anat' || nb.kind === 'atlas')) ? '' : '<button class="btn sm" type="button" data-act="sec-atlas" title="Metti in questa sezione delle immagini che hai nell’Atlante">🗺 Dall’Atlante</button>'}
         <button class="btn sm" type="button" data-act="sec-tags" title="Aggiungi o togli tag${AI.ready() ? ', anche proposti dall’AI' : ''}"># Tag${tagsOf(sec).length ? ` (${tagsOf(sec).length})` : ''}</button>
         <a class="btn sm" href="#/pdfs/${sec.id}">PDF${pdfsOf(sec.id).length + pdfRefsOf(sec).length ? ` (${pdfsOf(sec.id).length + pdfRefsOf(sec).length})` : ''}</a>
         ${clipsForSec(sec).length ? `<a class="btn sm" href="#/raccolta/sec/${sec.id}" title="Dalla Raccolta: elementi con un tag uguale al titolo o ai tag della sezione">📌 Raccolta (${clipsForSec(sec).length})</a>` : ''}
@@ -1781,6 +1820,7 @@ function viewSection(id, mode) {
   on('[data-act="sp-meta"]', 'click', async () => { if (await specialSheet(spCfg, sec)) { toast('Dati salvati'); route(); } });
   on('[data-act="case-photo"]', 'click', async () => { if (await addPhotosTo(sec)) route(); });
   on('[data-act="sec-cam"]', 'click', async () => { if (await addCameraPhotosToSection(sec)) route(); });
+  on('[data-act="sec-atlas"]', 'click', async () => { if (await addAtlasImagesToSection(sec)) route(); });
   on('[data-act="case-pdf"]', 'click', async () => { if (await addPdfTo(sec)) route(); });
   // Cambiare scheda non riempie la cronologia: il tasto Indietro torna al notebook.
   on('.tabs a', 'click', e => { e.preventDefault(); Nav.replace(e.currentTarget.getAttribute('href')); });
@@ -4911,6 +4951,7 @@ function modeEdit(sec, body, opts = {}) {
       <button class="ed-mitem" type="button" data-act="xref">🔗 Link a pagina</button>
       <button class="ed-mitem" type="button" data-act="cam">📷 Foto con la fotocamera</button>
       <button class="ed-mitem" type="button" data-act="img">🖼 Immagine da file</button>
+      <button class="ed-mitem" type="button" data-act="atlas-img">🗺 Immagine dall’Atlante</button>
       <button class="ed-mitem" type="button" data-act="paste-img">📋 Incolla immagine dagli appunti</button>
       <button class="ed-mitem" type="button" data-act="pdf-fig">📄 Figura da PDF</button>
       <button class="ed-mitem" type="button" data-act="hw">✍️ Scrivi a mano</button>
@@ -5476,6 +5517,11 @@ function modeEdit(sec, body, opts = {}) {
     closePops();
     const im = await addImageFromDevice(sec.notebookId);
     if (im) { pushHist(true); insertAtCursor(ta, `\n\n${imageMd(im.id)}\n\n`); pushHist(true); refresh(); }
+  }, body);
+  on('[data-act="atlas-img"]', 'click', async () => {
+    closePops();
+    const list = await atlasImagePicker();
+    if (list.length) insertMdInEditor(list.map(p => imageMd(p.id, p.cap.replace(/[\[\]\n]/g, ' '))).join('\n\n'));
   }, body);
   on('[data-act="cam"]', 'click', async () => {
     closePops();
@@ -7122,7 +7168,7 @@ function secHeadings(md) {
   String(md || '').split('\n').forEach(l => {
     if (/^\s*(```|~~~)/.test(l)) fence = !fence;
     const m = !fence && l.match(/^(#{1,4})\s+(.+?)\s*#*\s*$/);
-    if (m) out.push({ lv: m[1].length, t: stripMarks(m[2]).replace(/\{\{[a-z]{1,2}\||\}\}/g, '').replace(/\*\*|__|`/g, '').replace(/[\[\]|#]/g, ' ').replace(/\s+/g, ' ').trim() });
+    if (m) out.push({ n: out.length, lv: m[1].length, t: stripMarks(m[2]).replace(/\{\{[a-z]{1,2}\||\}\}/g, '').replace(/\*\*|__|`/g, '').replace(/[\[\]|#]/g, ' ').replace(/\s+/g, ' ').trim() });
   });
   return out.filter(h => h.t);
 }
@@ -7156,6 +7202,25 @@ async function xrefFromSelection(sec, c) {
     label: 'Annulla',
     fn: async () => { if (sec.md.includes(`|${label}]]`)) { sec.md = prevMd; await saveSection(sec); const yy = window.scrollY; route(); window.scrollTo(0, yy); } }
   });
+}
+// v5.07: immagini dell’Atlante dalla lettura di una sezione, sotto il paragrafo che scegli
+async function addAtlasImagesToSection(sec) {
+  const list = await atlasImagePicker();
+  if (!list.length) return false;
+  const hs = secHeadings(sec.md);
+  let n = -1;
+  if (hs.length) {
+    const k = await actionSheet(list.length === 1 ? 'Sotto quale titolo va l’immagine?' : `Sotto quale titolo vanno le ${list.length} immagini?`, [
+      ...hs.slice(0, 80).map((h, i) => ({ key: String(i), label: `${'\u2003'.repeat(Math.max(0, h.lv - 2))}${h.t}` })),
+      { key: 'end', label: '⤓ In fondo alla sezione' }
+    ]);
+    if (k === null || k === undefined) return false;
+    n = k === 'end' ? -1 : hs[+k].n;
+  }
+  insertMdUnderHeading(sec, list.map(p => imageMd(p.id, p.cap.replace(/[\[\]\n]/g, ' '))).join('\n\n'), n);
+  await saveSection(sec);
+  toast(list.length === 1 ? 'Immagine dell’Atlante aggiunta' : `${list.length} immagini dell’Atlante aggiunte`);
+  return true;
 }
 // porta al paragrafo appena la sezione è disegnata
 const XrefJump = {

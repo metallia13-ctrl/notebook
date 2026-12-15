@@ -10,7 +10,7 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '5.06';
+const APP_VERSION = '5.08';
 
 /* v4.72: registro degli errori. Quello che va storto (errori del programma e messaggi rossi)
    resta annotato su questo dispositivo: lo vedi in Impostazioni → Backup e app e lo puoi copiare. */
@@ -3840,6 +3840,7 @@ function openLightbox(imageId, ctxIn = null) {
         ${ctx && ctx.sectionId && typeof openImageInkEditor === 'function' ? `<button class="btn" data-lb="ink">✏️ ${imgInkOf(secById(ctx.sectionId))[imageId] ? 'Modifica le scritte' : 'Scrivi sull’immagine'}</button>` : ''}
         ${ctx && ctx.sectionId ? `<button class="btn" data-lb="labels">${(labelSets(secById(ctx.sectionId) || {})[imageId]?.masks || []).length ? 'Rimetti le etichette' : 'Ritaglia le etichette'}</button>` : ''}
         ${typeof imageSourceOf === 'function' && imageSourceOf(imageId) ? '<button class="btn" data-lb="recrop">✂ Ritaglia di nuovo dal PDF</button>' : ''}
+        ${typeof atlasSourceOf === 'function' && atlasSourceOf(imageId, ctx && ctx.sectionId ? secById(ctx.sectionId) : null) ? '<button class="btn" data-lb="atlas" title="Apri questa tavola nell’Atlante">🗺 Nell’Atlante</button>' : ''}
         <button class="btn primary" data-lb="close">Chiudi</button>
       </div>
     </div>`;
@@ -3862,6 +3863,8 @@ function openLightbox(imageId, ctxIn = null) {
   if (imnV) imnV.onclick = () => { const v = !ImgNotes.shown(); ImgNotes.setShown(v); imnV.textContent = v ? '👁 Nascondi i riquadri' : '👁 Mostra i riquadri'; imnV.setAttribute('aria-pressed', String(v)); };
   const io = $('[data-lb="io"]', root);
   if (io) io.onclick = () => { close(); openOcclusionEditor({ imageId, ...ctx }); };
+  const atb = $('[data-lb="atlas"]', root);
+  if (atb) atb.onclick = () => { const src = atlasSourceOf(imageId, ctx && ctx.sectionId ? secById(ctx.sectionId) : null); close(); if (src) openAtlasAt(src); };
   const rc = $('[data-lb="recrop"]', root);
   if (rc) rc.onclick = async () => { close(); if (await recropImage(imageId)) { rehydrateMissing(); hydrateImages(document.body); if (location.hash.startsWith('#/sec/')) route(); } };
   const lb = $('[data-lb="labels"]', root);
@@ -3882,7 +3885,7 @@ function openLightbox(imageId, ctxIn = null) {
   if (ik) ik.onclick = async () => {
     const sec = secById(ctx.sectionId);
     close();
-    if (sec && await openImageInkEditor(sec, imageId)) { rehydrateMissing(); $$(`img[data-img="${imageId}"]`).forEach(x => { x.dataset.state = ''; }); hydrateImages(document.body); }
+    if (sec && await openImageInkEditor(sec, imageId)) { rehydrateMissing(); $$(`img[data-img="${imageId}"]`).forEach(x => { x.dataset.state = ''; }); hydrateImages(document.body); if (!(sec.md || '').includes(`(img:${imageId})`) && location.hash.startsWith('#/sec/')) route(); }
   };
   const cr = $('[data-lb="crop"]', root);
   if (cr) cr.onclick = async () => {

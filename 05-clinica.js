@@ -946,7 +946,7 @@ function atlasBatchUploadSheet(cfg) {
           <label class="field"><span>${cfg.groupLabel}</span><input class="input" id="abGroup" list="abGroups" placeholder="${esc(cfg.groupPh)}"><datalist id="abGroups">${groups.map(x => `<option value="${esc(x)}">`).join('')}</datalist></label>
         </div>
         <label class="field"><span>Tag, separati da virgole (facoltativi)</span><input class="input" id="abTags" placeholder="Es. Netter, esame" list="abTagList"><datalist id="abTagList">${allTagOpts.map(t => `<option value="${esc(t)}">`).join('')}</datalist></label>
-        <label class="check"><input type="checkbox" id="abTpl" checked><span>Prepara anche i titoli della scheda</span></label>
+        <label class="check"><input type="checkbox" id="abTpl" ${cfg.kind === 'anat' ? '' : 'checked'}><span>Prepara anche i titoli della scheda (per scriverci appunti)</span></label>
       </div>
       <div id="abExistMeta" hidden>
         <label class="field"><span>Cerca la scheda</span><input type="search" class="input" id="abExistQ" placeholder="Filtra per nome…"></label>
@@ -1361,11 +1361,94 @@ function attachInlineAtlasAnn(root, sec) {
   });
 }
 
-function openAtlasViewer({ kind, items, startIdx = 0, onChanged = null, dirty = false }) {
+/* ---------------------------------------------------------------------
+   v5.07: le immagini dell’Atlante nelle sezioni
+   È la stessa immagine (non una copia): definizioni e ritagli fatti in un posto
+   non toccano l’altro, perché il ritaglio crea un’immagine nuova e le scritte,
+   su un’immagine usata anche altrove, ne fanno una copia.
+   --------------------------------------------------------------------- */
+function atlasAllImages() {
+  const out = [];
+  ['anat', 'atlas'].forEach(kind => {
+    const nb = specialNb(kind);
+    if (!nb) return;
+    secsOf(nb.id).filter(s => !s.archived).sort((a, b) => a.title.localeCompare(b.title, 'it')).forEach(s => {
+      atlasImagesOf(s).forEach(im => { if (imageById(im.id)) out.push({ id: im.id, cap: im.cap, sec: s, kind }); });
+    });
+  });
+  return out;
+}
+// scegli una o più immagini dell’Atlante: [{ id, cap }] oppure []
+function atlasImagePicker(title = 'Immagini dall’Atlante') {
+  return new Promise(resolve => {
+    const all = atlasAllImages();
+    if (!all.length) { toast('Nell’Atlante non ci sono ancora immagini'); resolve([]); return; }
+    const picked = new Map();
+    let shown = 0;
+    const { el, close } = openSheet(`
+      <h2>${esc(title)}</h2>
+      <input type="search" class="input search" id="aipQ" placeholder="Cerca per scheda, regione, tag o didascalia" aria-label="Cerca nell’Atlante">
+      <div class="pick-grid aip-grid" id="aipGrid"></div>
+      <div class="modal-actions">
+        <button class="btn ghost" type="button" data-aip="no">Annulla</button>
+        <button class="btn primary" type="button" data-aip="ok" disabled>Inserisci</button>
+      </div>`, { label: title, onClose: v => resolve(v || []) });
+    const paint = () => {
+      const f = foldAccents($('#aipQ', el).value.trim());
+      const hits = all.filter(x => !f || foldAccents(`${x.sec.title} ${x.cap} ${x.sec.sp?.group || ''} ${tagsOf(x.sec).join(' ')}`).includes(f));
+      shown = hits.length;
+      $('#aipGrid', el).innerHTML = hits.slice(0, 120).map(x => `
+        <button type="button" class="pick aip-pick ${picked.has(x.id) ? 'on' : ''}" data-aip-id="${x.id}" aria-pressed="${picked.has(x.id)}">
+          <img class="nb-img" data-img="${x.id}" alt="">
+          <span class="aip-t">${esc(x.sec.title)}</span>${x.cap && x.cap !== x.sec.title ? `<span class="aip-c">${esc(x.cap)}</span>` : ''}
+        </button>`).join('') || '<p class="hint">Niente corrisponde.</p>';
+      hydrateImages(el);
+      const ok = $('[data-aip="ok"]', el);
+      ok.disabled = !picked.size;
+      ok.textContent = picked.size ? `Inserisci ${picked.size} ${picked.size === 1 ? 'immagine' : 'immagini'}` : 'Inserisci';
+    };
+    $('#aipQ', el).addEventListener('input', paint);
+    el.addEventListener('click', e => {
+      const b = e.target.closest('[data-aip-id]');
+      if (b) {
+        const x = all.find(y => y.id === b.dataset.aipId);
+        if (picked.has(x.id)) picked.delete(x.id); else picked.set(x.id, { id: x.id, cap: x.cap && !/^foto$/i.test(x.cap) ? x.cap : x.sec.title });
+        paint();
+        return;
+      }
+      const a = e.target.closest('[data-aip]')?.dataset.aip;
+      if (a === 'no') close([]);
+      else if (a === 'ok' && picked.size) close([...picked.values()]);
+    });
+    paint();
+    setTimeout(() => $('#aipQ', el)?.focus(), 60);
+  });
+}
+// dal visore: mette questa immagine in una sezione, sotto il paragrafo che scegli
+async function atlasImageToSection(fromSec, imgId, cap) {
+  const s = await sectionPickerSheet('In quale sezione la metto?', fromSec.id);
+  if (!s) return false;
+  const hs = secHeadings(s.md);
+  let at = -1;
+  if (hs.length) {
+    const k = await actionSheet(`Sotto quale titolo di “${s.title}”?`, [
+      ...hs.slice(0, 80).map((h, i) => ({ key: String(i), label: `${'\u2003'.repeat(Math.max(0, h.lv - 2))}${h.t}` })),
+      { key: 'end', label: '⤓ In fondo alla sezione' }
+    ]);
+    if (k === null || k === undefined) return false;
+    at = k === 'end' ? -1 : hs[+k].n;
+  }
+  insertMdUnderHeading(s, imageMd(imgId, (cap && !/^foto$/i.test(cap) ? cap : fromSec.title).replace(/[\[\]\n]/g, ' ')), at);
+  await saveSection(s);
+  toast(`Immagine messa in “${s.title}”`, '', { label: 'Apri', fn: () => go(`#/sec/${s.id}/read`) });
+  return false;
+}
+
+function openAtlasViewer({ kind, items, startIdx = 0, onChanged = null, dirty = false, blind = false }) {
   if (!items.length) { toast('Nessuna immagine da mostrare'); return; }
   const cfg = SPECIALS[kind];
   let idx = Math.max(0, Math.min(items.length - 1, startIdx));
-  let hideTitles = !!S().atlasHideTitles;
+  let hideTitles = blind || !!S().atlasHideTitles;
   let revealed = false;
   let pinned = null;
   let notesOpen = false;
@@ -1400,6 +1483,7 @@ function openAtlasViewer({ kind, items, startIdx = 0, onChanged = null, dirty = 
           <button type="button" class="btn sm ghost av-x" data-av="close" aria-label="Chiudi" title="Chiudi (Esc)">✕</button>
         </div>
       </header>
+      <div class="av-used" id="avUsed" hidden></div>
       <div class="av-ann-bar" id="avAnnBar" hidden role="toolbar" aria-label="Strumenti di annotazione">
         <div class="av-ann-tools" role="group" aria-label="Strumento">
           <button type="button" class="btn sm ghost" data-atool="hl" aria-pressed="false" title="Evidenziatore pastello">🖍<span>Evidenzia</span></button>
@@ -2017,6 +2101,15 @@ function openAtlasViewer({ kind, items, startIdx = 0, onChanged = null, dirty = 
     const hasLbl = (labelSets(s)[it.imgId]?.masks || []).length > 0;
     $('#avLblBtn', root).textContent = hasLbl ? '🏷 Ripassa etichette' : '🏷 Etichette';
     $('#avRecropBtn', root).hidden = !(typeof imageSourceOf === 'function' && imageSourceOf(it.imgId));
+    // v5.08: in quali sezioni è usata questa tavola (nascosto mentre ripassi senza nomi)
+    const usedEl = $('#avUsed', root);
+    if (usedEl) {
+      const ids = [...(atlasUsageMap().get(it.imgId) || [])].map(secById).filter(Boolean);
+      usedEl.hidden = hideTitles && !revealed;
+      usedEl.innerHTML = ids.length
+        ? `<span class="av-used-l">Nelle sezioni:</span>${ids.slice(0, 8).map(x => `<a class="av-used-a" data-av-close href="#/sec/${x.id}/read">${esc(x.title)}</a>`).join('')}${ids.length > 8 ? `<span class="av-used-l">e altre ${ids.length - 8}</span>` : ''}<button type="button" class="av-used-a av-used-add" data-av="tosec">📌 Un’altra</button>`
+        : `<span class="av-used-l">Non è ancora in nessuna sezione.</span><button type="button" class="av-used-a av-used-add" data-av="tosec">📌 Mettila in una sezione</button>`;
+    }
 
     const hideBtn = $('[data-av="hide"]', root);
     hideBtn.setAttribute('aria-pressed', String(hideTitles));
@@ -2075,7 +2168,7 @@ function openAtlasViewer({ kind, items, startIdx = 0, onChanged = null, dirty = 
     let i2 = fresh.findIndex(x => x.imgId === oldId);
     if (i2 < 0) i2 = Math.min(pos, fresh.length - 1);
     const startIdx2 = fresh.length ? at + Math.max(0, i2) : Math.min(at, next.length - 1);
-    openAtlasViewer({ kind, items: next, startIdx: startIdx2, onChanged, dirty: ok || changed });
+    openAtlasViewer({ kind, items: next, startIdx: startIdx2, onChanged, dirty: ok || changed, blind: hideTitles });
   };
 
   const onKey = e => {
@@ -2161,18 +2254,40 @@ function openAtlasViewer({ kind, items, startIdx = 0, onChanged = null, dirty = 
     else if (act === 'crop') {
       await runImgOp(cropSectionImage);
     }
+    else if (act === 'tosec') {
+      flushSave();
+      await atlasImageToSection(it.sec, it.imgId, it.cap);
+      renderSlide();
+    }
     else if (act === 'more') {
       const rowInfo = typeof imgRowInfo === 'function' ? imgRowInfo(it.sec.md || '', it.imgId) : null;
       const k = await actionSheet('Altro su questa immagine', [
         { key: 'ink', label: `✏️ ${imgInkOf(it.sec)[it.imgId] ? 'Modifica le scritte' : 'Scrivi sull’immagine'} (frecce, forme, testo)` },
         { key: 'move', label: '↕ Sposta (su, giù, in un’altra scheda) o elimina' },
         { key: 'size', label: '↔ Dimensione e posizione nella scheda' },
-        ...(atlasImagesOf(it.sec).length > 1 ? [{ key: 'row', label: rowInfo && rowInfo.row.length > 1 ? '⇆ Affiancate: separa…' : '⇆ Affianca a un’altra immagine della scheda' }] : [])
+        ...(atlasImagesOf(it.sec).length > 1 ? [{ key: 'row', label: rowInfo && rowInfo.row.length > 1 ? '⇆ Affiancate: separa…' : '⇆ Affianca a un’altra immagine della scheda' }] : []),
+        { key: 'tosec', label: '📌 Metti in una sezione (sotto un paragrafo)' },
+        { key: 'meta', label: `✎ Nome, ${(cfg.groupLabel || 'regione').toLowerCase()} e tag della tavola` }
       ]);
       if (k === 'ink') await runImgOp(openImageInkEditor);
       else if (k === 'move') await runImgOp(moveImageFlow);
       else if (k === 'size') await runImgOp(imageSizeSheet);
       else if (k === 'row') await runImgOp(imageRowFlow);
+      else if (k === 'tosec') { flushSave(); await atlasImageToSection(it.sec, it.imgId, it.cap); renderSlide(); }
+      else if (k === 'meta') {
+        flushSave();
+        // con una sola immagine il nome della tavola è il titolo della scheda (e la didascalia lo segue)
+        await runImgOp(async sec => {
+          const oldTitle = sec.title;
+          const r = await specialSheet(cfg, sec);
+          if (!r) return false;
+          if (atlasImagesOf(sec).length === 1 && sec.title !== oldTitle) {
+            sec.md = String(sec.md).replace(IMG_MD_RE, (m, alt, id) => (imgAltParse(alt).cap.trim() === oldTitle.trim() || !imgAltParse(alt).cap.trim() || /^foto$/i.test(imgAltParse(alt).cap.trim()) ? imageMd(id, sec.title) : m));
+            await saveSection(sec);
+          }
+          return true;
+        });
+      }
     }
     else if (act === 'addphoto') {
       const added = await addPhotosToAtlasSec(it.sec);
@@ -2214,6 +2329,8 @@ function viewSpecial(kind, p1) {
   if (isDiary && p1 === 'procs') return viewDiaryProcs(cfg, all);
   if (kind === 'pharma' && p1 === 'compare') return viewPharmaCompare(cfg, all);
   if (isAtlas && p1 === 'quiz') return viewImageQuiz(kind);
+  if (isAtlas && p1 === 'ripassa') return viewAtlasReview(kind);
+  if (isAtlas) return viewAtlasArchive(kind);
   const density = S().atlasDensity || 'large';
   setView(`
     <header class="page-head">
@@ -2377,6 +2494,276 @@ function viewSpecial(kind, p1) {
     go(`#/sec/${list[Math.floor(Math.random() * list.length)].id}/oral`);
   });
 }
+
+/* =====================================================================
+   v5.08: l’Atlante come archivio di tavole
+   Una tavola = un’immagine, raggruppate per regione. Niente testo da scrivere:
+   lo studio resta nelle sezioni, e ogni tavola mostra in quali sezioni è usata.
+   Le schede restano sotto (titolo, apparato, regione, tag, note), così i dati
+   di prima valgono come sono.
+   ===================================================================== */
+const atlasTabs = (cfg, on) => `<nav class="tabs" aria-label="${esc(cfg.name)}">
+  <a href="#/${cfg.route}" class="tab ${on === 'tav' ? 'on' : ''}" ${on === 'tav' ? 'aria-current="page"' : ''}>🖼 Tavole</a>
+  <a href="#/${cfg.route}/ripassa" class="tab ${on === 'ripassa' ? 'on' : ''}" ${on === 'ripassa' ? 'aria-current="page"' : ''}>🎯 Ripassa</a>
+</nav>`;
+const isAtlasNb = nb => !!nb && (nb.kind === 'anat' || nb.kind === 'atlas');
+// in quali sezioni (fuori dall’Atlante) è usata ogni immagine, anche ritagliata o con le scritte
+function atlasUsageMap() {
+  const map = new Map();
+  const add = (id, s) => { if (!id) return; if (!map.has(id)) map.set(id, new Set()); map.get(id).add(s.id); };
+  liveSecs().forEach(s => {
+    if (isAtlasNb(nbById(s.notebookId))) return;
+    if (!(s.md || '').includes('(img:')) return;
+    imageRefs(s.md).forEach(id => {
+      add(id, s);
+      const c = s.imgCrop && s.imgCrop[id], k = s.imgInk && s.imgInk[id];
+      if (c && c.orig) add(c.orig, s);
+      if (k && k.orig) { add(k.orig, s); const c2 = s.imgCrop && s.imgCrop[k.orig]; if (c2 && c2.orig) add(c2.orig, s); }
+    });
+  });
+  return map;
+}
+// la tavola dell’Atlante da cui viene un’immagine di una sezione
+function atlasSourceOf(imageId, sec = null) {
+  const ids = new Set([imageId]);
+  if (sec) {
+    const k = sec.imgInk && sec.imgInk[imageId];
+    if (k && k.orig) ids.add(k.orig);
+    [...ids].forEach(id => { const c = sec.imgCrop && sec.imgCrop[id]; if (c && c.orig) ids.add(c.orig); });
+  }
+  for (const kind of ['anat', 'atlas']) {
+    const nb = specialNb(kind);
+    if (!nb || (sec && sec.notebookId === nb.id)) continue;
+    for (const s of secsOf(nb.id)) {
+      const hit = atlasImagesOf(s).find(x => ids.has(x.id));
+      if (hit) return { kind, sec: s, imgId: hit.id };
+    }
+  }
+  return null;
+}
+function openAtlasAt(src) {
+  const slides = atlasSlidesFrom([src.sec]);
+  const i = Math.max(0, slides.findIndex(x => x.imgId === src.imgId));
+  if (slides.length) openAtlasViewer({ kind: src.kind, items: slides, startIdx: i, onChanged: () => route() });
+}
+// nome di una tavola: la didascalia se dice qualcosa, se no il titolo della scheda
+const tavName = (s, cap, k, n) => {
+  const c = String(cap || '').trim();
+  if (c && !/^(foto|immagine|tavola)(\s*\d+)?$/i.test(c) && c !== s.title) return n > 1 ? c : s.title;
+  return n > 1 ? `${s.title} · ${k + 1}` : s.title;
+};
+const tavSub = (s, cap, n) => {
+  const c = String(cap || '').trim();
+  return n > 1 ? s.title : (c && !/^(foto|immagine|tavola)(\s*\d+)?$/i.test(c) && c !== s.title ? c : '');
+};
+
+// 📷 scatta una o più tavole: una scheda per foto, nella regione che scegli
+async function atlasCaptureFlow(cfg, preset = {}) {
+  const nbx = await ensureSpecialNb(cfg);
+  const list = await capturePhotos(nbx.id);
+  if (!list.length) return false;
+  const all = secsOf(nbx.id);
+  const groups = [...new Set(all.map(s => (s.sp?.group || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'it'));
+  const lastType = preset.type || S()[`cropType_${cfg.kind}`] || Object.keys(cfg.types)[0];
+  const meta = await new Promise(resolve => {
+    const { el, close } = openSheet(`
+      <h2>${list.length === 1 ? 'Dove va la tavola?' : `Dove vanno le ${list.length} tavole?`}</h2>
+      <div class="grid2">
+        <label class="field"><span>${esc(cfg.groupLabel)}</span><input class="input" id="acGroup" list="acGroups" value="${esc(preset.group || '')}" placeholder="${esc(cfg.groupPh)}"><datalist id="acGroups">${groups.map(g => `<option value="${esc(g)}">`).join('')}</datalist></label>
+        <label class="field"><span>${esc(cfg.typeLabel)}</span><select class="input" id="acType">${Object.entries(cfg.types).map(([k, l]) => `<option value="${k}" ${k === lastType ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      </div>
+      <p class="hint">Ogni foto diventa una tavola, con la didascalia come nome. Le foto senza didascalia le puoi rinominare dopo da ⋯ Altro nel visore.</p>
+      <div class="modal-actions"><button class="btn primary" type="button" data-ac="ok">Salva nell’Atlante</button></div>`, { label: 'Dove va la tavola', onClose: v => resolve(v || { group: '', type: lastType }) });
+    $('[data-ac="ok"]', el).addEventListener('click', () => close({ group: $('#acGroup', el).value.trim(), type: $('#acType', el).value }));
+    setTimeout(() => $('#acGroup', el)?.focus(), 60);
+  });
+  S()[`cropType_${cfg.kind}`] = meta.type;
+  Settings.save();
+  let n = all.length;
+  for (const p of list) {
+    n++;
+    const title = (p.caption || '').trim() || `Tavola ${n}`;
+    const s = newSection(nbx.id, { title, md: `## Immagine\n\n${imageMd(p.id, title)}\n` });
+    s.sp = { type: meta.type, group: meta.group, links: [] };
+    await saveSection(s);
+  }
+  toast(list.length === 1 ? 'Tavola salvata nell’Atlante' : `${list.length} tavole salvate nell’Atlante`);
+  return true;
+}
+
+function viewAtlasArchive(kind) {
+  const cfg = SPECIALS[kind];
+  const nb = specialNb(kind);
+  const all = nb ? secsOf(nb.id).filter(s => !s.archived) : [];
+  const st = spState[kind] || (spState[kind] = { q: '', type: '', group: '', tag: '' });
+  const allTags = [...new Set(all.flatMap(x => tagsOf(x)))].sort((a, b) => a.localeCompare(b, 'it'));
+  if (st.tag && !allTags.includes(st.tag)) st.tag = '';
+  const density = S().atlasDensity || 'large';
+  const usage = atlasUsageMap();
+  const nImgs = all.reduce((a, s) => a + atlasImagesOf(s).length, 0);
+  setView(`
+    <header class="page-head">
+      <div><h1>${cfg.name}</h1><p class="lede">${kind === 'anat' ? 'Il tuo archivio di tavole per riconoscere le strutture: una tavola è un’immagine, divisa per regione. Le metti nelle sezioni con 📌 o con 🗺 Dall’Atlante, e da ogni tavola vedi dove l’hai usata.' : esc(cfg.lede)}</p></div>
+      <div class="actions">
+        <button class="btn primary" type="button" data-act="at-cam" title="Scatta una o più foto: ognuna diventa una tavola">📷 Scatta</button>
+        <button class="btn" type="button" data-act="sp-batch" title="Dalla galleria o dalle slide, anche molte insieme">＋ Carica</button>
+        <button class="btn ghost" type="button" data-act="sp-new" title="Una scheda vuota, per scriverci appunti">Nuova scheda</button>
+      </div>
+    </header>
+    ${atlasTabs(cfg, 'tav')}
+    ${nImgs ? `
+      <div class="inline semei-tools">
+        <input type="search" class="input search" id="spQ" placeholder="Cerca una struttura, una regione, un tag" aria-label="Cerca" value="${esc(st.q)}">
+        <button class="btn" type="button" data-act="sp-browse" id="spBrowse" title="Sfoglia a schermo intero le tavole qui sotto">▶ Sfoglia</button>
+      </div>
+      <div class="tag-cloud sp-groups" id="spGroups" aria-label="Filtra per ${esc(cfg.groupLabel.toLowerCase())}"></div>
+      <div class="tag-cloud" aria-label="Filtra per ${esc(cfg.typeLabel)}">${Object.entries(cfg.types).filter(([k]) => all.some(s => s.sp?.type === k)).map(([k, l]) => `<button type="button" class="tag ${st.type === k ? 'on' : ''}" data-spt="${k}" aria-pressed="${st.type === k}">${l}</button>`).join('')}</div>
+      ${allTags.length ? `<div class="tag-cloud sp-tags" aria-label="Filtra per tag">${allTags.map(t => `<button type="button" class="tag ${st.tag === t ? 'on' : ''}" data-sptag="${esc(t)}" aria-pressed="${st.tag === t}">#${esc(t)}</button>`).join('')}</div>` : ''}
+      <div class="anat-bar">
+        <span class="hint" id="spSummary"></span>
+        <div class="seg sm" role="group" aria-label="Vista">
+          <button type="button" data-adens="large" aria-pressed="${density === 'large'}">Grandi</button>
+          <button type="button" data-adens="compact" aria-pressed="${density === 'compact'}">Piccole</button>
+          <button type="button" data-adens="list" aria-pressed="${density === 'list'}">Elenco</button>
+        </div>
+      </div>
+      <div id="atList"></div>` : `
+      <div class="empty"><p>Ancora nessuna tavola. Scatta la foto di una figura o caricane tante insieme dalla galleria: ognuna diventa una tavola, nella regione che scegli.</p>
+        <div class="inline">
+          <button class="btn primary" type="button" data-act="at-cam">📷 Scatta</button>
+          <button class="btn" type="button" data-act="sp-batch">＋ Carica dalla galleria</button>
+        </div></div>`}
+    ${all.some(s => !atlasImagesOf(s).length) ? `<details class="at-noimg"><summary>Schede senza immagini (${all.filter(s => !atlasImagesOf(s).length).length})</summary><ul class="list">${all.filter(s => !atlasImagesOf(s).length).map(s => `<li><a class="row" href="#/sec/${s.id}/read"><span class="row-main"><span class="row-title">${esc(s.title)}</span><span class="row-sub">${esc([cfg.types[s.sp?.type], s.sp?.group].filter(Boolean).join(' · '))}</span></span></a></li>`).join('')}</ul></details>` : ''}
+  `);
+  on('[data-act="sp-new"]', 'click', async () => { const s = await specialSheet(cfg); if (s) { toast('Scheda creata'); go(`#/sec/${s.id}/edit`); } });
+  on('[data-act="sp-batch"]', 'click', async () => { if (await atlasBatchUploadSheet(cfg)) route(); });
+  on('[data-act="at-cam"]', 'click', async () => { if (await atlasCaptureFlow(cfg, { group: st.group, type: st.type })) route(); });
+
+  // le tavole: una per immagine, con la sua scheda
+  const tavs = [];
+  all.forEach(s => { const imgs = atlasImagesOf(s); imgs.forEach((im, k) => tavs.push({ sec: s, id: im.id, cap: im.cap, k, n: imgs.length })); });
+  const matches = (t, toks) => {
+    if (!toks.length) return true;
+    const s = t.sec;
+    const hay = foldAccents(`${tavName(s, t.cap, t.k, t.n)} ${t.cap} ${s.title} ${s.sp?.group || ''} ${cfg.types[s.sp?.type] || ''} ${tagsOf(s).join(' ')} ${ImgNotes.of(t.id).map(x => x.t).join(' ')}`);
+    return toks.every(x => hay.includes(x));
+  };
+  const filtered = (ignoreGroup = false) => {
+    const toks = foldAccents(st.q).split(/\s+/).filter(Boolean);
+    return tavs.filter(t => (!st.type || t.sec.sp?.type === st.type) && (ignoreGroup || !st.group || (t.sec.sp?.group || '') === st.group) && (!st.tag || tagsOf(t.sec).includes(st.tag)) && matches(t, toks));
+  };
+  let curSlides = [];
+  const drawGroups = () => {
+    const box = $('#spGroups');
+    if (!box) return;
+    const base = filtered(true);
+    const regions = [...new Set(base.map(t => (t.sec.sp?.group || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'it'));
+    if (st.group && !regions.includes(st.group)) st.group = '';
+    box.hidden = !regions.length;
+    box.innerHTML = regions.length ? `<span class="sp-grp-lbl">${esc(cfg.groupLabel)}:</span>${regions.map(g => `<button type="button" class="tag grp ${st.group === g ? 'on' : ''}" data-spg="${esc(g)}" aria-pressed="${st.group === g}">${esc(g)} <small>${base.filter(t => (t.sec.sp?.group || '') === g).length}</small></button>`).join('')}` : '';
+  };
+  const draw = () => {
+    const box = $('#atList');
+    if (!box) return;
+    drawGroups();
+    const list = filtered();
+    const groups = new Map();
+    list.forEach(t => { const g = (t.sec.sp?.group || '').trim() || 'Senza regione'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(t); });
+    const keys = [...groups.keys()].sort((a, b) => (a === 'Senza regione') - (b === 'Senza regione') || a.localeCompare(b, 'it'));
+    keys.forEach(k => groups.get(k).sort((a, b) => a.sec.title.localeCompare(b.sec.title, 'it') || a.k - b.k));
+    const ordered = keys.flatMap(k => groups.get(k));
+    curSlides = ordered.map(t => ({ sec: t.sec, imgId: t.id, cap: t.cap, photoIdx: t.k, photoTotal: t.n }));
+    const b = $('#spBrowse');
+    if (b) { b.disabled = !curSlides.length; b.textContent = curSlides.length ? `▶ Sfoglia (${curSlides.length})` : '▶ Sfoglia'; }
+    const sum = $('#spSummary');
+    if (sum) sum.textContent = `${list.length} ${list.length === 1 ? 'tavola' : 'tavole'}${list.length !== tavs.length ? ` su ${tavs.length}` : ''}`;
+    const dens = S().atlasDensity || 'large';
+    let i = 0;
+    const tile = t => {
+      const idx = i++;
+      const used = (usage.get(t.id) || new Set()).size;
+      const lbl = (labelSets(t.sec)[t.id]?.masks || []).length;
+      const name = tavName(t.sec, t.cap, t.k, t.n), sub = tavSub(t.sec, t.cap, t.n);
+      if (dens === 'list') return `<li><button type="button" class="row at-row" data-tav="${idx}"><img class="nb-img at-mini" data-img="${t.id}" alt=""><span class="row-main"><span class="row-title">${esc(name)}</span><span class="row-sub">${esc([sub, cfg.types[t.sec.sp?.type], used ? `in ${used} ${used === 1 ? 'sezione' : 'sezioni'}` : '', lbl ? 'etichette' : ''].filter(Boolean).join(' · '))}</span></span></button></li>`;
+      return `<div class="anat-card has-img" data-tav="${idx}" tabindex="0" role="button" aria-label="${esc(name)}: apri nel visore">
+        <div class="anat-thumb">
+          <img class="nb-img" data-img="${t.id}" alt="">
+          <span class="at-badges">${used ? `<span class="anat-badge" title="Usata in ${used} ${used === 1 ? 'sezione' : 'sezioni'}">🔗 ${used}</span>` : ''}${lbl ? '<span class="anat-badge" title="Ha le etichette da ripassare">🏷</span>' : ''}</span>
+        </div>
+        <span class="anat-t">${esc(name)}</span>${sub ? `<span class="anat-s">${esc(sub)}</span>` : ''}
+      </div>`;
+    };
+    box.innerHTML = list.length ? keys.map(k => `<h2 class="sub">${esc(k)} <small class="at-n">${groups.get(k).length}</small></h2>${dens === 'list' ? `<ul class="list at-list">${groups.get(k).map(tile).join('')}</ul>` : `<div class="anat-grid ${dens === 'compact' ? 'compact' : ''}">${groups.get(k).map(tile).join('')}</div>`}`).join('') : '<p class="hint">Niente corrisponde.</p>';
+  };
+  draw();
+  const open = idx => { if (curSlides[idx]) openAtlasViewer({ kind, items: [...curSlides], startIdx: idx, onChanged: () => route() }); };
+  $('#atList')?.addEventListener('click', e => { const c = e.target.closest('[data-tav]'); if (c) { e.preventDefault(); open(+c.dataset.tav); } });
+  $('#atList')?.addEventListener('keydown', e => { if (e.key !== 'Enter' && e.key !== ' ') return; const c = e.target.closest('[data-tav]'); if (c) { e.preventDefault(); open(+c.dataset.tav); } });
+  $('#spQ')?.addEventListener('input', e => { st.q = e.target.value; draw(); });
+  on('[data-sptag]', 'click', e => { const k = e.currentTarget.dataset.sptag; st.tag = st.tag === k ? '' : k; $$('[data-sptag]').forEach(x => { x.classList.toggle('on', x.dataset.sptag === st.tag); x.setAttribute('aria-pressed', x.dataset.sptag === st.tag); }); draw(); });
+  on('[data-spt]', 'click', e => { const k = e.currentTarget.dataset.spt; st.type = st.type === k ? '' : k; $$('[data-spt]').forEach(x => { x.classList.toggle('on', x.dataset.spt === st.type); x.setAttribute('aria-pressed', x.dataset.spt === st.type); }); draw(); });
+  $('#spGroups')?.addEventListener('click', e => { const g = e.target.closest('[data-spg]'); if (!g) return; st.group = st.group === g.dataset.spg ? '' : g.dataset.spg; draw(); });
+  on('[data-adens]', 'click', e => { const d = e.currentTarget.dataset.adens; S().atlasDensity = d; Settings.save(); $$('[data-adens]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.adens === d))); draw(); });
+  on('[data-act="sp-browse"]', 'click', () => open(0));
+}
+
+// 🎯 Ripassa: riconoscere, etichette, sfogliare senza nomi
+function viewAtlasReview(kind) {
+  const cfg = SPECIALS[kind];
+  const nb = specialNb(kind);
+  const all = nb ? secsOf(nb.id).filter(s => !s.archived) : [];
+  const st = spState[kind] || (spState[kind] = { q: '', type: '', group: '', tag: '' });
+  const regions = [...new Set(all.map(s => (s.sp?.group || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'it'));
+  const inReg = s => !st.rvGroup || (s.sp?.group || '') === st.rvGroup;
+  const slides = () => atlasSlidesFrom(all.filter(inReg));
+  const lblTavs = () => all.filter(inReg).flatMap(s => atlasImagesOf(s).filter(im => (labelSets(s)[im.id]?.masks || []).length).map(im => ({ sec: s, id: im.id, cap: im.cap })));
+  const withImg = all.filter(s => imageRefs(s.md).length).length;
+  setView(`
+    <header class="page-head"><div><h1>${cfg.name}</h1><p class="lede">Ripassa riconoscendo le strutture sulle tue tavole.</p></div></header>
+    ${atlasTabs(cfg, 'ripassa')}
+    ${regions.length ? `<label class="field narrow"><span>${esc(cfg.groupLabel)}</span><select class="input" id="rvGroup"><option value="">Tutte</option>${regions.map(g => `<option value="${esc(g)}" ${st.rvGroup === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></label>` : ''}
+    <div class="at-rv" id="atRv"></div>`);
+  const paint = () => {
+    const n = slides().length, nl = lblTavs().length;
+    $('#atRv').innerHTML = `
+      <section class="at-rv-card">
+        <h2>🙈 Sfoglia senza nomi</h2>
+        <p>Le tavole una dopo l’altra con il nome nascosto: prova a dire cos’è, poi tocca per vederlo.</p>
+        <div class="inline"><button class="btn primary" type="button" data-rv="blind" ${n ? '' : 'disabled'}>In ordine (${n})</button><button class="btn" type="button" data-rv="blind-mix" ${n ? '' : 'disabled'}>Mescolate</button></div>
+      </section>
+      <section class="at-rv-card">
+        <h2>🏷 Etichette</h2>
+        <p>${nl ? `${nl} ${nl === 1 ? 'tavola ha' : 'tavole hanno'} le etichette: le scritte spariscono e le rimetti al posto giusto.` : 'Nessuna tavola ha ancora le etichette: nel visore tocca 🏷 Etichette e trascina sopra le scritte da staccare.'}</p>
+        <div class="inline"><button class="btn primary" type="button" data-rv="lbl" ${nl ? '' : 'disabled'}>Una a caso</button>${nl ? `<button class="btn" type="button" data-rv="lbl-pick">Scegli la tavola</button>` : ''}</div>
+      </section>
+      <section class="at-rv-card">
+        <h2>❓ Indovina dall’immagine</h2>
+        <p>Una tavola e quattro nomi: scegli quello giusto.${withImg < 4 ? ` Servono almeno 4 schede con un’immagine (ora ${withImg}).` : ''}</p>
+        <div class="inline"><a class="btn primary" href="#/${cfg.route}/quiz">Inizia</a></div>
+      </section>`;
+  };
+  paint();
+  $('#rvGroup')?.addEventListener('change', e => { st.rvGroup = e.target.value; paint(); });
+  $('#atRv').addEventListener('click', async e => {
+    const a = e.target.closest('[data-rv]')?.dataset.rv;
+    if (!a) return;
+    if (a === 'blind' || a === 'blind-mix') {
+      let items = slides();
+      if (a === 'blind-mix') items = items.map(x => [Math.random(), x]).sort((p, q) => p[0] - q[0]).map(x => x[1]);
+      openAtlasViewer({ kind, items, startIdx: 0, onChanged: () => route(), blind: true });
+    } else if (a === 'lbl') {
+      const l = lblTavs();
+      const t = l[Math.floor(Math.random() * l.length)];
+      if (t) startLabels(t.sec, t.id);
+    } else if (a === 'lbl-pick') {
+      const l = lblTavs();
+      const id = await pickImage(l.map(t => t.id), nb.id);
+      const t = l.find(x => x.id === id);
+      if (t) startLabels(t.sec, t.id);
+    }
+  });
+}
+
 // Confronto tra farmaci: righe = i titoli delle schede, colonne = i farmaci scelti.
 // Il contenuto viene dagli appunti stessi, senza scriverlo due volte.
 function mdSectionsOf(md) {
@@ -7479,7 +7866,8 @@ function viewImageQuiz(kind) {
   const all = (nb ? secsOf(nb.id) : []).filter(s => imageRefs(s.md).length);
   setView(`
     <header class="page-head"><div><h1>${cfg.name}</h1><p class="lede">Indovina dall’immagine: guarda e scegli la risposta giusta.</p></div></header>
-    <nav class="tabs" aria-label="${esc(cfg.name)}"><a href="#/${cfg.route}" class="tab">Schede</a><a href="#/${cfg.route}/quiz" class="tab on" aria-current="page">Indovina dall’immagine</a></nav>
+    ${atlasTabs(cfg, 'ripassa')}
+    <p class="hint"><a href="#/${cfg.route}/ripassa">‹ Altri modi di ripassare</a></p>
     <div id="iqBox"></div>`);
   const box = $('#iqBox');
   const iqScoreHtml = () => (imgQuiz.done ? `Finora (${imgQuiz.done}): <span class="dq-st-ok">✓ ${imgQuiz.ok} ${imgQuiz.ok === 1 ? 'esatta' : 'esatte'}</span> · <span class="dq-st-ko">✗ ${imgQuiz.wrong} ${imgQuiz.wrong === 1 ? 'sbagliata' : 'sbagliate'}</span> · <span class="dq-st-idk">? ${imgQuiz.idk} non so</span>` : '');
