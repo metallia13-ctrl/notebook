@@ -1553,8 +1553,11 @@ function openImageInkEditor(sec, imageId) {
       if ($('#modalRoot').children.length) return;
       if (e.key === 'Escape') { e.stopPropagation(); host.querySelector('[data-ii="cancel"]').click(); }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); host.querySelector(e.shiftKey ? '[data-ii="redo"]' : '[data-ii="undo"]').click(); }
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); host.querySelector('[data-ii="redo"]').click(); }
     };
     document.addEventListener('keydown', onKey, true);
+    // v5.10: come nell’Atlante e nel Blocco note, un tocco con due dita annulla (quando scrivi con la penna)
+    if (typeof twoFingerTap === 'function') twoFingerTap(stage, () => host.querySelector('[data-ii="undo"]').click(), () => penSeen && !cur);
     host.addEventListener('click', async e => {
       const t = e.target.closest('[data-ii-tool]');
       if (t) { tool = t.dataset.iiTool; paintTools(); savePrefs(); return; }

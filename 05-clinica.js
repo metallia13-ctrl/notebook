@@ -1287,6 +1287,9 @@ const ATLAS_COLORS = [
   { key: 'mint',   name: 'Verde menta',    dot: '#a6e5c8', hl: '#a6e5c8', pen: '#349970', bg: 'rgba(166, 229, 200, 0.93)', bd: '#5fc096' },
   { key: 'ink',    name: 'Grafite',        dot: '#334155', hl: '#cbd5e1', pen: '#1e293b', bg: 'rgba(255, 255, 255, 0.94)', bd: '#94a3b8' }
 ];
+// v5.10: gli stessi colori dell’evidenziatore di sezioni, PDF e immagini (Stabilo pastello + classici)
+const hexA = (h, a) => { const n = parseInt(String(h).slice(1), 16); return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`; };
+HL_CLASSIC_COLORS.forEach(c => { if (!ATLAS_COLORS.some(x => x.key === `x${c.key}`)) ATLAS_COLORS.splice(ATLAS_COLORS.length - 1, 0, { key: `x${c.key}`, name: c.name, dot: c.hex, hl: c.hex, pen: c.dark, bg: hexA(c.hex, 0.93), bd: c.dark }); });
 const atlasColorOf = k => ATLAS_COLORS.find(c => c.key === k) || ATLAS_COLORS[0];
 
 function atlasAnnOf(sec, imgId, create = false) {
@@ -1501,7 +1504,8 @@ function openAtlasViewer({ kind, items, startIdx = 0, onChanged = null, dirty = 
           <button type="button" class="btn sm ghost" data-asz="l" title="Largo">L</button>
         </div>
         <div class="av-ann-acts">
-          <button type="button" class="btn sm ghost" data-aact="undo" title="Annulla (Ctrl+Z o doppio tocco a due dita)">↶</button>
+          <button type="button" class="btn sm ghost" data-aact="undo" title="Annulla (Ctrl+Z o tocco con due dita)">↶</button>
+          <button type="button" class="btn sm ghost" data-aact="redo" title="Ripeti (Ctrl+Y o Ctrl+Maiusc+Z)">↷</button>
           <button type="button" class="btn sm ghost" data-aact="toggle-vis" aria-pressed="false" title="Nascondi o mostra i segni">👁</button>
           <button type="button" class="btn sm ghost danger" data-aact="clear" title="Cancella tutti i segni di questa tavola">🗑</button>
           <button type="button" class="btn sm primary" data-aact="done">Fine</button>
@@ -1626,11 +1630,30 @@ function openAtlasViewer({ kind, items, startIdx = 0, onChanged = null, dirty = 
     if (pendingSec) { const s = pendingSec; pendingSec = null; saveSection(s); }
   };
 
-  const pushUndo = (imgId, entry) => {
+  const redoMap = new Map();
+  const pushUndo = (imgId, entry, keepRedo = false) => {
     if (!undoMap.has(imgId)) undoMap.set(imgId, []);
     const st = undoMap.get(imgId);
     st.push(entry);
     if (st.length > 60) st.shift();
+    if (!keepRedo) redoMap.delete(imgId);
+  };
+  // v5.10: Ripeti, come in Scrivi sull’immagine e nel Blocco note
+  const pushRedo = (imgId, entry) => { if (!redoMap.has(imgId)) redoMap.set(imgId, []); redoMap.get(imgId).push(entry); };
+  const redoAnn = () => {
+    const it = cur();
+    const st = redoMap.get(it.imgId);
+    if (!st || !st.length) { toast('Niente da ripetere su questa tavola'); return; }
+    const u = st.pop();
+    const ann = atlasAnnOf(it.sec, it.imgId, true);
+    if (u.kind === 'add-stroke') { ann.strokes.push(u.item); pushUndo(it.imgId, { kind: 'add-stroke', id: u.item.id }, true); }
+    else if (u.kind === 'del-stroke') { const x = ann.strokes.find(s2 => s2.id === u.id); ann.strokes = ann.strokes.filter(s2 => s2.id !== u.id); if (x) pushUndo(it.imgId, { kind: 'del-stroke', item: x }, true); }
+    else if (u.kind === 'add-text') { ann.texts.push(u.item); pushUndo(it.imgId, { kind: 'add-text', id: u.item.id }, true); }
+    else if (u.kind === 'del-text') { const x = ann.texts.find(t => t.id === u.id); ann.texts = ann.texts.filter(t => t.id !== u.id); if (x) pushUndo(it.imgId, { kind: 'del-text', item: { ...x } }, true); }
+    else if (u.kind === 'edit-text') { const t = ann.texts.find(x => x.id === u.prev.id); if (t) { pushUndo(it.imgId, { kind: 'edit-text', prev: { ...t } }, true); Object.assign(t, u.prev); } }
+    else if (u.kind === 'clear') { pushUndo(it.imgId, { kind: 'clear', prev: { strokes: [...ann.strokes], texts: ann.texts.map(x => ({ ...x })) } }, true); ann.strokes = u.prev.strokes; ann.texts = u.prev.texts; }
+    paintOverlay();
+    scheduleSave(it.sec);
   };
 
   const undoAnn = () => {
@@ -1639,14 +1662,15 @@ function openAtlasViewer({ kind, items, startIdx = 0, onChanged = null, dirty = 
     if (!st || !st.length) { toast('Niente da annullare su questa tavola'); return; }
     const u = st.pop();
     const ann = atlasAnnOf(it.sec, it.imgId, true);
-    if (u.kind === 'add-stroke') ann.strokes = ann.strokes.filter(s => s.id !== u.id);
-    else if (u.kind === 'del-stroke') ann.strokes.push(u.item);
-    else if (u.kind === 'add-text') ann.texts = ann.texts.filter(t => t.id !== u.id);
-    else if (u.kind === 'del-text') ann.texts.push(u.item);
+    if (u.kind === 'add-stroke') { const x = ann.strokes.find(s => s.id === u.id); ann.strokes = ann.strokes.filter(s => s.id !== u.id); if (x) pushRedo(it.imgId, { kind: 'add-stroke', item: x }); }
+    else if (u.kind === 'del-stroke') { ann.strokes.push(u.item); pushRedo(it.imgId, { kind: 'del-stroke', id: u.item.id }); }
+    else if (u.kind === 'add-text') { const x = ann.texts.find(t => t.id === u.id); ann.texts = ann.texts.filter(t => t.id !== u.id); if (x) pushRedo(it.imgId, { kind: 'add-text', item: { ...x } }); }
+    else if (u.kind === 'del-text') { ann.texts.push(u.item); pushRedo(it.imgId, { kind: 'del-text', id: u.item.id }); }
     else if (u.kind === 'edit-text') {
       const t = ann.texts.find(x => x.id === u.prev.id);
-      if (t) Object.assign(t, u.prev);
+      if (t) { pushRedo(it.imgId, { kind: 'edit-text', prev: { ...t } }); Object.assign(t, u.prev); }
     } else if (u.kind === 'clear') {
+      pushRedo(it.imgId, { kind: 'clear', prev: { strokes: [...ann.strokes], texts: ann.texts.map(x => ({ ...x })) } });
       ann.strokes = u.prev.strokes;
       ann.texts = u.prev.texts;
     }
@@ -1998,6 +2022,7 @@ function openAtlasViewer({ kind, items, startIdx = 0, onChanged = null, dirty = 
     const a = e.target.closest('[data-aact]')?.dataset.aact;
     if (!a) return;
     if (a === 'undo') undoAnn();
+    else if (a === 'redo') redoAnn();
     else if (a === 'toggle-vis') { hideAnn = !hideAnn; paintAnnBar(); }
     else if (a === 'done') { annotating = false; paintAnnBar(); }
     else if (a === 'clear') {
@@ -2185,6 +2210,7 @@ function openAtlasViewer({ kind, items, startIdx = 0, onChanged = null, dirty = 
       return;
     }
     if (typing) return;
+    if ((e.ctrlKey || e.metaKey) && annotating && ((e.key.toLowerCase() === 'z' && e.shiftKey) || e.key.toLowerCase() === 'y')) { e.preventDefault(); redoAnn(); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && annotating) { e.preventDefault(); undoAnn(); return; }
     if (e.key === 'ArrowRight') { e.preventDefault(); step(1); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); }
