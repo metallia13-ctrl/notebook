@@ -10,7 +10,7 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '5.04';
+const APP_VERSION = '5.06';
 
 /* v4.72: registro degli errori. Quello che va storto (errori del programma e messaggi rossi)
    resta annotato su questo dispositivo: lo vedi in Impostazioni → Backup e app e lo puoi copiare. */
@@ -3814,9 +3814,17 @@ const ImgNotes = {
   }
 };
 
-function openLightbox(imageId) {
+// v5.06: la sezione che contiene un’immagine, anche se la apri da fuori (Atlante, Raccolta…)
+function secOfImage(imageId) {
+  const tok = `(img:${imageId})`;
+  const s = liveSecs().find(x => (x.md || '').includes(tok));
+  return s ? { notebookId: s.notebookId, sectionId: s.id } : null;
+}
+function openLightbox(imageId, ctxIn = null) {
   if (!imageById(imageId)) return;
-  const ctx = currentSectionContext();
+  const here = currentSectionContext();
+  const hereHas = here && ((secById(here.sectionId) || {}).md || '').includes(`(img:${imageId})`);
+  const ctx = ctxIn || (hereHas ? here : null) || secOfImage(imageId) || here;
   const root = $('#modalRoot');
   root.innerHTML = `
     <div class="overlay full lightbox" role="dialog" aria-modal="true" aria-label="Immagine">

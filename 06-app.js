@@ -1513,7 +1513,19 @@ async function init() {
     const a = e.target.closest('a[href^="#/card/"]');
     if (a) state.cardReturn = location.hash;
     const img = e.target.closest('img.nb-img');
-    if (img && !img.closest('.io') && img.dataset.state === 'ok') openLightbox(img.dataset.img);
+    // v5.06: se il clic ha già aperto qualcosa (per esempio il visore dell’Atlante), non lo copro
+    if (e.defaultPrevented || $('#modalRoot').children.length) return;
+    if (img && !img.closest('.io') && img.dataset.state === 'ok') {
+      const ctx = secOfImage(img.dataset.img);
+      const sec = ctx && secById(ctx.sectionId);
+      const nb = sec && nbById(sec.notebookId);
+      if (nb && (nb.kind === 'anat' || nb.kind === 'atlas') && typeof openAtlasViewer === 'function' && !location.hash.startsWith(`#/sec/${sec.id}`)) {
+        const slides = atlasSlidesFrom([sec]);
+        const startIdx = Math.max(0, slides.findIndex(sl => sl.imgId === img.dataset.img));
+        if (slides.length) { openAtlasViewer({ kind: nb.kind, items: slides, startIdx, onChanged: () => route() }); return; }
+      }
+      openLightbox(img.dataset.img);
+    }
   });
   document.addEventListener('focusin', e => { if (e.target.tagName === 'TEXTAREA') e.target.dataset.touched = '1'; });
   // Mostra le immagini appena compaiono nella pagina o nelle finestre
@@ -1771,6 +1783,13 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.06", title: "Atlante: il visore completo si apre davvero", html: `      <ul>
+        <li>Toccando una foto nella pagina dell’Atlante si apriva per un attimo il visore completo, subito coperto da un ingrandimento semplice con solo “Definizioni” e “Chiudi”. Ora resta il visore, con ✂ Ritaglia, ⋯ Altro, Annota, Etichette e Occlusion.</li>
+        <li>L’ingrandimento semplice, quando lo apri da fuori della sezione (per esempio dalla Raccolta), riconosce la sezione che contiene l’immagine e mostra tutti i suoi strumenti.</li>
+      </ul>` },
+  { v: "5.05", title: "Atlante: tutti i pulsanti sempre visibili", html: `      <ul>
+        <li>Nel visore dell’Atlante, sul tablet in verticale e sul telefono, i pulsanti in basso uscivano dallo schermo: i primi (Annota, Note) non si potevano raggiungere e gli ultimi (✂ Ritaglia, ⋯ Altro, Scheda) si vedevano solo scorrendo. Ora vanno a capo e sono tutti visibili.</li>
+      </ul>` },
   { v: "5.04", title: "Collegamenti a un paragrafo, schermo intero da Affianca", html: `      <ul>
         <li><strong>🔗 Collega</strong> nella barra della selezione in Leggi: scegli la sezione e il paragrafo. Toccando le parole collegate, la sezione si apre <strong>in Affianca proprio su quel paragrafo</strong>, aperto anche se era chiuso ed evidenziato per un attimo. Negli appunti il collegamento è <code>[[Titolo#Paragrafo|parole]]</code>.</li>
         <li>Anche i collegamenti di prima (<code>[[Titolo]]</code>) ora si aprono in Affianca. Dentro Affianca si va avanti nel pannello; “Apri qui” la porta nella finestra principale. Al computer, Ctrl+clic apre come prima.</li>

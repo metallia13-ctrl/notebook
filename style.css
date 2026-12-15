@@ -5540,8 +5540,9 @@ td.tbl-cell-hide.shown * { visibility: visible; }
 
 /* Barra azioni in basso */
 .av-foot {
-  display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: nowrap;
-  overflow-x: auto; padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  /* v5.05: i pulsanti vanno a capo invece di uscire dallo schermo (prima i primi non si potevano raggiungere) */
+  display: flex; align-items: center; justify-content: center; gap: 6px 8px; flex-wrap: wrap;
+  padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px));
   background: rgba(12, 21, 34, 0.95); border-top: 1px solid rgba(255,255,255,0.1);
   flex: 0 0 auto;
 }
@@ -7971,3 +7972,8 @@ html.ptr-here, html.ptr-here body { overscroll-behavior-y: contain; }
 .split-fs svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .xref-flash { animation: xref-flash 2.4s ease-out; border-radius: 6px; }
 @keyframes xref-flash { 0%, 35% { background: color-mix(in srgb, var(--accent, #72c8ff) 35%, transparent); box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent, #72c8ff) 35%, transparent); } 100% { background: transparent; box-shadow: none; } }
+
+@media (max-width: 560px) {
+  .av-foot { gap: 5px; padding-left: 8px; padding-right: 8px; }
+  .av-foot .btn.sm { padding: 6px 9px; font-size: 0.82rem; }
+}
