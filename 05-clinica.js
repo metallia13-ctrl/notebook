@@ -2109,6 +2109,8 @@ function openAtlasViewer({ kind, items, startIdx = 0, onChanged = null, dirty = 
       usedEl.innerHTML = ids.length
         ? `<span class="av-used-l">Nelle sezioni:</span>${ids.slice(0, 8).map(x => `<a class="av-used-a" data-av-close href="#/sec/${x.id}/read">${esc(x.title)}</a>`).join('')}${ids.length > 8 ? `<span class="av-used-l">e altre ${ids.length - 8}</span>` : ''}<button type="button" class="av-used-a av-used-add" data-av="tosec">📌 Un’altra</button>`
         : `<span class="av-used-l">Non è ancora in nessuna sezione.</span><button type="button" class="av-used-a av-used-add" data-av="tosec">📌 Mettila in una sezione</button>`;
+      const ai = tavAiOf(it.sec, it.imgId);
+      if (ai && (ai.structs || []).length) usedEl.insertAdjacentHTML('beforeend', `<button type="button" class="av-used-a" data-av="structs" title="Le strutture lette dall’AI">✨ ${ai.structs.length} strutture</button>`);
     }
 
     const hideBtn = $('[data-av="hide"]', root);
@@ -2254,40 +2256,51 @@ function openAtlasViewer({ kind, items, startIdx = 0, onChanged = null, dirty = 
     else if (act === 'crop') {
       await runImgOp(cropSectionImage);
     }
+    else if (act === 'structs') {
+      // ogni finestra si apre con il visore chiuso, che poi si riapre sulla stessa tavola
+      await runImgOp(async (sec, id) => {
+        const ai = tavAiOf(sec, id);
+        if (!ai) return false;
+        await new Promise(res => openSheet(`<h2>✨ Strutture lette dall’AI</h2>${ai.desc ? `<p class="hint">${esc(ai.desc)}</p>` : ''}<ul class="at-structs">${(ai.structs || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul><div class="modal-actions"><button class="btn primary" type="button" data-sc="ok">Chiudi</button></div>`, { label: 'Strutture', onClose: res }).el.addEventListener('click', e => { if (e.target.closest('[data-sc]')) $('#modalRoot').innerHTML = ''; res(); }));
+        return false;
+      });
+    }
     else if (act === 'tosec') {
-      flushSave();
-      await atlasImageToSection(it.sec, it.imgId, it.cap);
-      renderSlide();
+      await runImgOp(async (sec, id) => { await atlasImageToSection(sec, id, it.cap); return true; });
     }
     else if (act === 'more') {
-      const rowInfo = typeof imgRowInfo === 'function' ? imgRowInfo(it.sec.md || '', it.imgId) : null;
-      const k = await actionSheet('Altro su questa immagine', [
-        { key: 'ink', label: `✏️ ${imgInkOf(it.sec)[it.imgId] ? 'Modifica le scritte' : 'Scrivi sull’immagine'} (frecce, forme, testo)` },
-        { key: 'move', label: '↕ Sposta (su, giù, in un’altra scheda) o elimina' },
-        { key: 'size', label: '↔ Dimensione e posizione nella scheda' },
-        ...(atlasImagesOf(it.sec).length > 1 ? [{ key: 'row', label: rowInfo && rowInfo.row.length > 1 ? '⇆ Affiancate: separa…' : '⇆ Affianca a un’altra immagine della scheda' }] : []),
-        { key: 'tosec', label: '📌 Metti in una sezione (sotto un paragrafo)' },
-        { key: 'meta', label: `✎ Nome, ${(cfg.groupLabel || 'regione').toLowerCase()} e tag della tavola` }
-      ]);
-      if (k === 'ink') await runImgOp(openImageInkEditor);
-      else if (k === 'move') await runImgOp(moveImageFlow);
-      else if (k === 'size') await runImgOp(imageSizeSheet);
-      else if (k === 'row') await runImgOp(imageRowFlow);
-      else if (k === 'tosec') { flushSave(); await atlasImageToSection(it.sec, it.imgId, it.cap); renderSlide(); }
-      else if (k === 'meta') {
-        flushSave();
-        // con una sola immagine il nome della tavola è il titolo della scheda (e la didascalia lo segue)
-        await runImgOp(async sec => {
+      // v5.09: il menu si apre con il visore chiuso (prima, chiudendo il menu sparivano anche le tavole)
+      await runImgOp(async (sec, id) => {
+        const rowInfo = typeof imgRowInfo === 'function' ? imgRowInfo(sec.md || '', id) : null;
+        const k = await actionSheet('Altro su questa immagine', [
+          { key: 'ink', label: `✏️ ${imgInkOf(sec)[id] ? 'Modifica le scritte' : 'Scrivi sull’immagine'} (frecce, forme, testo)` },
+          { key: 'move', label: '↕ Sposta (su, giù, in un’altra scheda) o elimina' },
+          { key: 'size', label: '↔ Dimensione e posizione nella scheda' },
+          ...(atlasImagesOf(sec).length > 1 ? [{ key: 'row', label: rowInfo && rowInfo.row.length > 1 ? '⇆ Affiancate: separa…' : '⇆ Affianca a un’altra immagine della scheda' }] : []),
+          { key: 'tosec', label: '📌 Metti in una sezione (sotto un paragrafo)' },
+          { key: 'meta', label: `✎ Nome, ${(cfg.groupLabel || 'regione').toLowerCase()} e tag della tavola` },
+          { key: 'ai', label: tavAiOf(sec, id) ? '✨ Rileggi con l’AI (nome, tag, strutture)' : '✨ Leggi con l’AI (nome, tag, strutture)' }
+        ]);
+        await new Promise(r => setTimeout(r, 30));
+        if (k === 'ink') return openImageInkEditor(sec, id);
+        if (k === 'move') return moveImageFlow(sec, id);
+        if (k === 'size') return imageSizeSheet(sec, id);
+        if (k === 'row') return imageRowFlow(sec, id);
+        if (k === 'tosec') { await atlasImageToSection(sec, id, it.cap); return true; }
+        if (k === 'ai') return tavAiReadOne(cfg, sec, id);
+        if (k === 'meta') {
+          // con una sola immagine il nome della tavola è il titolo della scheda (e la didascalia lo segue)
           const oldTitle = sec.title;
           const r = await specialSheet(cfg, sec);
           if (!r) return false;
           if (atlasImagesOf(sec).length === 1 && sec.title !== oldTitle) {
-            sec.md = String(sec.md).replace(IMG_MD_RE, (m, alt, id) => (imgAltParse(alt).cap.trim() === oldTitle.trim() || !imgAltParse(alt).cap.trim() || /^foto$/i.test(imgAltParse(alt).cap.trim()) ? imageMd(id, sec.title) : m));
+            sec.md = String(sec.md).replace(IMG_MD_RE, (m, alt, iid) => (imgAltParse(alt).cap.trim() === oldTitle.trim() || !imgAltParse(alt).cap.trim() || /^foto$/i.test(imgAltParse(alt).cap.trim()) ? imageMd(iid, sec.title) : m));
             await saveSection(sec);
           }
           return true;
-        });
-      }
+        }
+        return false;
+      });
     }
     else if (act === 'addphoto') {
       const added = await addPhotosToAtlasSec(it.sec);
@@ -2591,6 +2604,144 @@ async function atlasCaptureFlow(cfg, preset = {}) {
   return true;
 }
 
+/* ---------------------------------------------------------------------
+   v5.09: ✨ l’AI legge una tavola, solo quando lo chiedi
+   Propone nome, regione, apparato e tag, e scrive le strutture che vede
+   (anche le etichette stampate): così la ricerca trova la tavola anche
+   cercando una struttura che non è nel nome. Su una tavola mostra la
+   proposta da correggere; su tante insieme applica solo ciò che manca.
+   --------------------------------------------------------------------- */
+const tavGeneric = t => !String(t || '').trim() || /^(foto|immagine|tavola|img|screenshot)[\s_-]*\d*$/i.test(String(t).trim()) || /^\d+$/.test(String(t).trim());
+const tavAiOf = (s, id) => (s.sp && s.sp.aiRead && s.sp.aiRead[id]) || null;
+async function tavAiAsk(cfg, s, imgId) {
+  const im = imageById(imgId);
+  if (!im || !im.blob) throw new Error('L’immagine non è ancora su questo dispositivo: aspetta la sincronizzazione');
+  const nb = specialNb(cfg.kind);
+  const others = nb ? secsOf(nb.id) : [];
+  const regions = [...new Set(others.map(x => (x.sp?.group || '').trim()).filter(Boolean))].slice(0, 60);
+  const tags = [...new Set(others.flatMap(x => tagsOf(x)))].slice(0, 80);
+  const system = [
+    `Sei un docente di ${cfg.kind === 'anat' ? 'anatomia umana' : 'semeiotica e diagnostica per immagini'} e aiuti una studentessa di medicina a schedare le tavole del suo atlante.`,
+    'Guarda l’immagine e rispondi SOLO con JSON valido, in italiano, senza altro testo:',
+    `{"nome": "il nome breve e specifico di ciò che mostra la tavola, con la vista o la sezione se si capisce (es. Diencefalo, sezione mediana)", "regione": "${cfg.groupLabel.toLowerCase()}, breve", "apparato": "una di queste chiavi: ${Object.keys(cfg.types).join(', ')}", "tag": ["da 2 a 5 tag brevi in minuscolo"], "strutture": ["le strutture indicate o ben riconoscibili, una per voce, prima di tutto le etichette scritte sulla tavola, trascritte fedelmente"], "descrizione": "una o due frasi su cosa mostra"}`,
+    regions.length ? `Se va bene, usa una di queste ${cfg.groupLabel.toLowerCase()} già usate: ${regions.join('; ')}.` : '',
+    tags.length ? `Se vanno bene, riusa questi tag già usati: ${tags.join(', ')}.` : '',
+    'Non inventare: se una parte non si legge, lasciala fuori.'
+  ].filter(Boolean).join('\n');
+  const data = await blobToB64(im.blob);
+  const r = await AI.generate({ system, text: `Nome attuale: ${s.title}`, images: [{ mime: im.blob.type || im.mime || 'image/webp', data }], maxTokens: 4000 });
+  const m = String(r.text || '').match(/\{[\s\S]*\}/);
+  let j = {};
+  try { j = JSON.parse(m ? m[0] : '{}'); } catch { throw new Error('L’AI non ha risposto nel formato giusto: riprova'); }
+  return {
+    nome: String(j.nome || '').replace(/[\[\]\n]/g, ' ').trim().slice(0, 100),
+    regione: String(j.regione || '').trim().slice(0, 60),
+    apparato: cfg.types[j.apparato] ? j.apparato : '',
+    tag: (Array.isArray(j.tag) ? j.tag : []).map(normTag).filter(Boolean).slice(0, 6),
+    strutture: (Array.isArray(j.strutture) ? j.strutture : []).map(x => String(x).replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 80),
+    descrizione: String(j.descrizione || '').trim().slice(0, 400)
+  };
+}
+// applica la lettura: con `pick` scegli tu cosa, senza applica solo ciò che manca
+async function tavAiApply(cfg, s, imgId, j, pick = null) {
+  const imgs = atlasImagesOf(s);
+  const k = imgs.findIndex(x => x.id === imgId);
+  const cur = imgs[k] || { cap: '' };
+  const curName = imgs.length > 1 ? cur.cap : s.title;
+  const p = pick || {
+    nome: tavGeneric(curName) ? j.nome : '',
+    regione: (s.sp?.group || '').trim() ? '' : j.regione,
+    apparato: s.sp?.type ? '' : j.apparato,
+    tag: j.tag
+  };
+  s.sp = { ...(s.sp || {}) };
+  if (p.nome) {
+    if (imgs.length > 1) s.md = String(s.md).replace(new RegExp(`!\\[[^\\]\\n]*\\]\\(img:${imgId}\\)`), imageMd(imgId, p.nome));
+    else {
+      const old = s.title;
+      s.title = p.nome;
+      s.md = String(s.md).replace(IMG_MD_RE, (m0, alt, id) => (id === imgId && (tavGeneric(imgAltParse(alt).cap) || imgAltParse(alt).cap.trim() === old.trim()) ? imageMd(id, p.nome) : m0));
+    }
+  }
+  if (p.regione) s.sp.group = p.regione;
+  if (p.apparato) s.sp.type = p.apparato;
+  if (p.tag && p.tag.length) s.tags = [...new Set([...tagsOf(s), ...p.tag])];
+  s.sp.aiRead = { ...(s.sp.aiRead || {}), [imgId]: { structs: j.strutture, desc: j.descrizione, t: Date.now() } };
+  await saveSection(s);
+}
+async function tavAiReadOne(cfg, s, imgId) {
+  if (!AI.ready()) { toast('Serve la chiave di Gemini o di Claude in Impostazioni → Intelligenza artificiale'); return false; }
+  const wait = toast('✨ L’AI sta leggendo la tavola…');
+  let j;
+  try { j = await tavAiAsk(cfg, s, imgId); }
+  catch (err) { toast(err.message || 'La lettura non è riuscita: riprova', 'err'); return false; }
+  finally { if (wait && wait.remove) wait.remove(); }
+  const imgs = atlasImagesOf(s);
+  const curName = imgs.length > 1 ? (imgs.find(x => x.id === imgId) || {}).cap : s.title;
+  const nb = specialNb(cfg.kind);
+  const groups = [...new Set((nb ? secsOf(nb.id) : []).map(x => (x.sp?.group || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'it'));
+  return new Promise(resolve => {
+    const { el, close } = openSheet(`
+      <h2>✨ Proposta dell’AI</h2>
+      <p class="hint">Correggi quello che vuoi: si salva solo con Salva.${j.descrizione ? `<br>${esc(j.descrizione)}` : ''}</p>
+      <label class="field"><span>Nome della tavola${tavGeneric(curName) ? '' : ` (ora: ${esc(curName)})`}</span><input class="input" id="taN" value="${esc(tavGeneric(curName) ? j.nome : curName)}" placeholder="${esc(j.nome)}"></label>
+      ${!tavGeneric(curName) && j.nome && j.nome !== curName ? `<button type="button" class="btn sm ghost" data-ta="usename">Usa “${esc(j.nome)}”</button>` : ''}
+      <div class="grid2">
+        <label class="field"><span>${esc(cfg.groupLabel)}</span><input class="input" id="taR" list="taRs" value="${esc((s.sp?.group || '').trim() || j.regione)}"><datalist id="taRs">${groups.map(g => `<option value="${esc(g)}">`).join('')}</datalist></label>
+        <label class="field"><span>${esc(cfg.typeLabel)}</span><select class="input" id="taA">${Object.entries(cfg.types).map(([k2, l]) => `<option value="${k2}" ${(s.sp?.type || j.apparato) === k2 ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      </div>
+      <label class="field"><span>Tag, separati da virgole</span><input class="input" id="taT" value="${esc([...new Set([...tagsOf(s), ...j.tag])].join(', '))}"></label>
+      <label class="field"><span>Strutture che vede (servono per la ricerca), una per riga</span><textarea class="input" id="taS" rows="7">${esc(j.strutture.join('\n'))}</textarea></label>
+      <div class="modal-actions"><button class="btn ghost" type="button" data-ta="no">Annulla</button><button class="btn primary" type="button" data-ta="ok">Salva</button></div>`, { label: 'Proposta dell’AI', onClose: v => resolve(!!v) });
+    el.addEventListener('click', async e => {
+      const a = e.target.closest('[data-ta]')?.dataset.ta;
+      if (a === 'usename') { $('#taN', el).value = j.nome; return; }
+      if (a === 'no') { close(false); return; }
+      if (a !== 'ok') return;
+      const nome = $('#taN', el).value.replace(/[\[\]\n]/g, ' ').trim();
+      j.strutture = $('#taS', el).value.split('\n').map(x => x.trim()).filter(Boolean);
+      const tg = parseTags($('#taT', el).value);
+      s.tags = tg;
+      await tavAiApply(cfg, s, imgId, j, { nome: nome && nome !== curName ? nome : '', regione: $('#taR', el).value.trim(), apparato: $('#taA', el).value, tag: [] });
+      toast('Tavola aggiornata');
+      close(true);
+    });
+  });
+}
+// tante insieme: solo quelle che chiedi, una alla volta, applicando solo ciò che manca
+async function tavAiReadMany(cfg, tavs) {
+  if (!AI.ready()) { toast('Serve la chiave di Gemini o di Claude in Impostazioni → Intelligenza artificiale'); return 0; }
+  const todo = tavs.filter(t => !tavAiOf(t.sec, t.id));
+  if (!todo.length) { toast('Le tavole qui sono già state lette tutte'); return 0; }
+  const ok = await modal({
+    title: `✨ Leggere ${todo.length} ${todo.length === 1 ? 'tavola' : 'tavole'}?`,
+    text: `L’AI legge le tavole mostrate ora (con i filtri attivi) che non ha ancora letto. Aggiunge i tag e le strutture per la ricerca; mette nome, ${cfg.groupLabel.toLowerCase()} e apparato solo dove mancano o il nome è generico (es. “Tavola 3”). Ogni tavola è una richiesta all’AI: con tante tavole la quota gratuita può finire, e puoi fermarti quando vuoi.`,
+    confirm: 'Leggi'
+  });
+  if (!ok) return 0;
+  let done = 0, stop = false, fail = 0;
+  const bar = document.createElement('div');
+  bar.className = 'toast at-ai-bar';
+  bar.innerHTML = '<span class="at-ai-t"></span> <button type="button" class="btn sm ghost">Ferma</button>';
+  ($('#toasts') || document.body).append(bar);
+  bar.querySelector('button').onclick = () => { stop = true; bar.querySelector('.at-ai-t').textContent = 'Mi fermo dopo questa…'; };
+  for (const t of todo) {
+    if (stop) break;
+    bar.querySelector('.at-ai-t').textContent = `✨ Leggo ${done + fail + 1} di ${todo.length}: ${tavName(t.sec, t.cap, t.k, t.n)}`;
+    try {
+      const j = await tavAiAsk(cfg, t.sec, t.id);
+      await tavAiApply(cfg, t.sec, t.id, j);
+      done++;
+    } catch (err) {
+      fail++;
+      if (/quota|429|limite|RESOURCE_EXHAUSTED/i.test(err.message || '')) { toast('Quota dell’AI finita per ora: riprendi più tardi, le tavole già lette restano', 'err'); break; }
+    }
+  }
+  bar.remove();
+  toast(`${done} ${done === 1 ? 'tavola letta' : 'tavole lette'}${fail ? `, ${fail} non riuscite` : ''}${stop ? ' (fermato)' : ''}`);
+  return done;
+}
+
 function viewAtlasArchive(kind) {
   const cfg = SPECIALS[kind];
   const nb = specialNb(kind);
@@ -2615,6 +2766,7 @@ function viewAtlasArchive(kind) {
       <div class="inline semei-tools">
         <input type="search" class="input search" id="spQ" placeholder="Cerca una struttura, una regione, un tag" aria-label="Cerca" value="${esc(st.q)}">
         <button class="btn" type="button" data-act="sp-browse" id="spBrowse" title="Sfoglia a schermo intero le tavole qui sotto">▶ Sfoglia</button>
+        <button class="btn ghost" type="button" data-act="at-ai" title="L’AI legge le tavole mostrate che non ha ancora letto: tag, strutture e, dove mancano, nome e regione">✨ Leggi con l’AI</button>
       </div>
       <div class="tag-cloud sp-groups" id="spGroups" aria-label="Filtra per ${esc(cfg.groupLabel.toLowerCase())}"></div>
       <div class="tag-cloud" aria-label="Filtra per ${esc(cfg.typeLabel)}">${Object.entries(cfg.types).filter(([k]) => all.some(s => s.sp?.type === k)).map(([k, l]) => `<button type="button" class="tag ${st.type === k ? 'on' : ''}" data-spt="${k}" aria-pressed="${st.type === k}">${l}</button>`).join('')}</div>
@@ -2645,7 +2797,8 @@ function viewAtlasArchive(kind) {
   const matches = (t, toks) => {
     if (!toks.length) return true;
     const s = t.sec;
-    const hay = foldAccents(`${tavName(s, t.cap, t.k, t.n)} ${t.cap} ${s.title} ${s.sp?.group || ''} ${cfg.types[s.sp?.type] || ''} ${tagsOf(s).join(' ')} ${ImgNotes.of(t.id).map(x => x.t).join(' ')}`);
+    const ai = tavAiOf(s, t.id);
+    const hay = foldAccents(`${tavName(s, t.cap, t.k, t.n)} ${t.cap} ${s.title} ${s.sp?.group || ''} ${cfg.types[s.sp?.type] || ''} ${tagsOf(s).join(' ')} ${ImgNotes.of(t.id).map(x => x.t).join(' ')} ${ai ? `${(ai.structs || []).join(' ')} ${ai.desc || ''}` : ''}`);
     return toks.every(x => hay.includes(x));
   };
   const filtered = (ignoreGroup = false) => {
@@ -2688,7 +2841,7 @@ function viewAtlasArchive(kind) {
       return `<div class="anat-card has-img" data-tav="${idx}" tabindex="0" role="button" aria-label="${esc(name)}: apri nel visore">
         <div class="anat-thumb">
           <img class="nb-img" data-img="${t.id}" alt="">
-          <span class="at-badges">${used ? `<span class="anat-badge" title="Usata in ${used} ${used === 1 ? 'sezione' : 'sezioni'}">🔗 ${used}</span>` : ''}${lbl ? '<span class="anat-badge" title="Ha le etichette da ripassare">🏷</span>' : ''}</span>
+          <span class="at-badges">${used ? `<span class="anat-badge" title="Usata in ${used} ${used === 1 ? 'sezione' : 'sezioni'}">🔗 ${used}</span>` : ''}${lbl ? '<span class="anat-badge" title="Ha le etichette da ripassare">🏷</span>' : ''}${tavAiOf(t.sec, t.id) ? '<span class="anat-badge" title="Letta dall’AI: si trova anche cercando le sue strutture">✨</span>' : ''}</span>
         </div>
         <span class="anat-t">${esc(name)}</span>${sub ? `<span class="anat-s">${esc(sub)}</span>` : ''}
       </div>`;
@@ -2705,6 +2858,10 @@ function viewAtlasArchive(kind) {
   $('#spGroups')?.addEventListener('click', e => { const g = e.target.closest('[data-spg]'); if (!g) return; st.group = st.group === g.dataset.spg ? '' : g.dataset.spg; draw(); });
   on('[data-adens]', 'click', e => { const d = e.currentTarget.dataset.adens; S().atlasDensity = d; Settings.save(); $$('[data-adens]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.adens === d))); draw(); });
   on('[data-act="sp-browse"]', 'click', () => open(0));
+  on('[data-act="at-ai"]', 'click', async () => {
+    const list = filtered();
+    if (await tavAiReadMany(cfg, list)) route();
+  });
 }
 
 // 🎯 Ripassa: riconoscere, etichette, sfogliare senza nomi

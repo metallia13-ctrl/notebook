@@ -8003,3 +8003,8 @@ html.ptr-here, html.ptr-here body { overscroll-behavior-y: contain; }
 .av-used-l { opacity: 0.8; }
 .av-used-a { color: #e9f0fa; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16); border-radius: 999px; padding: 3px 10px; text-decoration: none; font: inherit; cursor: pointer; }
 .av-used-add { border-style: dashed; }
+
+/* v5.09: lettura delle tavole con l’AI */
+.at-structs { columns: 2 180px; margin: 8px 0 12px; padding-left: 18px; }
+.at-structs li { break-inside: avoid; margin: 2px 0; }
+.at-ai-bar { display: flex; align-items: center; gap: 10px; }

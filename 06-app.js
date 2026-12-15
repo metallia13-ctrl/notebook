@@ -1786,6 +1786,12 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.09", title: "Atlante: lettura con l’AI, solo quando la chiedi", html: `      <ul>
+        <li><strong>✨ Leggi con l’AI</strong> in ⋯ Altro nel visore: l’AI guarda la tavola e propone nome, regione, apparato e tag, e scrive le strutture che vede (prima di tutto le etichette stampate). Correggi e salvi tu.</li>
+        <li>Le strutture lette servono alla ricerca: cercando “nucleo tegmentale” trovi la tavola anche se il suo nome è “Diencefalo”. Nel visore le vedi con ✨ N strutture; sulle tavole lette c’è ✨.</li>
+        <li><strong>✨ Leggi con l’AI</strong> nella pagina Tavole legge in una volta le tavole mostrate (con i filtri, per esempio una sola regione) che non ha ancora letto. Mette nome, regione e apparato solo dove mancano o il nome è generico (“Tavola 3”), aggiunge tag e strutture. Puoi fermarla quando vuoi.</li>
+        <li>Corretto: nel visore, aprire ⋯ Altro e poi chiuderlo faceva sparire il visore.</li>
+      </ul>` },
   { v: "5.08", title: "L’Atlante diventa un archivio di tavole", html: `      <ul>
         <li><strong>Una tavola = un’immagine</strong>, raggruppate per regione (con quante ce ne sono). Cerchi per struttura, regione, tag, didascalia e anche nelle definizioni. Viste: Grandi, Piccole, Elenco. Le schede senza immagini restano in fondo.</li>
         <li><strong>📷 Scatta</strong>: una o più foto di fila, ognuna ritagliata e con il suo nome; alla fine scegli regione e apparato e diventano tavole. <strong>＋ Carica</strong> per prenderne tante dalla galleria: ora non prepara più i titoli da compilare.</li>
