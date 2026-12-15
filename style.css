@@ -7,6 +7,8 @@
    ===================================================================== */
 
 :root {
+  /* v5.13: la versione di questo file (l’app controlla che tutti i file siano della stessa) */
+  --nb-css-ver: '5.13';
   --ui-font: "Bricolage Grotesque", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono-font: ui-monospace, "Cascadia Code", Consolas, monospace;
   --r-sm: 8px;
@@ -8043,3 +8045,106 @@ body.pl-on .lite-end.sticky, body:has(.tts-bar:not([hidden])) .lite-end.sticky {
 .br-end { padding: 18px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
 .br-end h2 { margin-top: 0; }
 @media print { .lite-row, .lite-end { display: none !important; } }
+
+/* v5.13: avviso dei file non aggiornati */
+.upd-bar.warn { border-color: var(--warn); border-radius: var(--r-lg); max-width: min(640px, calc(100vw - 16px)); font-weight: 500; line-height: 1.35; padding: 8px 10px 8px 14px; }
+
+/* v5.13: 2 minuti attivi */
+.act .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.act-timer { font: 700 1.3rem/1 var(--mono-font); padding: 8px 12px; border: 1.5px solid var(--line); border-radius: var(--r-md); }
+.act-timer.over { border-color: var(--warn); color: var(--warn); }
+.act-card { padding: 18px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); min-height: 22vh; }
+.act-q { font-size: 1.12rem; }
+.act-blank { display: inline-block; min-width: 4.5em; padding: 0 8px; border-bottom: 2px solid var(--accent); color: var(--muted); text-align: center; font-size: .9em; }
+.act-acts { display: flex; }
+.act-acts .btn { flex: 1; }
+
+/* v5.13: domani e i prossimi giorni */
+.rv-next { margin: 0 0 14px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.rv-next summary { cursor: pointer; }
+.rv-heavy { color: var(--warn); font-weight: 650; }
+.rv-days { list-style: none; margin: 10px 0 6px; padding: 0; display: grid; gap: 5px; }
+.rv-days li { display: grid; grid-template-columns: 4.6em 1fr; gap: 2px 10px; align-items: center; font-size: .88rem; }
+.rv-d { color: var(--muted); }
+.rv-bar { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.rv-bar i { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+.rv-w { grid-column: 2; color: var(--muted); font-size: .8rem; }
+
+/* v5.13: scioltezza all’orale */
+.fl-bar { position: fixed; z-index: 75; left: 50%; transform: translateX(-50%); bottom: calc(92px + env(safe-area-inset-bottom, 0px)); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; max-width: calc(100vw - 16px); padding: 8px 12px; border: 1.5px solid var(--danger); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow); }
+@media (min-width: 900px) { .fl-bar { bottom: 20px; } }
+.fl-lv { width: 70px; height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.fl-lv i { display: block; height: 100%; width: 0; background: var(--good); transition: width .2s; }
+.fl-s { color: var(--muted); min-width: 9em; }
+.fl-score { display: flex; align-items: baseline; gap: 8px; margin: 4px 0 10px; }
+.fl-score b { font-size: 2.4rem; line-height: 1; }
+.fl-score.top b { color: var(--good); } .fl-score.ok b { color: var(--accent); } .fl-score.ko b { color: var(--warn); }
+.fl-score span { color: var(--muted); }
+.fl-items { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 8px; }
+.fl-items li { display: grid; grid-template-columns: 14px 1fr; gap: 8px; align-items: start; }
+.fl-items small { display: block; color: var(--muted); }
+.fl-dot { width: 10px; height: 10px; margin-top: 6px; border-radius: 50%; background: var(--muted); }
+.lv-ok .fl-dot { background: var(--good); } .lv-mid .fl-dot { background: var(--warn); } .lv-bad .fl-dot { background: var(--danger); }
+.fl-line { position: relative; height: 22px; margin: 6px 0 4px; border-radius: 6px; background: var(--surface-2); overflow: hidden; cursor: pointer; }
+.fl-line span { position: absolute; top: 0; bottom: 0; }
+.fl-sp { background: color-mix(in srgb, var(--good) 70%, transparent); }
+.fl-gap { background: color-mix(in srgb, var(--danger) 55%, transparent); }
+.fl-wait { background: color-mix(in srgb, var(--muted) 35%, transparent); }
+.fl-head { width: 2px; background: var(--text); }
+.fl-legend { font-size: .78rem; color: var(--muted); margin: 0 0 8px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.fl-k { display: inline-block; width: 12px; height: 8px; border-radius: 2px; }
+.fl-k.sp { background: var(--good); } .fl-k.gap { background: var(--danger); } .fl-k.wait { background: var(--muted); }
+.fl-audio { width: 100%; margin: 4px 0 8px; }
+.fl-fill { background: color-mix(in srgb, var(--warn) 40%, transparent); border-radius: 3px; padding: 0 2px; }
+.fl-practice { padding: 16px; border: 1.5px solid color-mix(in srgb, var(--accent) 40%, var(--line)); border-radius: var(--r-lg); background: var(--surface); margin-bottom: 16px; }
+.fl-topic-k { margin: 0; color: var(--muted); font-size: .88rem; }
+.fl-topic { margin: 4px 0 12px; font-size: 1.25rem; font-weight: 650; }
+.fl-chart { display: flex; align-items: flex-end; gap: 4px; height: 90px; padding: 6px; border: 1px solid var(--line); border-radius: var(--r-md); }
+.fl-col { flex: 1; min-width: 6px; border-radius: 3px 3px 0 0; background: var(--accent); }
+.fl-col.top { background: var(--good); } .fl-col.ko { background: var(--warn); }
+.fl-avg { list-style: none; padding: 0; margin: 12px 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
+.fl-avg li { padding: 10px; border: 1px solid var(--line); border-radius: var(--r-md); }
+.fl-avg b { display: block; font-size: 1.3rem; }
+.fl-avg span { color: var(--muted); font-size: .82rem; }
+
+/* v5.13: ricerca avanzata nel PDF */
+.pdf-findbar { position: absolute; z-index: 8; top: 8px; right: 12px; display: flex; align-items: center; gap: 4px; max-width: calc(100% - 24px); padding: 5px 6px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--surface) 96%, transparent); box-shadow: var(--shadow); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+.pdf-findbar[hidden] { display: none; }
+.pdf-findbar .input { width: 15em; min-width: 6em; flex: 1 1 auto; padding: 6px 10px; }
+.pf-count { font-size: .82rem; color: var(--muted); white-space: nowrap; min-width: 4.5em; text-align: center; }
+@media (max-width: 599px) { .pdf-findbar { left: 6px; right: 6px; max-width: none; } .pdf-findbar .input { width: auto; } }
+.pf-form { display: flex; gap: 6px; }
+.pf-form .input { flex: 1; min-width: 0; }
+.pf-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 8px 0; font-size: .88rem; }
+.pf-opts .seg { flex-wrap: wrap; }
+.pf-sel { display: inline-flex; align-items: center; gap: 6px; }
+.pf-sel .input { padding: 4px 8px; width: auto; }
+.pf-range .input { width: 5em; padding: 4px 6px; }
+.pf-help { font-size: .86rem; margin: 4px 0 8px; }
+.pf-help summary { cursor: pointer; color: var(--accent); }
+.pf-help ul { margin: 6px 0 0; padding-left: 1.2em; display: grid; gap: 3px; }
+.pf-hist { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 8px; }
+.pf-legend { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; }
+.pf-pg { margin: 6px 0 10px; }
+.pf-ph { display: flex; justify-content: space-between; align-items: baseline; width: 100%; padding: 4px 6px; border: 0; border-bottom: 1px solid var(--line); background: none; color: inherit; cursor: pointer; text-align: left; }
+.pf-ph small { color: var(--muted); }
+.pf-pdf { margin: 14px 0 4px; font-size: .95rem; }
+.pf-pdf small { color: var(--muted); font-weight: 400; }
+.pf-more { margin: 2px 0 0 4px; }
+.pdf-pitem.cur { outline: 2px solid var(--accent); outline-offset: -2px; }
+mark.hit.hg0, .textLayer mark.pdf-term.hg0 { background: rgba(255, 205, 0, 0.5); }
+mark.hit.hg1, .textLayer mark.pdf-term.hg1 { background: rgba(0, 190, 255, 0.42); }
+mark.hit.hg2, .textLayer mark.pdf-term.hg2 { background: rgba(255, 90, 170, 0.42); }
+mark.hit.hg3, .textLayer mark.pdf-term.hg3 { background: rgba(60, 210, 110, 0.45); }
+mark.hit.hg4, .textLayer mark.pdf-term.hg4 { background: rgba(255, 140, 40, 0.45); }
+mark.hit { color: inherit; border-radius: 2px; padding: 0 1px; }
+.textLayer mark.pdf-term { color: transparent; padding: 0; margin: 0; border-radius: 2px; }
+.textLayer mark.pdf-term.cur { background: rgba(255, 110, 0, 0.7); box-shadow: 0 0 0 2px rgba(255, 110, 0, 0.95); }
+/* due pagine affiancate */
+.pdf-pages.two { display: grid; grid-template-columns: repeat(2, max-content); justify-content: center; align-items: start; gap: 14px; }
+/* filtro delle note */
+.pn-filter { margin: 8px 0; display: grid; gap: 6px; }
+.pn-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.pn-chips .rt-dot.on { outline: 2px solid var(--text); outline-offset: 2px; }
+.pdf-hist-btn span { font-size: .8rem; }
+@media (max-width: 599px) { .pf-count { min-width: 0; font-size: .75rem; } .pf-cp { display: none; } .pdf-findbar .btn.sm { padding-left: 7px; padding-right: 7px; } }

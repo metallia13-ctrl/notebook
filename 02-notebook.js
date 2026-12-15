@@ -1,4 +1,5 @@
 'use strict';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.13';
 /* StudyHub Notebook — 02-notebook.js
    Notebook e sezioni: elenchi, modalità di studio (Cloze, Leggi, Orale, Pagina bianca, Domande, Mappe, Video, Audio, Modifica), importazione, scrittura a mano, etichette.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -3089,6 +3090,7 @@ function modeBlank(sec, body, { oral = false } = {}) {
         <button class="mic-btn" type="button" data-act="mic" aria-pressed="false">${MIC_SVG}<span class="mic-label">Inizia a parlare</span></button>
         <p class="oral-live" aria-live="polite"></p>
       </div>` : '<div class="callout"><p>Questo browser non trascrive la voce. Usa Chrome, oppure il microfono della tastiera del telefono nel riquadro qui sotto.</p></div>') : ''}
+    ${oral && typeof Fluency !== 'undefined' ? '<div class="inline fl-oral"><button type="button" class="btn sm" data-act="flu" title="Registra la spiegazione e misura la scioltezza: partenza, pause lunghe, tempo di parola (con Gemini anche intercalari e velocità, e la trascrizione)">🎙 Misura la scioltezza</button></div>' : ''}
     ${oral ? outlinePanelHtml(sec) : ''}
     ${headings.length ? `
       <details class="outline">
@@ -3110,6 +3112,8 @@ function modeBlank(sec, body, { oral = false } = {}) {
   if (diffOn) $$('[data-lane]', body).forEach(b => b.addEventListener('click', () => { setSectionLane(sec.id, b.dataset.lane); modeBlank(sec, body, { oral }); }));
   const ta = $('#recall', body);
   if (oral) bindOutlinePanel(body, sec);
+  // v5.13: scioltezza; con Gemini la trascrizione può finire nel riquadro, per il confronto
+  $('[data-act="flu"]', body)?.addEventListener('click', () => Fluency.start({ key: `sec:${sec.id}`, title: sec.title, onText: t => { ta.value = (ta.value.trim() ? `${ta.value.trim()}\n` : '') + t; ta.dispatchEvent(new Event('input', { bubbles: true })); } }));
   // segni a semaforo sugli appunti del confronto, come nel Cloze
   let rl = null;
   let aiSug = null;

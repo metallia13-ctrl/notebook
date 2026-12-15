@@ -1,4 +1,5 @@
 'use strict';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['03-flashcard.js'] = '5.13';
 /* StudyHub Notebook — 03-flashcard.js
    Flashcard e ripasso: algoritmo di Anki, viste delle flashcard, ripasso, calendario, simulazione e modalità esame.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -50,6 +51,20 @@ function viewReview(onlyExam = false) {
         ${ex ? '' : '<button class="btn ghost" data-act="exam-new">Modalità esame</button>'}
       </div>
     </header>
+    ${(() => {
+      // v5.13: domani e i prossimi giorni, per vedere in anticipo i giorni pieni
+      const fc = Load.forecast(7);
+      const tm = fc[0];
+      const what = x => [x.s ? `${x.s} ${x.s === 1 ? 'sezione' : 'sezioni'}` : '', x.c ? `${x.c} flashcard` : ''].filter(Boolean).join(' e ') || 'niente';
+      const max = Math.max(1, ...fc.map(x => x.score));
+      const wd = d => new Date(`${d}T12:00:00`).toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric' });
+      return `<details class="rv-next">
+        <summary><b>Domani:</b> ${what(tm)}${Load.heavy(tm.d) ? ' · <span class="rv-heavy">più pieno del solito</span>' : ''}</summary>
+        <ul class="rv-days">${fc.map(x => `<li><span class="rv-d">${esc(wd(x.d))}</span><span class="rv-bar"><i style="width:${Math.round((x.score / max) * 100)}%"></i></span><span class="rv-w">${what(x)}</span></li>`).join('')}</ul>
+        <p class="hint">I ripassi vanno da soli nel giorno più libero vicino a quello previsto. ${Load.heavy(tm.d) ? '' : 'Se un giorno è troppo pieno, qui compare “Alleggerisci”.'}</p>
+        ${Load.heavy(tm.d) ? '<button type="button" class="btn sm" data-act="lighten" title="Sposta di qualche giorno le cose con l’intervallo più lungo">Alleggerisci domani</button>' : ''}
+      </details>`;
+    })()}
     ${examBannerHtml(onlyExam ? 'review-exam' : 'review')}
     ${cardsNow ? `
       <div class="callout">
@@ -74,6 +89,13 @@ function viewReview(onlyExam = false) {
   `);
   bindExamBanner();
   on('[data-review]', 'click', () => { state.fromReview = true; });
+  on('[data-act="lighten"]', 'click', async e => {
+    e.currentTarget.disabled = true;
+    const moved = await Load.lighten(addDays(todayStr(), 1));
+    const n = moved.secs.length + moved.cards.length;
+    toast(n ? `Domani più leggero: ${[moved.secs.length ? `${moved.secs.length} ${moved.secs.length === 1 ? 'sezione' : 'sezioni'}` : '', moved.cards.length ? `${moved.cards.length} flashcard` : ''].filter(Boolean).join(' e ')} nei giorni dopo` : 'Non c’era niente da spostare senza allontanarsi troppo dal giorno giusto', '', n ? { label: 'Annulla', fn: async () => { await Load.undo(moved); route(); } } : null);
+    route();
+  });
   on('[data-act="lite-start"]', 'click', () => {
     state.fromReview = true;
     state.liteSession = true;
@@ -179,7 +201,8 @@ function scheduleCard(prev, grade, now = Date.now(), preview = false) {
   } else {
     const delay = s.due ? Math.max(0, dayDiff(localDateStr(new Date(s.due)), localDateStr(new Date(now)))) : 0;
     const ivl = Math.max(1, s.interval);
-    const fz = v => (preview ? v : fuzzIvl(v));
+    // v5.13: invece del caso, il giorno più libero nell’intervallo di tolleranza (come il “load balancer” di Anki)
+    const fz = v => (preview ? v : typeof Load !== 'undefined' ? Load.card(Math.round(v)) : fuzzIvl(v));
     if (grade === 'again') {
       s.lapses += 1;
       s.ease = Math.max(ANKI.minEase, s.ease - 0.2);

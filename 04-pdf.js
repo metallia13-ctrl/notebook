@@ -1,4 +1,5 @@
 'use strict';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['04-pdf.js'] = '5.13';
 /* StudyHub Notebook — 04-pdf.js
    Lettore e libreria dei PDF.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -231,6 +232,185 @@ const inkPath = pts => {
   return `${d}L${l[0]} ${l[1]}`;
 };
 
+/* =====================================================================
+   v5.13: ricerca avanzata nei PDF (come nei lettori PDF completi)
+   - più parole insieme: tutte sulla stessa pagina, oppure una qualsiasi
+   - "frase esatta" tra virgolette, -parola per escludere, cuor* per l’inizio di parola,
+     vago | glossofaringeo (oppure vago OR glossofaringeo) per l’una o l’altra
+   - parola intera, maiuscole/minuscole, parole vicine (entro N parole)
+   - accenti ignorati e parole spezzate a capo col trattino ricomposte
+   Ogni gruppo di parole ha il suo colore, nei risultati e sulle pagine.
+   ===================================================================== */
+const PdfFind = {
+  foldCh(c, cs) {
+    let f = c.normalize('NFD').replace(/[̀-ͯ]/g, '');
+    if (f.length !== 1) f = c;
+    if (!cs) { const l = f.toLowerCase(); if (l.length === 1) f = l; }
+    return f;
+  },
+  // testo normalizzato + per ogni carattere la sua posizione nel testo originale
+  norm(text, cs = false) {
+    const t = String(text || '');
+    let s = '';
+    const map = [];
+    for (let i = 0; i < t.length; i++) {
+      const c = t[i];
+      // “tem-⏎porale” → “temporale” (solo se dopo l’a capo la parola continua in minuscolo)
+      if ((c === '-' || c === '­') && i > 0 && /\p{L}/u.test(t[i - 1])) {
+        let j = i + 1;
+        while (j < t.length && (t[j] === ' ' || t[j] === '\t')) j++;
+        if (t[j] === '\n') {
+          j++;
+          while (j < t.length && /\s/.test(t[j])) j++;
+          if (j < t.length && /\p{Ll}/u.test(t[j])) { i = j - 1; continue; }
+        }
+        if (c === '­') continue;
+      }
+      if (/\s/.test(c)) { if (!s || s.endsWith(' ')) continue; s += ' '; map.push(i); continue; }
+      s += this.foldCh(c, cs);
+      map.push(i);
+    }
+    map.push(t.length);
+    return { s, map };
+  },
+  // dalla riga scritta ai gruppi di termini
+  parse(raw, { mode = 'all', whole = false, cs = false, near = 0 } = {}) {
+    const q = String(raw || '').trim();
+    const groups = [], excl = [];
+    if (!q) return null;
+    if (mode === 'phrase') {
+      const t = q.replace(/^"|"$/g, '').trim();
+      if (t.length >= 1) groups.push([t]);
+    } else {
+      const toks = [];
+      for (const m of q.matchAll(/(-?)"([^"]+)"|(\S+)/g)) {
+        if (m[2] !== undefined) toks.push({ neg: !!m[1], t: m[2].trim(), phrase: true });
+        else toks.push({ neg: false, t: m[3], phrase: false });
+      }
+      let joinNext = false;
+      for (const tk of toks) {
+        if (!tk.phrase && (tk.t === 'OR' || tk.t === '|' || tk.t.toLowerCase() === 'oppure')) { joinNext = groups.length > 0; continue; }
+        let neg = tk.neg, t = tk.t;
+        if (!tk.phrase && t.length > 1 && t[0] === '-') { neg = true; t = t.slice(1); }
+        const alts = (tk.phrase ? [t] : t.split('|')).map(x => x.trim()).filter(Boolean);
+        if (!alts.length) continue;
+        if (neg) { excl.push(...alts); continue; }
+        if (joinNext && groups.length) groups[groups.length - 1].push(...alts); else groups.push(alts);
+        joinNext = false;
+      }
+    }
+    if (!groups.length) return null;
+    const mk = t => this.termRe(t, { whole, cs });
+    return { raw: q, mode, whole, cs, near: +near || 0, groups: groups.map(a => ({ alts: a, res: a.map(mk).filter(Boolean) })).filter(g => g.res.length), excl: excl.map(mk).filter(Boolean), label: groups.map(a => a.join(' | ')) };
+  },
+  termRe(t, { whole = false, cs = false } = {}) {
+    const src = this.norm(t, cs).s.trim();
+    if (!src || !/[\p{L}\p{N}]/u.test(src)) return null;
+    const body = [...src].map(ch => (ch === '*' ? '[\\p{L}\\p{N}]*' : ch === '?' ? '[\\p{L}\\p{N}]' : ch === ' ' ? ' ?' : ch.replace(/[.+^${}()|[\]\\\/-]/g, '\\$&'))).join('');
+    const wild = /[*?]/.test(src);
+    try { return new RegExp(`${whole || wild ? '(?<![\\p{L}\\p{N}])' : ''}${body}${whole ? '(?![\\p{L}\\p{N}])' : ''}`, 'gu'); } catch { return null; }
+  },
+  // i risultati in un testo: [{ s, e, g }] con le posizioni del testo originale
+  run(text, Q, normed = null) {
+    if (!Q) return [];
+    const { s, map } = normed || this.norm(text, Q.cs);
+    for (const re of Q.excl) { re.lastIndex = 0; if (re.test(s)) return []; }
+    let hits = [];
+    Q.groups.forEach((g, gi) => g.res.forEach(re => {
+      re.lastIndex = 0;
+      let m;
+      while ((m = re.exec(s))) {
+        if (!m[0].length) { re.lastIndex++; continue; }
+        hits.push({ ns: m.index, ne: m.index + m[0].length, g: gi });
+        if (hits.length > 4000) break;
+      }
+    }));
+    if (!hits.length) return [];
+    const need = Q.groups.length;
+    if (Q.mode !== 'any' && need > 1 && new Set(hits.map(h => h.g)).size < need) return [];
+    // parole vicine: tengo solo i risultati dentro una finestra di N parole che contiene tutti i gruppi
+    if (Q.near > 0 && Q.mode !== 'any' && need > 1) {
+      const wAt = new Int32Array(s.length + 1);
+      for (let i = 0, w = 0; i < s.length; i++) { wAt[i] = w; if (s[i] === ' ') w++; }
+      hits.forEach(h => { h.w = wAt[h.ns]; });
+      hits.sort((a, b) => a.w - b.w || a.ns - b.ns);
+      const keep = new Set();
+      const cnt = new Map();
+      let lo = 0;
+      for (let hi = 0; hi < hits.length; hi++) {
+        cnt.set(hits[hi].g, (cnt.get(hits[hi].g) || 0) + 1);
+        while (hits[hi].w - hits[lo].w > Q.near) { const g = hits[lo].g; cnt.set(g, cnt.get(g) - 1); if (!cnt.get(g)) cnt.delete(g); lo++; }
+        if (cnt.size === need) for (let k = lo; k <= hi; k++) keep.add(hits[k]);
+      }
+      hits = hits.filter(h => keep.has(h));
+      if (!hits.length) return [];
+    }
+    // in ordine, senza sovrapposizioni (vince il più lungo)
+    hits.sort((a, b) => a.ns - b.ns || (b.ne - b.ns) - (a.ne - a.ns));
+    const out = [];
+    for (const h of hits) { const last = out[out.length - 1]; if (last && h.ns < last.ne) continue; out.push(h); }
+    return out.map(h => ({ s: map[h.ns], e: map[h.ne - 1] + 1, g: h.g }));
+  },
+  // un pezzo di testo intorno a un risultato, con tutti i risultati vicini colorati
+  snippet(text, hits, k, len = 60) {
+    const t = String(text || '');
+    const h = hits[k];
+    const a = Math.max(0, h.s - len), b = Math.min(t.length, h.e + len);
+    let out = '', p = a;
+    hits.filter(x => x.s >= a && x.e <= b).forEach(x => {
+      out += esc(t.slice(p, x.s)) + `<mark class="hit hg${x.g % 5}">${esc(t.slice(x.s, x.e))}</mark>`;
+      p = x.e;
+    });
+    out += esc(t.slice(p, b));
+    return `${a ? '…' : ''}${out.replace(/\s+/g, ' ')}${b < t.length ? '…' : ''}`;
+  }
+};
+
+// i risultati sulla pagina: segno le parole trovate dentro il livello di testo (colore per gruppo);
+// restituisce il segno del risultato “corrente” (il k-esimo della pagina), per portarlo in vista
+function pdfMarkLayer(tl, Q, curK = -1) {
+  if (!tl) return null;
+  tl.querySelectorAll('mark.pdf-term').forEach(m => m.replaceWith(document.createTextNode(m.textContent)));
+  tl.querySelectorAll('span').forEach(sp => sp.normalize());
+  if (!Q) return null;
+  const parts = [];
+  let text = '';
+  tl.querySelectorAll('span, br').forEach(el => {
+    if (el.nodeName === 'BR') { text += '\n'; return; }
+    if (el.childNodes.length !== 1 || el.firstChild.nodeType !== 3) return;
+    const node = el.firstChild;
+    if (!node.nodeValue) return;
+    if (text && !/\s$/.test(text) && !/^\s/.test(node.nodeValue)) text += ' ';
+    parts.push({ node, start: text.length, end: text.length + node.nodeValue.length });
+    text += node.nodeValue;
+  });
+  const hits = PdfFind.run(text, Q);
+  if (!hits.length) return null;
+  const k = curK >= 0 ? Math.min(curK, hits.length - 1) : -1;
+  let curEl = null;
+  for (const pt of parts) {
+    const local = [];
+    hits.forEach((h, i) => { const a = Math.max(h.s, pt.start), b = Math.min(h.e, pt.end); if (a < b) local.push({ a: a - pt.start, b: b - pt.start, g: h.g, cur: i === k }); });
+    if (!local.length) continue;
+    const v = pt.node.nodeValue;
+    const frag = document.createDocumentFragment();
+    let p = 0;
+    local.forEach(x => {
+      if (x.a > p) frag.append(v.slice(p, x.a));
+      const m = document.createElement('mark');
+      m.className = `pdf-term hg${x.g % 5}${x.cur ? ' cur' : ''}`;
+      m.textContent = v.slice(x.a, x.b);
+      if (x.cur && !curEl) curEl = m;
+      frag.append(m);
+      p = x.b;
+    });
+    if (p < v.length) frag.append(v.slice(p));
+    pt.node.replaceWith(frag);
+  }
+  return curEl;
+}
+let pdfPendingFind = null;
+
 function viewPdf(id, pageParam, modeParam = '') {
   const meta = pdfById(id);
   if (!meta) return notFound('Questo PDF');
@@ -246,6 +426,8 @@ function viewPdf(id, pageParam, modeParam = '') {
         <a class="btn ghost sm pdf-back" href="${back}" aria-label="Torna alla sezione">‹</a>
         <div class="pdf-title"><b>${esc(meta.name)}</b><small>${esc(sec ? sec.title : nbById(meta.notebookId)?.name || '')}</small></div>
         <label class="pdf-pageno"><span class="sr-only">Pagina</span><input class="input" id="pdfPage" type="number" inputmode="numeric" min="1" max="${meta.pages}" value="1"><span>/ ${meta.pages}</span></label>
+        <button class="btn sm ghost pdf-hist-btn" type="button" data-pdf="hist-back" hidden title="Torna dov’eri prima del salto (Alt+←)">↩<span></span></button>
+        <button class="btn sm ghost pdf-find-btn" type="button" data-pdf="find" title="Cerca nel PDF (Ctrl+F)">🔍<span>Cerca</span></button>
         <button class="btn sm pdf-bm-btn" type="button" data-pdf="bookmark" aria-pressed="false" title="Segnalibro su questa pagina (B)">${ICON_BM}<span>Segnalibro</span></button>
         <a class="btn sm ghost pdf-split-btn" href="#/split" title="Apri di fianco una sezione o un altro PDF">⇆<span>Affianca</span></a>
         <button class="btn sm ghost pdf-drag-btn" type="button" data-pdf="drag" title="Apri subito il pannello Trascina per creare flashcard dai brani del PDF">🧲<span>Trascina${meta.drafts.length ? ` (${meta.drafts.length})` : ''}</span></button>
@@ -269,13 +451,22 @@ function viewPdf(id, pageParam, modeParam = '') {
         </span>
         ${EMBED ? '' : '<button type="button" class="btn sm ghost" data-pdf="pad" title="Blocco note a mano accanto al PDF">✎ Blocco note</button>'}
         <button type="button" class="btn sm ghost pdf-night-btn" data-pdf="night" aria-pressed="false" title="Pagine scure per leggere la sera">Notte</button>
+        ${typeof FullScreen !== 'undefined' && FullScreen.supported() && !EMBED ? '<button type="button" class="btn sm ghost" data-pdf="fs" title="Schermo intero, per leggere senza barre">⛶</button>' : ''}
         <button type="button" class="btn sm ghost pdf-listen-btn" data-pdf="listen" aria-pressed="false" title="Ascolta il PDF ad alta voce da questa pagina">🔊<span>Ascolta</span></button>
         <button type="button" class="btn sm ghost" data-pdf="more" title="Appunti dalle evidenziazioni, legenda dei colori, fogli per appunti, PDF annotato">Altro ▾</button>
         <button type="button" class="btn sm occ-quiz-btn" data-pdf="occ-quiz" aria-pressed="false" hidden>Ripassa le occlusioni</button>
         <button type="button" class="btn sm ghost" data-pdf="undo" title="Annulla l’ultima annotazione (Ctrl+Z)">Annulla</button>
       </div>
       <div class="pdf-main">
-        <div class="pdf-scroll" id="pdfScroll" tabindex="-1"><div class="pdf-pages" id="pdfPages"><p class="hint pdf-loading">Apro il PDF…</p></div></div>
+        <div class="pdf-findbar" id="pdfFindBar" hidden role="search">
+          <input class="input" id="pfBarQ" type="search" placeholder="Cerca nel PDF" aria-label="Cerca nel PDF" enterkeyhint="search">
+          <button type="button" class="btn sm ghost" data-pfb="prev" aria-label="Risultato precedente" title="Precedente (Maiusc+Invio)">▲</button>
+          <button type="button" class="btn sm ghost" data-pfb="next" aria-label="Risultato successivo" title="Successivo (Invio)">▼</button>
+          <span class="pf-count" aria-live="polite"></span>
+          <button type="button" class="btn sm ghost" data-pfb="opts" title="Opzioni (tutte le parole, frase esatta, parole vicine…) e tutti i risultati">⚙</button>
+          <button type="button" class="btn sm ghost" data-pfb="close" aria-label="Chiudi la ricerca">✕</button>
+        </div>
+        <div class="pdf-scroll" id="pdfScroll" tabindex="-1"><div class="pdf-pages${S().pdfTwo ? ' two' : ''}" id="pdfPages"><p class="hint pdf-loading">Apro il PDF…</p></div></div>
         <aside class="pdf-panel" id="pdfPanel" hidden aria-label="Pannello del PDF">
           <div class="pdf-tabs" role="tablist">
             ${panelTabs.map(([k, l]) => `<button type="button" role="tab" data-ptab="${k}">${l}</button>`).join('')}
@@ -297,7 +488,8 @@ function viewPdf(id, pageParam, modeParam = '') {
     occQuiz: false, occOpen: new Set(), shape: S().pdfShape || 'rect',
     tool: 'select', color: S().pdfColor || 'c', ink: S().pdfInk || '#1d4ed8', inkW: +(S().pdfInkW || 2),
     undo: [], rendered: new Map(), textCache: new Map(), hit: null, penSeen: false,
-    destroyed: false, tab: S().pdfPanel || '', searchToken: 0, outline: null, thumbIo: null
+    destroyed: false, tab: S().pdfPanel || '', searchToken: 0, outline: null, thumbIo: null,
+    find: null, findOpen: false, hist: { back: [], fwd: [] }, two: !!S().pdfTwo, nf: { type: '', color: '', q: '' }
   };
 
   // ---------- salvataggio
@@ -325,11 +517,15 @@ function viewPdf(id, pageParam, modeParam = '') {
   };
   app.addEventListener('pointerdown', markPen, true);
   app.addEventListener('pointermove', markPen, true);
+  // v5.13: con “Due pagine” ogni pagina ha metà della larghezza (solo su schermi larghi)
+  const twoNow = () => R.two && scroller.clientWidth >= 640;
   const fitScale = () => {
-    const avail = Math.max(200, scroller.clientWidth - (window.innerWidth < 600 ? 12 : 40));
+    const cols = twoNow() ? 2 : 1;
+    const avail = Math.max(200, (scroller.clientWidth - (window.innerWidth < 600 ? 12 : 40) - (cols - 1) * 14) / cols);
     return Math.min(avail / R.base.width, 2.2);
   };
   const applySizes = () => {
+    pagesEl.classList.toggle('two', twoNow());
     R.scale = fitScale() * R.zoom;
     $$('.pdf-page', pagesEl).forEach(el => {
       const sz = sizeOf(+el.dataset.p);
@@ -347,13 +543,43 @@ function viewPdf(id, pageParam, modeParam = '') {
       const mid = (lo + hi) >> 1;
       if (pageTop(els[mid]) <= y) { ans = mid; lo = mid + 1; } else hi = mid - 1;
     }
+    // v5.13: con due pagine affiancate la pagina “corrente” è quella di sinistra
+    while (ans > 0 && els[ans - 1] && pageTop(els[ans - 1]) === pageTop(els[ans])) ans--;
     // i fogli per appunti contano come la pagina che li precede
     return Math.max(1, Math.floor(+(els[ans] && els[ans].dataset.p)) || ans + 1);
   };
-  const goTo = (n, { flash = false, y = 0 } = {}) => {
+  // v5.13: “vista precedente”: prima di un salto (segnalibro, miniatura, risultato, numero di pagina) ricordo dov’ero
+  const posNow = () => { const el = pageEl(R.cur); return { n: R.cur, y: el ? Math.max(0, Math.min(1, (scroller.scrollTop + 8 - pageTop(el)) / Math.max(1, el.offsetHeight))) : 0 }; };
+  const paintHist = () => {
+    const b = $('[data-pdf="hist-back"]', app);
+    if (!b) return;
+    const last = R.hist.back[R.hist.back.length - 1];
+    b.hidden = !last;
+    if (last) { $('span', b).textContent = `p. ${isSheetPage(last.n) ? Math.floor(last.n) : last.n}`; b.title = `Torna a pagina ${last.n}, dov’eri prima del salto (Alt+←)`; }
+  };
+  const remember = () => {
+    if (!R.doc || !R.cur) return;
+    const p = posNow();
+    const last = R.hist.back[R.hist.back.length - 1];
+    if (last && last.n === p.n && Math.abs(last.y - p.y) < 0.05) return;
+    R.hist.back.push(p);
+    if (R.hist.back.length > 40) R.hist.back.shift();
+    R.hist.fwd = [];
+    paintHist();
+  };
+  const histGo = dir => {
+    const from = dir < 0 ? R.hist.back : R.hist.fwd, to = dir < 0 ? R.hist.fwd : R.hist.back;
+    const p = from.pop();
+    if (!p) return;
+    to.push(posNow());
+    goTo(p.n, { y: p.y || 0.0001, jump: false });
+    paintHist();
+  };
+  const goTo = (n, { flash = false, y = 0, jump = flash } = {}) => {
     if (!(isSheetPage(n) && pageEl(n))) n = Math.max(1, Math.min(meta.pages, Math.round(n) || 1));
     const el = pageEl(n);
     if (!el) return;
+    if (jump && R.cur && n !== R.cur) remember();
     // y: punto della pagina (da 0 in alto a 1 in fondo), per i segnalibri messi a metà pagina
     scroller.scrollTop = pageTop(el) + Math.max(0, Math.min(1, +y || 0)) * el.offsetHeight - (y ? 60 : 8);
     if (flash) { el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
@@ -400,8 +626,8 @@ function viewPdf(id, pageParam, modeParam = '') {
     el.append(tl);
     el.classList.add('ready');
     drawAnnots(n);
-    applyHit(n);
     R.rendered.set(n, true);
+    applyHit(n);
     if (n === R.cur && typeof ocrHint === 'function') ocrHint();
   };
   const releasePage = n => {
@@ -1758,8 +1984,19 @@ function viewPdf(id, pageParam, modeParam = '') {
       } catch { toast('Questa voce non porta a una pagina'); }
     };
   }
+  // v5.13: il filtro delle note, come il pannello dei commenti: per tipo, per colore, per testo
+  const NOTE_TYPES = [['hl', 'Evidenziate'], ['ul', 'Sottolineate'], ['st', 'Barrate'], ['note', 'Note'], ['text', 'Testi'], ['shape', 'Forme'], ['occ', 'Occlusioni']];
+  const noteMatch = a => (!R.nf.type || a.type === R.nf.type) && (!R.nf.color || (a.color || 'y') === R.nf.color) && (!R.nf.q || foldAccents(`${a.text || ''} ${a.note || ''} ${a.t || ''}`).includes(foldAccents(R.nf.q)));
   function drawNotes() {
-    const list = [...meta.annots].filter(a => a.type !== 'ink').sort((a, b) => a.page - b.page || (a.rects?.[0]?.[1] ?? a.y ?? 0) - (b.rects?.[0]?.[1] ?? b.y ?? 0));
+    const all = [...meta.annots].filter(a => a.type !== 'ink');
+    const types = NOTE_TYPES.filter(([k]) => all.some(a => a.type === k));
+    const colors = PDF_COLORS.map(c => c[0]).filter(k => all.some(a => ['hl', 'ul', 'st'].includes(a.type) && (a.color || 'y') === k));
+    const filt = all.length > 3 ? `<div class="pn-filter">
+        <input type="search" class="input" data-nf="q" placeholder="Cerca nelle note e nel testo evidenziato" value="${esc(R.nf.q)}">
+        <div class="pn-chips">${types.length > 1 ? `<button type="button" class="sf-chip ${R.nf.type ? '' : 'on'}" data-nft="">Tutte</button>${types.map(([k, l]) => `<button type="button" class="sf-chip ${R.nf.type === k ? 'on' : ''}" data-nft="${k}">${l}</button>`).join('')}` : ''}
+        ${colors.length > 1 ? colors.map(k => `<button type="button" class="rt-dot pdf-hl-dot ${R.nf.color === k ? 'on' : ''}" data-nfc="${k}" style="--dot:${pdfCol(k)}" title="${esc(pdfColLabel(k))}" aria-label="Solo ${esc(pdfColLabel(k))}"></button>`).join('') : ''}</div>
+      </div>` : '';
+    const list = all.filter(noteMatch).sort((a, b) => a.page - b.page || (a.rects?.[0]?.[1] ?? a.y ?? 0) - (b.rects?.[0]?.[1] ?? b.y ?? 0));
     const inks = meta.annots.filter(a => a.type === 'ink').length;
     const used = PDF_COLORS.map(c => c[0]).filter(k => meta.annots.some(a => ['hl', 'ul'].includes(a.type) && (a.color || 'y') === k));
     const head = `
@@ -1768,7 +2005,8 @@ function viewPdf(id, pageParam, modeParam = '') {
         <div class="pdf-legend-mini">${used.length ? used.map(k => `<span class="pdf-legend-chip"><span class="rt-dot pdf-hl-dot" style="--dot:${pdfCol(k)}" aria-hidden="true"></span>${esc(pdfColLabel(k))}</span>`).join('') : ''}
           <button class="btn sm ghost" type="button" data-pn2="legend">${Object.keys(pdfLegend()).length ? 'Modifica la legenda' : 'Dai un significato ai colori'}</button></div>
       </div>`;
-    panelBody.innerHTML = list.length || inks ? `${head}
+    panelBody.innerHTML = list.length || inks || filt ? `${head}${filt}
+      ${!list.length && filt ? '<p class="hint">Nessuna nota con questo filtro.</p>' : ''}
       <ul class="pdf-plist">${list.map(a => `
         <li><button type="button" class="pdf-pitem note-item" data-go="${a.page}" data-annid="${a.id}">
           <span class="pdf-swatch ${a.type}" style="--dot:${a.type === 'note' ? 'var(--accent)' : a.type === 'occ' ? '#f5cf86' : pdfCol(a.color, a.type === 'ul' ? 2 : 1)}"></span>
@@ -1777,16 +2015,12 @@ function viewPdf(id, pageParam, modeParam = '') {
       ${inks ? `<p class="hint">${inks} ${inks === 1 ? 'tratto' : 'tratti'} a penna.</p>` : ''}`
       : `${head}<p class="hint">Le evidenziazioni, le sottolineature e le note compaiono qui, in ordine di pagina. Con “Crea appunti dalle evidenziazioni” diventano una sezione, divise per colore.</p>`;
   }
-  let searchQ = '';
-  let searchRes = [];
-  function drawSearch() {
-    panelBody.innerHTML = `
-      <form class="pdf-search" id="pdfSearchForm"><input type="search" class="input" id="pdfQ" placeholder="Cerca nel PDF" value="${esc(searchQ)}" aria-label="Cerca nel PDF"></form>
-      <p class="hint" id="pdfSearchInfo">${searchRes.length ? `${searchRes.length}${searchRes.length >= 300 ? '+' : ''} risultati` : searchQ ? 'Nessun risultato.' : 'Cerca una parola in tutte le pagine.'}</p>
-      <ul class="pdf-plist" id="pdfSearchList">${searchRes.map((r, i) => `<li><button type="button" class="pdf-pitem" data-sr="${i}"><span class="pdf-pitem-t">${r.html}</span><span class="pdf-pitem-p">p. ${r.n}</span></button></li>`).join('')}</ul>`;
-    $('#pdfSearchForm', panelBody).addEventListener('submit', e => { e.preventDefault(); runSearch($('#pdfQ', panelBody).value); });
-    if (!searchQ) setTimeout(() => $('#pdfQ', panelBody)?.focus(), 30);
-  }
+  // ---------- v5.13: ricerca avanzata (pannello Cerca + barra di ricerca in alto)
+  const findOpts = () => ({ mode: 'all', whole: false, cs: false, near: 0, scope: 'doc', ...(S().pdfFindOpts || {}) });
+  const setFindOpt = (k, v) => { S().pdfFindOpts = { ...findOpts(), [k]: v }; Settings.save(); };
+  let searchRaw = '';
+  const findHist = () => (Array.isArray(S().pdfFindHist) ? S().pdfFindHist : []);
+  const histAdd = q => { S().pdfFindHist = [q, ...findHist().filter(x => x !== q)].slice(0, 8); Settings.save(); };
   const pageText = async n => {
     if (R.textCache.has(n)) return R.textCache.get(n);
     const p = await R.doc.getPage(n);
@@ -1795,45 +2029,221 @@ function viewPdf(id, pageParam, modeParam = '') {
     R.textCache.set(n, t);
     return t;
   };
-  async function runSearch(q) {
-    searchQ = q.trim();
-    searchRes = [];
-    const f = foldAccents(searchQ);
-    const token = ++R.searchToken;
-    if (f.length < 2) { drawSearch(); return; }
-    drawSearch();
-    const info = () => $('#pdfSearchInfo', panelBody);
-    for (let n = 1; n <= meta.pages; n++) {
-      if (token !== R.searchToken || R.destroyed) return;
-      let t;
-      try { t = await pageText(n); } catch { continue; }
-      const ft = foldAccents(t);
-      let i = ft.indexOf(f);
-      while (i >= 0 && searchRes.length < 300) {
-        const a = Math.max(0, i - 50);
-        const b = Math.min(t.length, i + f.length + 60);
-        searchRes.push({ n, html: `${a ? '…' : ''}${esc(t.slice(a, i))}<mark class="hit">${esc(t.slice(i, i + f.length))}</mark>${esc(t.slice(i + f.length, b))}…` });
-        i = ft.indexOf(f, i + f.length);
-      }
-      if (n % 15 === 0 && info()) info().textContent = `Cerco… pagina ${n} di ${meta.pages}`;
-      if (searchRes.length >= 300) break;
-    }
-    if (token === R.searchToken && R.tab === 'search' && !panel.hidden) drawSearch();
-  }
-  const applyHit = n => {
-    if (!R.hit || R.hit.n !== n) return;
-    const el = pageEl(n);
-    const f = foldAccents(R.hit.q);
-    const spans = $$('.textLayer span', el).filter(s => foldAccents(s.textContent).includes(f));
-    spans.forEach(s => s.classList.add('pdf-hit'));
-    if (spans[0]) {
-      const r = spans[0].getBoundingClientRect();
-      const sr = scroller.getBoundingClientRect();
-      scroller.scrollTop += r.top - sr.top - scroller.clientHeight * 0.3;
-    }
-    R.hit = null;
+  // il testo già indicizzato di questo PDF (più veloce), se c’è
+  const idxText = async () => {
+    if (R.idxText !== undefined) return R.idxText;
+    try { R.idxText = (await DB.run('pdftext', 'readonly', tx => tx.objectStore('pdftext').get(meta.id)))?.pages || null; } catch { R.idxText = null; }
+    if (R.idxText && R.idxText.length !== meta.pages) R.idxText = null;
+    return R.idxText;
   };
-
+  // da che pagina a che pagina, secondo “Dove”
+  const scopeRange = o => {
+    if (o.scope === 'range') { const a = Math.max(1, Math.min(meta.pages, +o.from || 1)); return [a, Math.max(a, Math.min(meta.pages, +o.to || meta.pages))]; }
+    if (o.scope === 'chap') {
+      const bms = [...meta.bookmarks].map(b => Math.floor(b.page)).filter(n => n >= 1).sort((x, y) => x - y);
+      const a = bms.filter(n => n <= R.cur).pop() || 1;
+      const next = bms.find(n => n > a);
+      return [a, next ? next - 1 : meta.pages];
+    }
+    return [1, meta.pages];
+  };
+  const hitAt = idx => {
+    const F = R.find;
+    if (!F) return null;
+    let k = idx;
+    for (const pg of F.pages) { if (k < pg.hits.length) return { n: pg.n, k }; k -= pg.hits.length; }
+    return null;
+  };
+  const idxOf = (n, k) => { let i = 0; for (const pg of R.find.pages) { if (pg.n === n) return i + Math.min(k, pg.hits.length - 1); i += pg.hits.length; } return 0; };
+  const curKOn = n => { const F = R.find; if (!F || F.idx < 0) return -1; const h = hitAt(F.idx); return h && h.n === n ? h.k : -1; };
+  const markPage = n => {
+    const el = pageEl(n);
+    const tl = el && el.classList.contains('ready') && el.querySelector('.textLayer');
+    if (!tl) return null;
+    const F = R.find;
+    return pdfMarkLayer(tl, F && F.total ? F.Q : null, curKOn(n));
+  };
+  const markAll = () => { [...R.rendered.keys()].forEach(n => markPage(n)); };
+  const scrollToMark = m => {
+    const r = m.getBoundingClientRect(), sr = scroller.getBoundingClientRect();
+    scroller.scrollTop += r.top - sr.top - scroller.clientHeight * 0.3;
+    if (r.left < sr.left || r.right > sr.right) scroller.scrollLeft += r.left - sr.left - scroller.clientWidth * 0.3;
+  };
+  // porta in vista il risultato numero idx (fra tutti quelli del PDF)
+  const showHit = idx => {
+    const F = R.find;
+    if (!F || !F.total) return;
+    F.idx = ((idx % F.total) + F.total) % F.total;
+    const h = hitAt(F.idx);
+    paintFindBar();
+    if (!panel.hidden && R.tab === 'search') $$('[data-pfh]', panelBody).forEach(b => b.classList.toggle('cur', b.dataset.pfh === `${h.n}:${h.k}`));
+    const el = pageEl(h.n);
+    if (h.n !== R.cur) remember();
+    if (el && el.classList.contains('ready') && el.dataset.scale === R.scale.toFixed(4)) {
+      [...R.rendered.keys()].forEach(n => { if (n !== h.n) markPage(n); });
+      const m = markPage(h.n);
+      if (m) scrollToMark(m); else goTo(h.n);
+      F.pending = false;
+    } else {
+      F.pending = true;
+      goTo(h.n);
+    }
+  };
+  // chiamata quando una pagina è disegnata: segni della ricerca (e il risultato corrente in vista)
+  const applyHit = n => {
+    const F = R.find;
+    if (!F || !F.total) return;
+    const m = markPage(n);
+    const h = F.idx >= 0 ? hitAt(F.idx) : null;
+    if (F.pending && h && h.n === n) { F.pending = false; if (m) scrollToMark(m); }
+  };
+  const clearFind = () => {
+    R.searchToken++;
+    R.find = null;
+    $$('mark.pdf-term', pagesEl).forEach(m => m.replaceWith(document.createTextNode(m.textContent)));
+    $$('.textLayer span', pagesEl).forEach(sp => sp.normalize());
+    paintFindBar();
+  };
+  const runFind = async (raw, { jump = null, fromBar = false, opts: forced = null } = {}) => {
+    const o = forced || findOpts();
+    searchRaw = String(raw || '').trim();
+    const Q = PdfFind.parse(searchRaw, o);
+    const token = ++R.searchToken;
+    $$('mark.pdf-term', pagesEl).forEach(m => m.replaceWith(document.createTextNode(m.textContent)));
+    if (!Q) { R.find = null; paintFindBar(); if (!panel.hidden && R.tab === 'search') drawSearch(); return; }
+    histAdd(searchRaw);
+    const F = R.find = { Q, o, pages: [], total: 0, idx: -1, busy: true, others: [], unindexed: 0, prog: 'Cerco…' };
+    paintFindBar();
+    if (!panel.hidden && R.tab === 'search') drawSearch();
+    const [a, b] = o.scope === 'all' ? [1, meta.pages] : scopeRange(o);
+    const idx = await idxText();
+    for (let n = a; n <= b; n++) {
+      if (token !== R.searchToken || R.destroyed) return;
+      let t = R.textCache.get(n);
+      if (t === undefined && idx) t = idx[n - 1];
+      if (t === undefined) { try { t = await pageText(n); } catch { continue; } }
+      const hits = PdfFind.run(t, Q);
+      if (hits.length) { F.pages.push({ n, hits, text: t }); F.total += hits.length; }
+      if (n % 25 === 0) { F.prog = `Cerco… pagina ${n} di ${b}`; paintFindBar(); paintInfo(); await new Promise(r => setTimeout(r, 0)); }
+      if (F.total >= 3000) { F.capped = true; break; }
+    }
+    // “Tutti i PDF”: gli altri dal loro testo indicizzato
+    if (o.scope === 'all') {
+      try { await loadPdfTextKeys(); await loadPdfText(); } catch { /* niente */ }
+      for (const pm of state.pdfs) {
+        if (pm.id === meta.id) continue;
+        if (token !== R.searchToken || R.destroyed) return;
+        const pages = pdfText.get(pm.id);
+        if (!pages) { if (localPdfIds.has(pm.id)) F.unindexed++; continue; }
+        const res = [];
+        let tot = 0;
+        pages.forEach((t, i) => { const hits = PdfFind.run(t, Q); if (hits.length) { res.push({ n: i + 1, hits, text: t }); tot += hits.length; } });
+        if (res.length) F.others.push({ pm, pages: res, total: tot });
+      }
+    }
+    if (token !== R.searchToken) return;
+    F.busy = false;
+    F.prog = '';
+    if (F.total) {
+      if (jump) F.idx = idxOf(jump.n, jump.k || 0);
+      else if (fromBar) { const pg = F.pages.find(x => x.n >= R.cur); F.idx = pg ? F.pages.slice(0, F.pages.indexOf(pg)).reduce((s2, x) => s2 + x.hits.length, 0) : 0; }
+    }
+    if (!panel.hidden && R.tab === 'search') drawSearch();
+    markAll();
+    paintFindBar();
+    if (F.total && F.idx >= 0) showHit(F.idx);
+    else if (jump) goTo(jump.n);
+  };
+  // la barra in alto, come nei lettori PDF: parola, ▲ ▼, “3 di 25”
+  const findBar = $('#pdfFindBar', app);
+  const paintFindBar = () => {
+    findBar.hidden = !R.findOpen;
+    if (!R.findOpen) return;
+    const inp = $('#pfBarQ', findBar);
+    if (document.activeElement !== inp) inp.value = searchRaw;
+    const F = R.find;
+    const h = F && F.idx >= 0 ? hitAt(F.idx) : null;
+    $('.pf-count', findBar).innerHTML = !F ? '' : F.busy ? esc(F.prog) : F.total ? `${h ? F.idx + 1 : '–'}/${F.total}${F.capped ? '+' : ''}${h ? `<span class="pf-cp"> · p. ${h.n}</span>` : ''}` : 'Nessuno';
+    $$('[data-pfb="prev"], [data-pfb="next"]', findBar).forEach(b => { b.disabled = !(F && F.total); });
+  };
+  const openFind = () => {
+    R.findOpen = true;
+    paintFindBar();
+    const inp = $('#pfBarQ', findBar);
+    setTimeout(() => { inp.focus(); inp.select(); }, 20);
+  };
+  const closeFind = () => { R.findOpen = false; clearFind(); paintFindBar(); if (!panel.hidden && R.tab === 'search') drawSearch(); };
+  findBar.addEventListener('click', e => {
+    const b = e.target.closest('[data-pfb]');
+    if (!b) return;
+    const k = b.dataset.pfb;
+    if (k === 'next' && R.find?.total) showHit(R.find.idx + 1);
+    else if (k === 'prev' && R.find?.total) showHit(R.find.idx < 0 ? R.find.total - 1 : R.find.idx - 1);
+    else if (k === 'opts') openPanel('search');
+    else if (k === 'close') closeFind();
+  });
+  $('#pfBarQ', findBar).addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.preventDefault(); closeFind(); return; }
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const v = e.target.value.trim();
+    if (v !== searchRaw || !R.find) runFind(v, { fromBar: true });
+    else if (R.find.total) showHit(e.shiftKey ? R.find.idx - 1 : R.find.idx + 1);
+  });
+  const MODES_F = [['all', 'Tutte le parole', 'Le pagine che hanno tutte le parole (anche lontane)'], ['any', 'Una qualsiasi', 'Le pagine con almeno una delle parole'], ['phrase', 'Frase esatta', 'Le parole in quest’ordine, una dopo l’altra']];
+  const paintInfo = () => {
+    const el = $('#pdfSearchInfo', panelBody);
+    if (!el) return;
+    const F = R.find;
+    el.innerHTML = !F ? (searchRaw ? 'Scrivi almeno una parola.' : 'Cerca una o più parole in tutte le pagine.')
+      : F.busy ? esc(F.prog)
+      : `${F.total ? `<b>${F.total}${F.capped ? '+' : ''}</b> ${F.total === 1 ? 'risultato' : 'risultati'} in <b>${F.pages.length}</b> ${F.pages.length === 1 ? 'pagina' : 'pagine'}` : 'Nessun risultato in questo PDF'}${F.o.scope === 'all' ? ` · in altri PDF: ${F.others.reduce((a, x) => a + x.total, 0)}` : ''}
+         ${F.Q.groups.length > 1 || F.Q.groups[0].alts.length > 1 ? `<span class="pf-legend">${F.Q.groups.map((g, i) => `<mark class="hit hg${i % 5}">${esc(g.alts.join(' | '))}</mark>`).join(' ')}</span>` : ''}`;
+  };
+  function drawSearch() {
+    const o = findOpts();
+    const F = R.find;
+    const pageBlock = (pg, keyOf, max = 3) => `
+      <div class="pf-pg">
+        <button type="button" class="pf-ph" ${keyOf(pg.n, 0)}><b>p. ${pg.n}</b><small>${pg.hits.length} ${pg.hits.length === 1 ? 'risultato' : 'risultati'}</small></button>
+        <ul class="pdf-plist">${pg.hits.slice(0, max).map((h, k) => `<li><button type="button" class="pdf-pitem" ${keyOf(pg.n, k)}><span class="pdf-pitem-t">${PdfFind.snippet(pg.text, pg.hits, k)}</span></button></li>`).join('')}</ul>
+        ${pg.hits.length > max ? `<button type="button" class="btn sm ghost pf-more" ${keyOf(pg.n, max)}>+ altri ${pg.hits.length - max} su questa pagina</button>` : ''}
+      </div>`;
+    const here = F ? F.pages.slice(0, 300).map(pg => pageBlock(pg, (n, k) => `data-pfh="${n}:${k}"`)).join('') : '';
+    const others = F && F.o.scope === 'all' ? F.others.map(x => `
+      <h4 class="pf-pdf">📄 ${esc(x.pm.name)} <small>${x.total} in ${x.pages.length} ${x.pages.length === 1 ? 'pagina' : 'pagine'}</small></h4>
+      ${x.pages.slice(0, 40).map(pg => pageBlock(pg, (n, k) => `data-pfo-pdf="${x.pm.id}" data-pfo-n="${n}" data-pfo-k="${k}"`, 2)).join('')}`).join('') : '';
+    panelBody.innerHTML = `
+      <form class="pdf-search pf-form" id="pdfSearchForm">
+        <input type="search" class="input" id="pdfQ" placeholder="Una o più parole, &quot;frase&quot;, -escludi, cuor*" value="${esc(searchRaw)}" aria-label="Cerca nel PDF" enterkeyhint="search">
+        <button class="btn sm primary" type="submit">Cerca</button>
+      </form>
+      <div class="pf-opts">
+        <span class="seg sm" role="group" aria-label="Come cercare">${MODES_F.map(([k, l, t]) => `<button type="button" data-pfm="${k}" aria-pressed="${o.mode === k}" title="${esc(t)}">${l}</button>`).join('')}</span>
+        <label class="check"><input type="checkbox" data-pfo="whole" ${o.whole ? 'checked' : ''}><span>Parola intera</span></label>
+        <label class="check"><input type="checkbox" data-pfo="cs" ${o.cs ? 'checked' : ''}><span>Maiuscole e minuscole</span></label>
+        <label class="pf-sel"><span>Vicine</span><select class="input" data-pfo="near" ${o.mode === 'all' ? '' : 'disabled'}>${[[0, 'ovunque nella pagina'], [5, 'entro 5 parole'], [10, 'entro 10 parole'], [30, 'entro 30 parole']].map(([v, l]) => `<option value="${v}" ${+o.near === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="pf-sel"><span>Dove</span><select class="input" data-pfo="scope">${[['doc', 'Tutto il PDF'], ['chap', 'Questo capitolo (dai segnalibri)'], ['range', 'Da pagina… a pagina…'], ['all', 'Tutti i PDF']].map(([v, l]) => `<option value="${v}" ${o.scope === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <span class="pf-range" ${o.scope === 'range' ? '' : 'hidden'}>da <input class="input" type="number" min="1" max="${meta.pages}" data-pfo="from" value="${+o.from || 1}"> a <input class="input" type="number" min="1" max="${meta.pages}" data-pfo="to" value="${+o.to || meta.pages}"></span>
+      </div>
+      <details class="pf-help"><summary>Come scrivere la ricerca</summary>
+        <ul>
+          <li><b>vago glossofaringeo</b>: le pagine con tutte e due le parole (o una sola, con “Una qualsiasi”)</li>
+          <li><b>"nucleo ambiguo"</b>: la frase esatta, parola per parola</li>
+          <li><b>vago -cuore</b>: con vago, ma senza cuore</li>
+          <li><b>cardi*</b>: le parole che iniziano così (cardiaco, cardiopatia…); <b>?</b> sta per una lettera</li>
+          <li><b>vago | ipoglosso</b> (o <b>vago OR ipoglosso</b>): l’una o l’altra, insieme alle altre parole</li>
+          <li>Gli accenti non contano e le parole spezzate a capo col trattino si trovano lo stesso. Ogni parola ha il suo colore sulla pagina.</li>
+        </ul>
+      </details>
+      ${findHist().length ? `<div class="pf-hist">${findHist().map(q => `<button type="button" class="sf-chip" data-pfq="${esc(q)}">${esc(q)}</button>`).join('')}</div>` : ''}
+      <p class="hint" id="pdfSearchInfo"></p>
+      ${F && F.unindexed ? `<p class="hint">${F.unindexed} ${F.unindexed === 1 ? 'PDF non è ancora indicizzato' : 'PDF non sono ancora indicizzati'}. <button type="button" class="btn sm" data-pfx="index">Indicizza ora</button></p>` : ''}
+      <div class="pf-res" id="pdfSearchList">${here}${others}</div>`;
+    paintInfo();
+    $('#pdfSearchForm', panelBody).addEventListener('submit', e => { e.preventDefault(); runFind($('#pdfQ', panelBody).value); });
+    if (!searchRaw) setTimeout(() => $('#pdfQ', panelBody)?.focus(), 30);
+  }
   // v3.39: galleria delle figure del PDF, trovate pagina per pagina
   function drawFigs() {
     if (!R.figs) R.figs = { list: [], next: 1, busy: false, done: false };
@@ -2102,7 +2512,23 @@ function viewPdf(id, pageParam, modeParam = '') {
     const ai = $('[data-dai]', panelBody);
     if (ai && !ai.disabled) { ai.hidden = !missing; ai.textContent = `Proponi ${missing === 1 ? 'la domanda' : `le ${missing} domande`} con ${AI.name()}`; }
   };
+  panelBody.addEventListener('change', e => {
+    const c = e.target.closest('[data-pfo]');
+    if (!c) return;
+    const k = c.dataset.pfo;
+    setFindOpt(k, c.type === 'checkbox' ? c.checked : k === 'scope' ? c.value : +c.value || 0);
+    if (k === 'scope') { const r = $('.pf-range', panelBody); if (r) r.hidden = c.value !== 'range'; }
+    if (searchRaw && !(k === 'scope' && c.value === 'range')) runFind(searchRaw);
+  });
+  let nfTimer = 0;
   panelBody.addEventListener('input', e => {
+    const nq = e.target.closest('[data-nf="q"]');
+    if (nq) {
+      R.nf.q = nq.value;
+      clearTimeout(nfTimer);
+      nfTimer = setTimeout(() => { const pos = nq.selectionStart; drawNotes(); const n2 = $('[data-nf="q"]', panelBody); if (n2) { n2.focus(); try { n2.setSelectionRange(pos, pos); } catch { /* niente */ } } }, 250);
+      return;
+    }
     const t = e.target.closest('.drag-item textarea');
     if (!t) return;
     const x = meta.drafts.find(d => d.id === t.closest('.drag-item').dataset.d);
@@ -2115,16 +2541,30 @@ function viewPdf(id, pageParam, modeParam = '') {
       if (window.innerWidth < 900 && R.tab !== 'drag') closePanel();
       return;
     }
-    const srB = e.target.closest('[data-sr]');
-    if (srB) {
-      const r = searchRes[+srB.dataset.sr];
-      R.hit = { n: r.n, q: searchQ };
-      const el = pageEl(r.n);
-      goTo(r.n);
-      if (el && el.dataset.scale === R.scale.toFixed(4) && el.classList.contains('ready')) applyHit(r.n);
+    // v5.13: ricerca avanzata
+    const pfh = e.target.closest('[data-pfh]');
+    if (pfh && R.find) {
+      const [n, k] = pfh.dataset.pfh.split(':').map(Number);
       if (window.innerWidth < 900) closePanel();
+      showHit(idxOf(n, k));
       return;
     }
+    const pfo = e.target.closest('[data-pfo-pdf]');
+    if (pfo && R.find) {
+      pdfPendingFind = { id: pfo.dataset.pfoPdf, raw: searchRaw, opts: { ...R.find.o, scope: 'doc' }, n: +pfo.dataset.pfoN, k: +pfo.dataset.pfoK };
+      go(`#/pdf/${pfo.dataset.pfoPdf}/${pfo.dataset.pfoN}`);
+      return;
+    }
+    const nft = e.target.closest('[data-nft]');
+    if (nft) { R.nf.type = nft.dataset.nft; drawNotes(); return; }
+    const nfc = e.target.closest('[data-nfc]');
+    if (nfc) { R.nf.color = R.nf.color === nfc.dataset.nfc ? '' : nfc.dataset.nfc; drawNotes(); return; }
+    const pfm = e.target.closest('[data-pfm]');
+    if (pfm) { setFindOpt('mode', pfm.dataset.pfm); if (searchRaw) runFind(searchRaw); else drawSearch(); return; }
+    const pfq = e.target.closest('[data-pfq]');
+    if (pfq) { runFind(pfq.dataset.pfq); return; }
+    const pfx = e.target.closest('[data-pfx]');
+    if (pfx) { pfx.disabled = true; pfx.textContent = 'Indicizzo…'; PdfIndex.run(() => { if (searchRaw && !R.destroyed) runFind(searchRaw); }); return; }
     const pm = e.target.closest('[data-pm]');
     if (pm) { await addBookmark(R.cur, selForBm()); return; }
     const pn2 = e.target.closest('[data-pn2]');
@@ -2363,6 +2803,7 @@ function viewPdf(id, pageParam, modeParam = '') {
       { key: 'sheet-dots', label: `Foglio a puntini dopo pagina ${R.cur}` },
       { key: 'sheet-blank', label: `Foglio bianco dopo pagina ${R.cur}` },
       { key: 'export', label: 'Scarica il PDF con le annotazioni', disabled: !R.doc },
+      { key: 'two', label: R.two ? 'Una pagina alla volta' : 'Due pagine affiancate (schermo largo, tablet in orizzontale)' },
       { key: 'ocr', label: '🔤 Riconosci il testo delle pagine scansionate (OCR)…', disabled: !R.doc },
       { key: 'toc', label: '📑 Segnalibri dall’indice stampato…', disabled: !R.doc },
       ...(pdfOcrCount(meta.id) ? [{ key: 'ocr-drop', label: `Togli il testo riconosciuto (${pdfOcrCount(meta.id)} ${pdfOcrCount(meta.id) === 1 ? 'pagina' : 'pagine'})` }] : [])
@@ -2383,6 +2824,15 @@ function viewPdf(id, pageParam, modeParam = '') {
     else if (k === 'listen') toggleListen();
     else if (k.startsWith('sheet-')) addSheet(R.cur, k.slice(6));
     else if (k === 'export') exportNow();
+    else if (k === 'two') {
+      R.two = !R.two;
+      S().pdfTwo = R.two;
+      Settings.save();
+      const at = R.cur;
+      zoomTo(R.zoom);
+      goTo(at);
+      if (R.two && scroller.clientWidth < 640) toast('Due pagine affiancate: si vedono quando lo schermo è largo (tablet in orizzontale o computer)');
+    }
   };
   // ---------- v4.67: OCR delle pagine scansionate
   const OCR = { running: false, stop: false, done: 0, hintOff: false };
@@ -2633,6 +3083,9 @@ function viewPdf(id, pageParam, modeParam = '') {
     if (!p) return;
     const act = p.dataset.pdf;
     if (act === 'bookmark') addBookmark(R.cur, selForBm());
+    else if (act === 'find') { if (R.findOpen && document.activeElement === $('#pfBarQ', findBar)) closeFind(); else openFind(); }
+    else if (act === 'hist-back') histGo(-1);
+    else if (act === 'fs') FullScreen.toggle();
     else if (act === 'drag') { if (!panel.hidden && R.tab === 'drag') closePanel(); else openPanel('drag'); }
     else if (act === 'panel') { if (panel.hidden) openPanel(); else closePanel(); }
     else if (act === 'zoom+') zoomTo(R.zoom * 1.2);
@@ -2657,6 +3110,11 @@ function viewPdf(id, pageParam, modeParam = '') {
     if ($('#modalRoot').children.length) return;
     const typing = isTyping();
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); undo(); return; }
+    // v5.13: Ctrl+F cerca, F3 / Ctrl+G il risultato dopo (con Maiusc quello prima), Alt+← / Alt+→ la vista precedente e successiva
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); openFind(); return; }
+    if ((e.key === 'F3' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g')) && R.find?.total) { e.preventDefault(); showHit(e.shiftKey ? R.find.idx - 1 : R.find.idx + 1); return; }
+    if (e.altKey && !typing && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); histGo(e.key === 'ArrowLeft' ? -1 : 1); return; }
+    if (e.key === 'Escape' && R.findOpen && !typing) { closeFind(); return; }
     if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'b' || e.key === 'B') { e.preventDefault(); addBookmark(R.cur, selForBm()); }
     else if (e.key === 'Escape') { if (!menu.hidden) menu.hidden = true; else if (!panel.hidden) closePanel(); }
@@ -2735,10 +3193,14 @@ function viewPdf(id, pageParam, modeParam = '') {
       const start = +pageParam || meta.lastPage || 1;
       const refHint = PdfRefHint.take(meta.id);
       if (refHint) setTimeout(() => toast(`${pagesTxt(refHint.from, refHint.to)}: le pagine di “${refHint.title}”`), 400);
-      if (pdfPendingHit && pdfPendingHit.id === meta.id) { R.hit = { n: pdfPendingHit.n, q: pdfPendingHit.q }; pdfPendingHit = null; }
+      // v5.13: arrivi da una ricerca (in “Tutti i PDF” o in Cerca ovunque): stessa ricerca, sul risultato giusto
+      let pend = null;
+      if (pdfPendingFind && pdfPendingFind.id === meta.id) { pend = pdfPendingFind; pdfPendingFind = null; }
+      else if (pdfPendingHit && pdfPendingHit.id === meta.id) { pend = { raw: pdfPendingHit.q, n: pdfPendingHit.n, k: 0, opts: { mode: 'all', whole: false, cs: false, near: 0, scope: 'doc' } }; pdfPendingHit = null; }
       R.cur = 0;
       goTo(start);
       renderAround();
+      if (pend && pend.raw) { R.findOpen = true; runFind(pend.raw, { jump: { n: pend.n, k: pend.k || 0 }, opts: pend.opts }); }
       if (modeParam === 'occ' && meta.annots.some(a => a.type === 'occ')) setOccQuiz(true);
       if (!panel.hidden) drawPanel();
     } catch (err) {

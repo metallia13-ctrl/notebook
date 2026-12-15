@@ -1,4 +1,5 @@
 'use strict';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['05-clinica.js'] = '5.13';
 /* StudyHub Notebook — 05-clinica.js
    Materie cliniche: glossario e note cliniche, diagnosi differenziale, sezioni speciali (microbiologia, atlanti, farmacologia, diario), score, domande d’esame, semeiotica, laboratorio, casi clinici.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -6778,7 +6779,8 @@ const VoiceCapture = {
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
     const src = ctx.createMediaStreamSource(stream);
     const proc = ctx.createScriptProcessor(4096, 1, 1);
-    const st = { stream, ctx, src, proc, chunks: [], rate: ctx.sampleRate, first: 0, lastVoice: 0, pauses: 0, floor: 1, n: 0 };
+    // v5.13: flags = voce sì/no a ogni pezzetto di suono (per le pause e il tempo di parola della scioltezza)
+    const st = { stream, ctx, src, proc, chunks: [], rate: ctx.sampleRate, first: 0, lastVoice: 0, pauses: 0, floor: 1, n: 0, flags: [], chunkSec: 4096 / ctx.sampleRate };
     proc.onaudioprocess = e => {
       const d = e.inputBuffer.getChannelData(0);
       st.chunks.push(new Float32Array(d));
@@ -6787,9 +6789,11 @@ const VoiceCapture = {
       const rms = Math.sqrt(sum / d.length);
       st.n++;
       // il primo mezzo secondo dà il rumore di fondo; voce = ben sopra quel livello
-      if (st.n <= 5) st.floor = Math.min(st.floor, rms || 1);
-      const thr = Math.max(0.012, st.floor * 3);
+      // v5.13: un silenzio “perfetto” (zero, con la riduzione del rumore) non deve alzare la soglia al massimo
+      if (st.n <= 5 && rms > 0) st.floor = Math.min(st.floor, rms);
+      const thr = Math.max(0.012, (st.floor >= 1 ? 0.004 : st.floor) * 3);
       const now = Date.now();
+      st.flags.push(st.n > 3 && rms > thr ? 1 : 0);
       if (st.n > 3 && rms > thr) {
         if (!st.first) st.first = now;
         else if (st.lastVoice && now - st.lastVoice > 3000) st.pauses++;
@@ -6824,8 +6828,9 @@ const VoiceCapture = {
       for (let k = a; k < b; k++) sum += all[k];
       v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, sum / Math.max(1, b - a))) * 0x7fff, true);
     }
-    const data = await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.readAsDataURL(new Blob([buf], { type: 'audio/wav' })); });
-    return { data, seconds: len / 16000 };
+    const blob = new Blob([buf], { type: 'audio/wav' });
+    const data = await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.readAsDataURL(blob); });
+    return { data, seconds: len / 16000, blob, flags: st.flags, chunkSec: st.chunkSec };
   }
 };
 /* =====================================================================
@@ -7100,6 +7105,7 @@ function viewOutlineDrill(kind, id, scopeId) {
         <label class="check old-hide"><input type="checkbox" data-old-hide ${st.hideKw ? 'checked' : ''}><span>Nascondi le parole chiave</span></label>
         <span class="old-time" id="oldTime" aria-label="Tempo">0:00</span>
         ${o.sec ? '<button type="button" class="btn sm ghost" data-old-act="notes" title="Apri gli appunti accanto per controllare">⇆ Appunti accanto</button>' : ''}
+        ${typeof Fluency !== 'undefined' ? '<button type="button" class="btn sm" data-old-act="flu" title="Registra la risposta: partenza, pause lunghe, tempo di parola (e con Gemini intercalari e velocità)">🎙 Scioltezza</button>' : ''}
         ${st.src !== 'saved' ? '<button type="button" class="btn sm" data-old-act="save" title="Diventa la tua scaletta di questo argomento">Salva come mia</button>' : ''}
       </div>
       <article class="old-card" id="oldCard" tabindex="0" aria-live="polite">
@@ -7173,6 +7179,7 @@ function viewOutlineDrill(kind, id, scopeId) {
     else if (a === 'back') step(-1);
     else if (a === 'restart') { st.step = 0; st.peek = new Set(); st.t0 = Date.now(); rerender(); }
     else if (a === 'notes' && o.sec) Split.show({ kind: 'sec', id: o.sec.id });
+    else if (a === 'flu') Fluency.start({ key: `${kind}:${id}`, title: o.topic });
     else if (a === 'write') {
       if (!saved && ol) o.owner.outline = { open: ol.open || '', points: ol.points.slice(), t: Date.now() };
       const wasDraft = !saved && ol;
@@ -7959,6 +7966,8 @@ function vivaRender() {
         c.left = left;
         if (!c.follow) s.items.push(c); else (c.parent.followups = c.parent.followups || []).push(c);
         s.phase = 'result';
+        // v5.13: anche le risposte dell’interrogazione entrano nei progressi della scioltezza
+        if (typeof Fluency !== 'undefined' && c.text && c.tFirst) { try { Fluency.logViva(c, sec ? sec.title : c.q); } catch { /* niente */ } }
         // storico per la sezione: data e voto
         if (sec) { sec.vivaHist = [...(sec.vivaHist || []), { d: todayStr(), v: c.ev.voto }].slice(-30); saveSection(sec); }
         // all’esame orale il voto finisce anche nelle statistiche della domanda (sufficiente = la sapevo)

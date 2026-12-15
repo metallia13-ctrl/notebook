@@ -1,4 +1,5 @@
 'use strict';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['09-cura.js'] = '5.13';
 /* StudyHub Notebook — 09-cura.js
    v4.72: per i giorni in cui studiare costa fatica. “Come va oggi?” e la giornata no, la ripartenza
    dolce dopo una pausa, “Solo 5 minuti”, l’ascolto delle flashcard a occhi chiusi; e, per l’app,
@@ -212,14 +213,18 @@ const Lite = {
     if (!this.can(sec)) return;
     const half = this.halfDays(sec);
     const n = this.count(sec);
+    const active = { key: 'active', label: n >= 3 ? `🧠 2 minuti attivi: 3 domande veloci (consigliato dopo ${n} versioni leggere di fila)` : '🧠 2 minuti attivi: 3 domande veloci' };
     const ch = await actionSheet(n >= 2 ? `Ripasso leggero (già ${n} volte di fila)` : 'Ripasso leggero', [
+      ...(n >= 3 ? [active] : []),
       { key: 'read', label: '📖 Rileggila, poi segna “Riletta” · ripasso vero domani' },
       ...(this.canListen() ? [{ key: 'listen', label: '🎧 Ascoltala fino in fondo · vale come riletta' }] : []),
       { key: 'half', label: `🔑 Mezzo ripasso: ripeti a voce solo la scaletta · torna fra ${half} giorni` },
       { key: 'later', label: '🕒 Rimanda senza fare niente…' },
-      { key: 'mark', label: '✓ L’ho già riletta (sul libro o altrove)' }
+      { key: 'mark', label: '✓ L’ho già riletta (sul libro o altrove)' },
+      ...(n >= 3 ? [] : [active])
     ]);
     if (!ch) return;
+    if (ch === 'active') { activeSt = null; go(`#/attivo/${sec.id}`); return; }
     if (ch === 'read') { state.liteRead = sec.id; go(`#/sec/${sec.id}/read`); if (location.hash === `#/sec/${sec.id}/read`) route(); setTimeout(() => $('.lite-end')?.scrollIntoView({ block: 'nearest' }), 60); return; }
     if (ch === 'listen') { state.liteRead = sec.id; state.autoListen = sec.id; if (location.hash === `#/sec/${sec.id}/read`) route(); else go(`#/sec/${sec.id}/read`); return; }
     if (ch === 'half') { state.liteHalf = sec.id; go(`#/scaletta/sec/${sec.id}`); return; }
@@ -230,15 +235,16 @@ const Lite = {
   headHtml(sec) {
     if (!this.can(sec)) return '';
     const n = this.count(sec);
-    return `<div class="lite-row"><button type="button" class="btn sm lite-btn" data-act="lite" title="Non riesci a ripetere? Rileggi, ascolta, fai un mezzo ripasso o rimanda">🌧 Ripasso leggero</button>${n >= 2 ? `<span class="lite-n">già ${n} volte di fila in versione leggera</span>` : ''}</div>`;
+    return `<div class="lite-row"><button type="button" class="btn sm lite-btn" data-act="lite" title="Non riesci a ripetere? Rileggi, ascolta, fai un mezzo ripasso o rimanda">🌧 Ripasso leggero</button>${n >= 2 ? `<span class="lite-n">già ${n} volte di fila in versione leggera</span>` : ''}${n >= 3 ? `<a class="btn sm" href="#/attivo/${sec.id}" title="3 domande veloci: il richiamo attivo fa ricordare più della rilettura">🧠 2 minuti attivi</a>` : ''}</div>`;
   },
   // in fondo agli appunti (in Leggi): resta in vista mentre rileggi, se l’hai scelto o è una giornata no
   readBarHtml(sec) {
     if (!this.can(sec) || !String(sec.md || '').trim()) return '';
     const sticky = state.liteRead === sec.id || Energy.level() === 'no' || Energy.restart();
     return `<div class="lite-end${sticky ? ' sticky' : ''}" role="group" aria-label="Riletta">
-      <span class="lite-end-t">${sticky ? 'Finito di rileggere?' : 'Oggi non riesci a ripeterla?'}</span>
+      <span class="lite-end-t">${this.count(sec) >= 3 ? `Già ${this.count(sec)} volte di fila solo in versione leggera: provi 2 minuti attivi?` : sticky ? 'Finito di rileggere?' : 'Oggi non riesci a ripeterla?'}</span>
       <span class="lite-end-b">
+        ${this.count(sec) >= 3 ? `<a class="btn sm" href="#/attivo/${sec.id}">🧠 2 minuti</a>` : ''}
         <button type="button" class="btn sm primary" data-lite="read" title="Il ripasso vero torna domani">📖 Riletta</button>
         <button type="button" class="btn sm ghost" data-lite="more" title="Ascolto, mezzo ripasso, rimanda">Altro…</button>
       </span>
@@ -271,6 +277,99 @@ const Lite = {
     return this.act(sec, 'listen');
   }
 };
+
+/* =====================================================================
+   v5.13: 🧠 2 minuti attivi. Dopo qualche versione leggera di fila, un richiamo attivo
+   piccolo: 3 domande veloci (i cloze della sezione, altrimenti i titoli), con 2 minuti
+   sul cronometro. Alla fine valuti com’è andata: Bene/Difficile… oppure “Mezzo ripasso”.
+   ===================================================================== */
+function activeItems(sec, n = 3) {
+  const md = String(sec.md || '');
+  const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  const out = [];
+  // 1) i cloze: la riga con un buco al posto del termine
+  const cz = shuffle(clozeMatches(md).filter(m => splitHint(m.inner)[0].trim().length >= 2)).slice(0, n);
+  cz.forEach(m => {
+    const a = md.lastIndexOf('\n', m.start) + 1;
+    let b = md.indexOf('\n', m.end); if (b < 0) b = md.length;
+    const [term, hint] = splitHint(m.inner);
+    let line = md.slice(a, m.start) + 'QQBUCOQQ' + md.slice(m.end, b);
+    // una riga di tabella: “Intestazione: cella · …”, così si capisce di cosa si parla
+    if (/^\s*\|/.test(line)) {
+      const cells = t => t.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+      const rows = md.slice(0, a).split('\n');
+      let k = rows.length - 1;
+      while (k > 0 && /^\s*\|/.test(rows[k - 1])) k--;
+      const head = k < rows.length - 1 || (k === rows.length - 1 && /^\s*\|/.test(rows[k])) ? cells(rows[k] || '') : [];
+      const mine = cells(line);
+      line = mine.map((c, i) => (head[i] && !/^[\s:|-]+$/.test(head[i]) && head.length === mine.length ? `**${head[i]}**: ${c}` : c)).join(' · ');
+    }
+    const q = renderMd(stripCloze(line.replace(/^\s*(?:[-*+]|\d+[.)]|#{1,6})\s+/, ''))).replace('QQBUCOQQ', `<span class="act-blank">${hint ? esc(hint) : '?'}</span>`);
+    out.push({ kind: 'cz', q, a: esc(stripMarks(term)) });
+  });
+  // 2) i titoli: “di’ a voce cosa ricordi”
+  if (out.length < n) {
+    const lines = md.split('\n');
+    const heads = shuffle(parseMdHeadings(md).filter(h => h.bodyLines > 0)).slice(0, n - out.length);
+    heads.forEach(h => {
+      const body = lines.slice(h.line + 1, Math.min(h.endLine, h.line + 14)).join('\n').trim();
+      out.push({ kind: 'h', q: `Di’ a voce cosa ricordi di <b>${esc(h.title)}</b>`, a: renderMd(stripCloze(body).slice(0, 700)) });
+    });
+  }
+  if (!out.length) out.push({ kind: 'h', q: `Di’ a voce i punti principali di <b>${esc(sec.title)}</b>`, a: renderMd(stripCloze(md).slice(0, 700)) });
+  return out;
+}
+let activeSt = null;
+let activeOff = null;
+function viewActive(id) {
+  if (activeOff) activeOff();
+  const sec = secById(id);
+  if (!sec) return notFound('Questa sezione');
+  if (!activeSt || activeSt.id !== id) activeSt = { id, items: activeItems(sec), i: 0, open: false, t0: Date.now() };
+  const st = activeSt;
+  const done = st.i >= st.items.length;
+  const it = done ? null : st.items[st.i];
+  setView(`<div class="act">
+    <div class="back-row"><a class="back" href="#/sec/${sec.id}/read">${esc(sec.title)}</a></div>
+    <header class="page-head"><div><h1>🧠 2 minuti attivi</h1><p class="lede">${esc(sec.title)} · ${done ? 'fatto' : `domanda ${st.i + 1} di ${st.items.length}`}</p></div>
+      <span class="act-timer" id="actTimer" aria-label="Tempo">2:00</span></header>
+    ${done ? `
+      <div class="act-card"><h2>Fatto</h2><p>Hai richiamato la sezione invece di rileggerla: è il ripasso che fa ricordare di più. Com’è andata?</p></div>
+      <div id="actGrade"></div>` : `
+      <article class="act-card notes" aria-live="polite">
+        <div class="act-q">${it.q}</div>
+        ${st.open ? `<hr class="fsep"><div class="act-a">${it.a}</div>` : ''}
+      </article>
+      <div class="study-actions act-acts">
+        ${st.open ? `<button type="button" class="btn primary big" data-act-k="next">${st.i + 1 < st.items.length ? 'Avanti ▸' : 'Fine'}</button>` : '<button type="button" class="btn primary big" data-act-k="open">Mostra la risposta</button>'}
+      </div>
+      <p class="hint">${it.kind === 'cz' ? 'Prova a dire il termine che manca prima di guardare.' : 'Dillo a voce, anche solo i punti principali, poi controlla.'}</p>`}
+  </div>`);
+  const timer = $('#actTimer');
+  const tick = () => {
+    const left = Math.max(0, 120 - Math.floor((Date.now() - st.t0) / 1000));
+    if (timer) { timer.textContent = left ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'Tempo!'; timer.classList.toggle('over', !left); }
+  };
+  tick();
+  const ti = setInterval(tick, 1000);
+  const again = () => viewActive(id);
+  $('#view .act').addEventListener('click', e => {
+    const b = e.target.closest('[data-act-k]');
+    if (!b) return;
+    if (b.dataset.actK === 'open') st.open = true;
+    else { st.i++; st.open = false; }
+    again();
+  });
+  const onKey = e => {
+    if (isTyping() || $('#modalRoot').children.length || done) return;
+    if (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowRight') { e.preventDefault(); $('[data-act-k]')?.click(); }
+  };
+  document.addEventListener('keydown', onKey);
+  const off = () => { clearInterval(ti); document.removeEventListener('keydown', onKey); if (activeOff === off) activeOff = null; };
+  activeOff = off;
+  addCleanup(() => { off(); if (location.hash.indexOf(`#/attivo/${id}`) !== 0) activeSt = null; });
+  if (done) gradeBar(sec, $('#actGrade'), { mode: 'attivo', lite: ['half'] });
+}
 
 /* ---------- le poche cose di oggi (giornata no e ripartenza) ---------- */
 const minsTxt = m => { const n = Math.max(1, Math.round(m)); return `circa ${n} min`; };
@@ -873,6 +972,257 @@ function viewBrowse(scope = 'all') {
 }
 
 /* =====================================================================
+   v5.13: 🎙 Scioltezza all’orale
+   Registri la risposta a voce (dalla Scaletta, dall’Orale della sezione o qui) e l’app misura,
+   dal suono: quanto ci metti a partire, le pause lunghe, quanto del tempo parli davvero.
+   Con la chiave di Gemini trascrive anche parola per parola e conta intercalari (ehm, cioè…) e
+   velocità. Un punteggio da 0 a 100, il riascolto con la linea delle pause e i progressi nel tempo.
+   Le risposte dell’Interrogami entrano negli stessi progressi.
+   ===================================================================== */
+const FLU_FILLERS = /(?:^|[^\p{L}])(e+h*m+|e+h+|m{2,}h*|u+h*m+|cioè|cioe|praticamente|diciamo|tipo|insomma|allora|ecco|vabbè)(?=$|[^\p{L}])/giu;
+const FLU_SYS = 'Trascrivi FEDELMENTE l’audio di uno studente di medicina che risponde a voce, in italiano. Scrivi le parole esattamente come le dice, COMPRESE le esitazioni (ehm, eh, mmm), gli intercalari (cioè, praticamente, diciamo, tipo, allora, ecco), le ripetizioni e le parole lasciate a metà. Scrivi correttamente i termini medici e anatomici. Non correggere, non riassumere, non aggiungere niente. Rispondi SOLO con JSON valido: {"trascrizione": "..."}';
+const Fluency = {
+  cur: null,
+  rec() { return state.links.find(l => l.id === '_fluency') || null; },
+  list() { return (this.rec()?.list || []).slice(); },
+  async log(e) {
+    let r = this.rec();
+    if (!r) r = { id: '_fluency', kind: 'fluency', notebookId: '_fluency', list: [], created: Date.now() };
+    r.list = [...(r.list || []), { d: todayStr(), at: Date.now(), ...e }].slice(-150);
+    await saveLink(r);
+    if (location.hash.startsWith('#/scioltezza')) viewFluency();
+  },
+  canTranscribe() { return !!String(S().geminiKey || '').trim(); },
+  // dal suono: segmenti di voce (uniti se la pausa è sotto 0,35 s), partenza, pause, tempo di parola
+  analyze(flags, cs) {
+    const segs = [];
+    for (let i = 0; i < flags.length; i++) {
+      if (!flags[i]) continue;
+      let j = i;
+      while (j + 1 < flags.length && flags[j + 1]) j++;
+      const last = segs[segs.length - 1];
+      if (last && (i - last[1] - 1) * cs < 0.35) last[1] = j; else segs.push([i, j]);
+      i = j;
+    }
+    const total = flags.length * cs;
+    if (!segs.length) return { spoke: false, total };
+    const start = segs[0][0] * cs, end = (segs[segs.length - 1][1] + 1) * cs;
+    const speech = segs.reduce((a, [x, y]) => a + (y - x + 1) * cs, 0);
+    const gaps = segs.slice(1).map((sg, k) => ({ at: (segs[k][1] + 1) * cs, len: (sg[0] - segs[k][1] - 1) * cs }));
+    return { spoke: true, total, start, end, speech, ratio: speech / Math.max(0.5, end - start), pauses: gaps.filter(g => g.len >= 3).length, longest: Math.max(0, ...gaps.map(g => g.len)), gaps, segs: segs.map(([x, y]) => [x * cs, (y + 1) * cs]) };
+  },
+  fillersIn(text) { return [...String(text || '').matchAll(FLU_FILLERS)].map(m => m[1].toLowerCase()); },
+  // il punteggio: si parte da 100 e ogni difficoltà toglie qualcosa (sempre spiegato sotto)
+  score(m) {
+    const items = [];
+    let p = 0;
+    const st = m.start != null ? m.start : null;
+    if (st != null) {
+      const pen = Math.min(20, Math.max(0, st - 3) * 2); p += pen;
+      items.push({ k: 'start', label: 'Partenza', val: `${st.toFixed(1).replace('.', ',')} s`, lvl: st <= 3 ? 'ok' : st <= 8 ? 'mid' : 'bad', tip: st <= 3 ? 'Sei partita subito.' : 'Attacca con una frase pronta (la definizione o l’inquadramento), anche prima di avere tutto in testa.' });
+    }
+    if (m.pauses != null) {
+      const pen = Math.min(28, m.pauses * 7) + (m.longest >= 6 ? 5 : 0); p += pen;
+      items.push({ k: 'pauses', label: 'Pause lunghe (oltre 3 s)', val: `${m.pauses}${m.longest >= 3 ? ` · la più lunga ${Math.round(m.longest)} s` : ''}`, lvl: !m.pauses ? 'ok' : m.pauses <= 2 ? 'mid' : 'bad', tip: !m.pauses ? 'Nessun blocco lungo.' : 'Quando ti fermi, passa al punto successivo della scaletta invece di cercare la parola perfetta.' });
+    }
+    if (m.ratio != null) {
+      const r = Math.max(0, Math.min(1, m.ratio));
+      const pen = r < 0.7 ? Math.min(15, (0.7 - r) * 60) : 0; p += pen;
+      items.push({ k: 'ratio', label: 'Tempo in cui parli', val: `${Math.round(r * 100)}%`, lvl: r >= 0.7 ? 'ok' : r >= 0.55 ? 'mid' : 'bad', tip: r >= 0.7 ? 'Il discorso scorre.' : 'Tante pause brevi: frasi più corte e un collegamento (“quindi”, “inoltre”) tra un punto e l’altro.' });
+    }
+    if (m.fpm != null) {
+      const pen = Math.min(20, Math.max(0, m.fpm - 3) * 3); p += pen;
+      items.push({ k: 'fill', label: 'Intercalari', val: `${m.fillers} (${m.fpm.toFixed(1).replace('.', ',')} al minuto)${m.top ? ` · soprattutto “${m.top}”` : ''}`, lvl: m.fpm <= 3 ? 'ok' : m.fpm <= 6 ? 'mid' : 'bad', tip: m.fpm <= 3 ? 'Pochi intercalari.' : 'Al posto di “ehm” o “cioè” fai una breve pausa in silenzio: suona più sicura.' });
+    }
+    if (m.wpm != null) {
+      const w = m.wpm;
+      const pen = w < 100 ? Math.min(12, (100 - w) / 3) : w > 180 ? Math.min(8, (w - 180) / 4) : 0; p += pen;
+      items.push({ k: 'wpm', label: 'Velocità', val: `${Math.round(w)} parole al minuto`, lvl: w >= 110 && w <= 170 ? 'ok' : w >= 90 && w <= 190 ? 'mid' : 'bad', tip: w < 110 ? 'Un po’ lenta: spesso vuol dire che stai cercando le parole. Allenati con la scaletta.' : w > 170 ? 'Veloce: rallenta sui termini importanti, così il professore li sente.' : 'Ritmo giusto.' });
+    }
+    return { score: Math.round(Math.max(0, 100 - p)), items };
+  },
+  // le risposte dell’Interrogami (inizio e pause misurati lì; niente tempo di parola)
+  logViva(c, title) {
+    const secs = Math.max(1, ((c.tEnd || Date.now()) - (c.t0 || Date.now())) / 1000);
+    const words = (String(c.text).match(/\S+/g) || []).length;
+    const fill = this.fillersIn(c.text);
+    const m = { start: c.tFirst && c.t0 ? Math.max(0, (c.tFirst - c.t0) / 1000) : null, pauses: c.pauses || 0, longest: 0, ratio: null, wpm: secs > 20 ? words / (secs / 60) : null, fpm: secs > 20 ? fill.length / (secs / 60) : null, fillers: fill.length };
+    const sc = this.score(m);
+    this.log({ key: 'viva', title: String(title || '').slice(0, 120), from: 'viva', score: sc.score, start: m.start, pauses: m.pauses, wpm: m.wpm, fpm: m.fpm, secs: Math.round(secs) });
+  },
+  // ---------- registrazione
+  async start({ key = '', title = '', onText = null } = {}) {
+    if (this.cur) { this.stop(); return; }
+    if (!navigator.mediaDevices?.getUserMedia) { toast('Questo browser non può usare il microfono', 'err'); return; }
+    if (typeof AudioRec !== 'undefined' && AudioRec.active) { toast('Stai già registrando una lezione: fermala prima'); return; }
+    const cur = { key, title, onText, t0: Date.now(), st: null, level: 0, voice: false };
+    this.cur = cur;
+    const bar = document.createElement('div');
+    bar.className = 'ink-bar fl-bar';
+    bar.setAttribute('role', 'status');
+    bar.innerHTML = `<span class="rec-dot" aria-hidden="true"></span><b class="fl-t">0:00</b><span class="fl-lv" aria-hidden="true"><i></i></span><small class="fl-s">Parti quando vuoi</small>
+      <button type="button" class="btn sm primary" data-fl="stop">■ Fine</button><button type="button" class="btn sm ghost" data-fl="cancel" aria-label="Annulla la registrazione">✕</button>`;
+    document.body.append(bar);
+    cur.bar = bar;
+    bar.addEventListener('click', e => { const b = e.target.closest('[data-fl]'); if (!b) return; if (b.dataset.fl === 'stop') this.stop(); else this.cancel(); });
+    try {
+      cur.st = await VoiceCapture.start((lv, voice) => { cur.level = lv; cur.voice = voice; });
+    } catch {
+      this.cancel(true);
+      toast('Serve il permesso del microfono: consentilo nelle impostazioni del browser', 'err');
+      return;
+    }
+    cur.t0 = Date.now();
+    cur.tick = setInterval(() => {
+      const t = (Date.now() - cur.t0) / 1000;
+      $('.fl-t', bar).textContent = `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+      $('.fl-lv i', bar).style.width = `${Math.round(cur.level * 100)}%`;
+      const s2 = cur.st;
+      $('.fl-s', bar).textContent = !s2.first ? `Parti quando vuoi · ${Math.floor(t)} s` : s2.lastVoice && Date.now() - s2.lastVoice > 3000 ? `Pausa ${Math.floor((Date.now() - s2.lastVoice) / 1000)} s: vai al punto dopo` : s2.pauses ? `${s2.pauses} ${s2.pauses === 1 ? 'pausa lunga' : 'pause lunghe'}` : 'Ti ascolto…';
+    }, 250);
+    // cambiando pagina la registrazione si ferma (e si scarta)
+    addCleanup(() => { if (this.cur === cur) this.cancel(true); });
+  },
+  cancel(quiet = false) {
+    const cur = this.cur;
+    if (!cur) return;
+    this.cur = null;
+    clearInterval(cur.tick);
+    if (cur.st) VoiceCapture.stop(cur.st).catch(() => {});
+    cur.bar?.remove();
+    if (!quiet) toast('Registrazione annullata');
+  },
+  async stop() {
+    const cur = this.cur;
+    if (!cur || !cur.st) return;
+    this.cur = null;
+    clearInterval(cur.tick);
+    cur.bar?.remove();
+    let out;
+    try { out = await VoiceCapture.stop(cur.st); } catch { toast('Non riesco a leggere la registrazione', 'err'); return; }
+    const m = this.analyze(out.flags || [], out.chunkSec || 0.085);
+    if (!m.spoke) { toast('Non ho sentito la voce: avvicina il telefono e riprova'); return; }
+    this.result({ ...cur, out, m });
+  },
+  // ---------- risultato
+  result(r) {
+    const { out, m } = r;
+    const url = URL.createObjectURL(out.blob);
+    const metrics = { start: m.start, pauses: m.pauses, longest: m.longest, ratio: m.ratio };
+    let tx = null, sc = this.score(metrics);
+    const prev = this.list().filter(x => x.from !== 'viva').slice(-5);
+    const line = () => {
+      const T = Math.max(1, m.total);
+      const pct = x => `${Math.max(0, Math.min(100, (x / T) * 100)).toFixed(2)}%`;
+      return `<div class="fl-line" title="Tocca un punto per riascoltare da lì">
+        <span class="fl-wait" style="left:0;width:${pct(m.start)}"></span>
+        ${m.segs.map(([a, b]) => `<span class="fl-sp" style="left:${pct(a)};width:${pct(b - a)}"></span>`).join('')}
+        ${m.gaps.filter(g => g.len >= 3).map(g => `<span class="fl-gap" style="left:${pct(g.at)};width:${pct(g.len)}"></span>`).join('')}
+        <span class="fl-head" style="left:0"></span>
+      </div>
+      <p class="fl-legend"><span class="fl-k sp"></span>parli <span class="fl-k gap"></span>pausa lunga <span class="fl-k wait"></span>prima di partire</p>`;
+    };
+    const body = () => {
+      const avg = prev.length ? Math.round(prev.reduce((a, x) => a + x.score, 0) / prev.length) : null;
+      return `
+        <h2>🎙 Scioltezza${r.title ? `: ${esc(r.title)}` : ''}</h2>
+        <div class="fl-score ${sc.score >= 75 ? 'top' : sc.score >= 55 ? 'ok' : 'ko'}"><b>${sc.score}</b><span>/100${avg != null ? ` · media delle ultime ${prev.length}: ${avg}` : ''}</span></div>
+        <ul class="fl-items">${sc.items.map(x => `<li class="lv-${x.lvl}"><span class="fl-dot" aria-hidden="true"></span><span><b>${esc(x.label)}</b>: ${esc(x.val)}<small>${esc(x.tip)}</small></span></li>`).join('')}</ul>
+        ${m.speech < 20 ? '<p class="hint">Risposta breve: all’orale prova a parlare almeno un minuto, così le misure dicono di più.</p>' : ''}
+        ${line()}
+        <audio class="fl-audio" controls src="${url}" aria-label="Riascolta la tua risposta"></audio>
+        <div id="flTx">${tx ? `<details class="fl-tx" open><summary>Trascrizione${tx.fill.length ? ` · intercalari evidenziati` : ''}</summary><p>${tx.html}</p></details>` : this.canTranscribe() ? '<p class="hint fl-wait-tx">Gemini trascrive la risposta per contare intercalari e velocità…</p>' : '<p class="hint">Con la chiave di Gemini (Impostazioni → AI) l’app conta anche intercalari e velocità.</p>'}</div>
+        <div class="modal-actions">
+          ${r.onText && tx ? '<button type="button" class="btn ghost" data-flr="text">Metti la trascrizione nel riquadro</button>' : ''}
+          <button type="button" class="btn ghost" data-flr="again">↺ Riprova</button>
+          <button type="button" class="btn primary" data-flr="close">Fatto</button>
+        </div>`;
+    };
+    const sh = openSheet(body(), { label: 'Scioltezza', onClose: () => setTimeout(() => URL.revokeObjectURL(url), 30000) });
+    const paint = () => { sh.el.innerHTML = body(); bind(); };
+    const bind = () => {
+      const au = $('.fl-audio', sh.el), head = $('.fl-head', sh.el), ln = $('.fl-line', sh.el);
+      if (au && head) au.addEventListener('timeupdate', () => { head.style.left = `${Math.min(100, (au.currentTime / Math.max(1, m.total)) * 100)}%`; });
+      if (au && ln) ln.addEventListener('click', e => { const b = ln.getBoundingClientRect(); au.currentTime = Math.max(0, ((e.clientX - b.left) / b.width) * m.total - 0.3); au.play().catch(() => {}); });
+      sh.el.querySelectorAll('[data-flr]').forEach(b => b.addEventListener('click', () => {
+        const k = b.dataset.flr;
+        if (k === 'text' && tx && r.onText) { r.onText(tx.text); toast('Trascrizione nel riquadro'); }
+        if (k === 'again') { sh.close(); this.start({ key: r.key, title: r.title, onText: r.onText }); return; }
+        if (k === 'close' || k === 'text') sh.close();
+      }));
+    };
+    bind();
+    const save = () => this.log({ key: r.key, title: String(r.title || '').slice(0, 120), score: sc.score, start: +m.start.toFixed(1), pauses: m.pauses, longest: Math.round(m.longest), ratio: +m.ratio.toFixed(2), wpm: metrics.wpm != null ? Math.round(metrics.wpm) : null, fpm: metrics.fpm != null ? +metrics.fpm.toFixed(1) : null, secs: Math.round(m.end - m.start) });
+    if (!this.canTranscribe()) { save(); return; }
+    AI.generate({ provider: 'gemini', system: FLU_SYS, text: 'Trascrivi la risposta.', audio: { mime: 'audio/wav', data: out.data }, json: true, maxTokens: 4000, timeoutMs: 120000 })
+      .then(res => {
+        let text = '';
+        try { const j = JSON.parse((String(res.text || '').match(/\{[\s\S]*\}/) || ['{}'])[0]); text = String(j.trascrizione || '').trim(); } catch { text = String(res.text || '').trim(); }
+        if (!text) throw new Error('Trascrizione vuota');
+        const fill = this.fillersIn(text);
+        const words = (text.match(/[\p{L}\d]+/gu) || []).length;
+        const mins = Math.max(0.2, (m.end - m.start) / 60);
+        const cnt = {};
+        fill.forEach(f => { cnt[f] = (cnt[f] || 0) + 1; });
+        metrics.wpm = words / mins;
+        metrics.fpm = fill.length / mins;
+        metrics.fillers = fill.length;
+        metrics.top = Object.entries(cnt).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+        sc = this.score(metrics);
+        tx = { text, fill, html: esc(text).replace(FLU_FILLERS, (all, f) => all.replace(f, `<mark class="fl-fill">${f}</mark>`)) };
+        if (sh.el.isConnected) paint();
+      })
+      .catch(err => { const w = sh.el.isConnected && $('.fl-wait-tx', sh.el); if (w) w.textContent = `Trascrizione non riuscita (${err.message || 'errore'}): le misure dal suono restano valide.`; })
+      .finally(save);
+  }
+};
+// la pagina: un argomento a caso per allenarsi e i progressi
+let fluTopic = null;
+function viewFluency() {
+  const studied = liveSecs().filter(s => String(s.md || '').trim().length > 200 && ((s.srs?.history || []).length || s.studyhub));
+  const pool = studied.length ? studied : liveSecs().filter(s => String(s.md || '').trim().length > 200);
+  const eqs = typeof examQs === 'function' ? examQs() : [];
+  if (!fluTopic || (fluTopic.sec && !secById(fluTopic.sec.id))) {
+    const useQ = eqs.length && Math.random() < 0.35;
+    fluTopic = useQ ? { q: eqs[Math.floor(Math.random() * eqs.length)] } : pool.length ? { sec: pool[Math.floor(Math.random() * pool.length)] } : null;
+  }
+  const t = fluTopic;
+  const title = t ? (t.q ? t.q.q : t.sec.title) : '';
+  const list = Fluency.list().slice().reverse();
+  const last10 = list.slice(0, 10);
+  const avg = k => { const v = last10.map(x => x[k]).filter(x => x != null && Number.isFinite(+x)); return v.length ? v.reduce((a, b) => a + +b, 0) / v.length : null; };
+  const chart = list.slice(0, 20).reverse();
+  const f1 = v => (v == null ? '–' : (Math.round(v * 10) / 10).toString().replace('.', ','));
+  setView(`
+    <header class="page-head"><div><h1>🎙 Scioltezza all’orale</h1>
+      <p class="lede">Rispondi a voce come all’esame: l’app misura quanto ci metti a partire, le pause lunghe e quanto parli davvero${Fluency.canTranscribe() ? '; con Gemini anche intercalari (ehm, cioè…) e velocità' : ''}. Poi riascolti con la linea delle pause.</p></div></header>
+    ${t ? `<section class="fl-practice">
+      <p class="fl-topic-k">${t.q ? 'Domanda d’esame' : 'Parla per 1–2 minuti di'}</p>
+      <p class="fl-topic">${esc(title)}</p>
+      <div class="inline">
+        <button type="button" class="btn primary" data-flp="go">🎙 Inizia</button>
+        <button type="button" class="btn ghost" data-flp="other">Un altro argomento</button>
+        <a class="btn ghost" href="${t.q ? `#/scaletta/eq/${t.q.id}` : `#/scaletta/sec/${t.sec.id}`}">📋 Con la scaletta</a>
+      </div>
+    </section>` : '<div class="empty"><p>Studia e pianifica qualche sezione: qui compariranno gli argomenti su cui allenarti.</p></div>'}
+    ${list.length ? `
+      <h2 class="sub">Progressi</h2>
+      <div class="fl-chart" aria-label="Punteggi delle ultime risposte">${chart.map(x => `<span class="fl-col ${x.score >= 75 ? 'top' : x.score >= 55 ? 'ok' : 'ko'}" style="height:${Math.max(6, x.score)}%" title="${esc(`${x.d}: ${x.score}/100${x.title ? ` · ${x.title}` : ''}`)}"></span>`).join('')}</div>
+      <ul class="fl-avg">
+        <li><b>${f1(avg('score'))}</b><span>punteggio medio (ultime ${last10.length})</span></li>
+        <li><b>${avg('start') == null ? '–' : `${f1(avg('start'))} s`}</b><span>per partire</span></li>
+        <li><b>${f1(avg('pauses'))}</b><span>pause lunghe a risposta</span></li>
+        <li><b>${f1(avg('fpm'))}</b><span>intercalari al minuto</span></li>
+      </ul>
+      <ul class="list fl-hist">${list.slice(0, 15).map(x => `<li><div class="row"><span class="row-main"><span class="row-title">${esc(x.title || 'Risposta')}</span><span class="row-sub">${esc(fmtDay(x.d))}${x.from === 'viva' ? ' · Interrogami' : ''} · partenza ${x.start == null ? '–' : `${f1(x.start)} s`} · ${x.pauses || 0} pause lunghe${x.fpm != null ? ` · ${f1(x.fpm)} intercalari/min` : ''}</span></span><span class="pill ${x.score >= 75 ? 'soft' : ''}">${x.score}</span></div></li>`).join('')}</ul>` : '<p class="hint">Qui vedrai i punteggi delle tue risposte e come cambiano nel tempo (anche quelle dell’Interrogami).</p>'}
+  `);
+  $$('[data-flp]').forEach(b => b.addEventListener('click', () => {
+    if (b.dataset.flp === 'other') { fluTopic = null; viewFluency(); return; }
+    if (t) Fluency.start({ key: t.q ? `eq:${t.q.id}` : `sec:${t.sec.id}`, title });
+  }));
+}
+
+/* =====================================================================
    Registro degli errori e controllo dell’app
    ===================================================================== */
 function errLogText(list) {
@@ -916,6 +1266,11 @@ async function runSelfTest() {
   } catch { cacheOk = null; }
   const ctrl = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
   add(cacheOk === false ? 'warn' : 'ok', `Versione ${APP_VERSION}`, cacheOk === true ? 'Salvata per l’uso offline: si apre subito, anche senza rete.' : cacheOk === false ? 'La copia per l’uso offline è di un’altra versione: chiudi e riapri l’app (o tocca “Aggiorna” quando compare).' : ctrl ? 'Uso offline attivo.' : 'Uso offline non attivo in questa finestra (succede nella pagina di prova o senza https).');
+  // v5.13: tutti i file della stessa versione (se su GitHub ne resta uno vecchio, qualcosa non va)
+  if (typeof fileVersionIssues === 'function') {
+    const fv = fileVersionIssues();
+    add(fv.length ? 'err' : 'ok', 'File dell’app', fv.length ? `Non aggiornati: ${fv.map(x => `${x.f} (${x.have || 'senza versione'}, serve la ${x.want})`).join(', ')}. Caricali di nuovo su GitHub; se l’hai appena fatto, aspetta qualche minuto e tocca “Riprova” nell’avviso in alto.` : `Tutti alla versione giusta (${fileVersions().length} file).`);
+  }
   // archivio
   const NEED = ['notebooks', 'sections', 'cards', 'deleted', 'links', 'pdfs', 'pdfblobs', 'pdftext', 'bases', 'pdfocr', 'images'];
   if (!DB.db) add('err', 'Archivio del browser', 'Non è aperto.');
@@ -1035,6 +1390,31 @@ function careDataHtml() {
 }
 
 /* ---------- Aggiornamenti dell’app: si apre subito con la copia salvata, poi propone la nuova ---------- */
+// v5.13: avviso se un file dell’app è rimasto alla versione vecchia (per esempio non caricato su GitHub)
+const FileCheck = {
+  shown: false,
+  check() {
+    if (this.shown || EMBED || typeof fileVersionIssues !== 'function') return;
+    const list = fileVersionIssues();
+    if (!list.length) return;
+    try { if (sessionStorage.getItem('nb-filecheck') === list.map(x => x.f).join(',')) return; } catch { /* niente */ }
+    this.shown = true;
+    const el = document.createElement('div');
+    el.className = 'upd-bar warn';
+    el.setAttribute('role', 'alert');
+    el.innerHTML = `<span>⚠ ${list.length === 1 ? 'Un file dell’app non è aggiornato' : `${list.length} file dell’app non sono aggiornati`}: ${list.map(x => `<b>${esc(x.f)}</b>`).join(', ')}. ${list.length === 1 ? 'Se l’hai appena caricato su GitHub aspetta qualche minuto, poi Riprova; altrimenti caricalo di nuovo.' : 'Se li hai appena caricati su GitHub aspetta qualche minuto, poi Riprova; altrimenti caricali di nuovo.'}</span>
+      <button type="button" class="btn sm primary" data-fc="retry">Riprova</button><button type="button" class="btn sm ghost" data-fc="info">Dettagli</button><button type="button" class="btn sm ghost" data-fc="x" aria-label="Chiudi">✕</button>`;
+    el.addEventListener('click', e => {
+      const b = e.target.closest('[data-fc]');
+      if (!b) return;
+      if (b.dataset.fc === 'retry') { b.disabled = true; b.textContent = 'Riscarico…'; refreshAppFiles(); return; }
+      if (b.dataset.fc === 'info') { selfTestSheet(); return; }
+      try { sessionStorage.setItem('nb-filecheck', list.map(x => x.f).join(',')); } catch { /* niente */ }
+      el.remove();
+    });
+    document.body.append(el);
+  }
+};
 const UpdateBar = {
   el: null,
   show() {

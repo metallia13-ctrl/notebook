@@ -1,4 +1,5 @@
 'use strict';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['07-schemi.js'] = '5.13';
 /* StudyHub Notebook — 07-schemi.js
    Schemi da riordinare: estrazione automatica da qualsiasi sezione/paragrafo,
    salvataggio in sec.schemas (sincronizzato su Drive) e integrazione in 🎯 Allenamento. */

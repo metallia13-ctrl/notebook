@@ -1,4 +1,5 @@
 'use strict';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['08-vie.js'] = '5.13';
 /* StudyHub Notebook — 08-vie.js
    Vie nervose: una scheda per via (tipo, sensibilità, neuroni e sinapsi, tappe,
    percorso a frecce dall’alto in basso, particolarità, lesioni) ed esercizio

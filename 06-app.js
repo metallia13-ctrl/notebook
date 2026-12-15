@@ -1,4 +1,5 @@
 'use strict';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.13';
 /* StudyHub Notebook — 06-app.js
    L’app intorno: impostazioni, StudyHub, link, guida, aiuto e tutorial, pagina Altro, Affianca, blocco note, Riprendi, protezione dei dati, avvio.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -253,7 +254,7 @@ function viewSettings() {
       <p class="hint">Un file unico con notebook, sezioni, flashcard, immagini, fogli del blocco note, PDF con annotazioni e segnalibri, glossario, note cliniche, prompt, statistiche e preferenze di lettura. Le chiavi dell’AI e la frase segreta di Drive restano fuori. Tienilo da parte prima di cambiare telefono.</p>
       <div class="inline">
         <button class="btn primary" data-act="export-full">Backup completo</button>
-        <button class="btn" data-act="export-light">Backup senza i file PDF</button>
+        <button class="btn" data-act="export-light">Backup senza PDF e audio</button>
         <label class="btn">Importa un backup<input type="file" id="bkFile" accept=".nbbackup,application/octet-stream,application/json,.json" hidden></label>
       </div>
       <p class="hint" id="bkSize"></p>
@@ -510,7 +511,9 @@ function viewSettings() {
 
   const pdfBytes = state.pdfs.filter(p => localPdfIds.has(p.id)).reduce((a, p) => a + (p.size || 0), 0);
   const imgBytes = state.images.reduce((a, i) => a + (i.size || (i.blob && i.blob.size) || 0), 0);
-  $('#bkSize').textContent = `Backup completo: circa ${fmtSize(pdfBytes + imgBytes + 200000)}. Senza i file PDF: circa ${fmtSize(imgBytes + 200000)}.`;
+  // v5.13: le registrazioni delle lezioni vanno nel backup completo
+  const audBytes = [...state.sections, ...state.notebooks].flatMap(o => (Array.isArray(o.audios) ? o.audios : [])).reduce((a, x) => a + (+x.size || 0), 0);
+  $('#bkSize').textContent = `Backup completo (con PDF e registrazioni delle lezioni): circa ${fmtSize(pdfBytes + imgBytes + audBytes + 200000)}. Senza i file PDF e audio: circa ${fmtSize(imgBytes + 200000)}.`;
   const runExport = async (withPdf, btn) => {
     const label = btn.textContent;
     btn.disabled = true;
@@ -817,6 +820,8 @@ function viewGuide() {
         <li><strong>Giornata no</strong>: restano solo le flashcard più fragili, una sezione da rivedere a diapositive e, se hai un esame, una scaletta. Il resto va nei prossimi giorni e la serie non si interrompe. Anche fare niente va bene.</li>
         <li><strong>🌧 Ripasso leggero</strong>: quando ripetere è troppo. Nelle sezioni da ripassare (sotto il titolo, in fondo a Leggi e nel Ripasso) scegli tra <em>📖 Riletta</em> (rileggi e il ripasso vero torna domani), <em>🎧 Ascoltata fino in fondo</em> (vale come riletta, anche con l’ascolto in sequenza), <em>🔑 Mezzo ripasso</em> (ripeti a voce solo la scaletta: torna fra metà del tempo che darebbe Bene) e <em>🕒 Rimanda</em> (nessuno sforzo, scegli il giorno). Intervallo e facilità restano quelli di prima; la giornata conta per la serie.</li>
         <li><strong>🃏 Flashcard da sfogliare</strong>: domanda e risposta senza valutarti. Quelle che vedi tornano domani per il ripasso vero, quelle che non vedi restano a oggi. Dal ripasso delle flashcard (“Solo sfogliare”), dal Ripasso e dalla giornata no.</li>
+        <li><strong>🧠 2 minuti attivi</strong>: dopo tre ripassi leggeri di fila l’app lo propone (sotto il titolo e in fondo a Leggi): 3 domande veloci dalla sezione (i cloze, o i titoli da dire a voce), poi valuti com’è andata.</li>
+        <li><strong>Domani</strong>, nel Ripasso: quante sezioni e flashcard ti aspettano domani e nei 7 giorni dopo. I ripassi vanno da soli nel giorno più libero vicino a quello previsto; se domani è troppo pieno compare “Alleggerisci domani”.</li>
         <li><strong>⏱ Solo 5 minuti</strong>: quando il difficile è cominciare. Scegli una cosa piccola; dopo 5 minuti l’app ti dice che puoi fermarti.</li>
         <li><strong>🎧 Ascolto a occhi chiusi</strong>: le flashcard lette a voce. Metà destra dello schermo = la sapevo, sinistra = no (al computer le frecce).</li>
         <li><strong>Ripartenza dolce</strong>: dopo qualche giorno di pausa, tre cose invece degli arretrati.</li>
@@ -978,7 +983,10 @@ function viewGuide() {
         <li>Tocca un’evidenziazione per cambiarne il colore, trasformarla in sottolineatura, aggiungere una nota o eliminarla.</li>
         <li><strong>Occlusione</strong>: trascina sulle pagine per coprire etichette, valori o parti di uno schema. “Ripassa le occlusioni” le rende piene: tocchi un riquadro per scoprirlo e di nuovo per ricoprirlo. Toccando un riquadro fuori dal ripasso scrivi cosa c’è sotto, lo elimini o crei le flashcard della pagina (una per riquadro, con la pagina come immagine).</li>
         <li><strong>Penna</strong> per scrivere sulle pagine, anche come evidenziatore a mano libera; <strong>Gomma</strong> cancella penna ed evidenziazioni; <strong>Nota</strong> mette un appunto dove tocchi. Col pennino, il dito continua a scorrere le pagine.</li>
-        <li>Il <strong>pannello</strong> ha miniature delle pagine, segnalibri e indice, tutte le note, la ricerca nel testo e Trascina.</li>
+        <li>Il <strong>pannello</strong> ha miniature delle pagine, segnalibri e indice, tutte le note (con il filtro per tipo, colore e testo), la ricerca nel testo e Trascina.</li>
+        <li><strong>🔍 Cerca</strong> (in alto, o Ctrl+F): scrivi e premi Invio; ▲ ▼ (o Invio e Maiusc+Invio, F3) passano da un risultato all’altro, “3/25 · p. 12”. Più parole insieme: le pagine con <em>tutte le parole</em>, con <em>una qualsiasi</em> o la <em>frase esatta</em>; <code>"nucleo ambiguo"</code> per la frase, <code>-cuore</code> per escludere, <code>cardi*</code> per l’inizio di parola, <code>vago | ipoglosso</code> per l’una o l’altra. Con ⚙ scegli parola intera, maiuscole, <em>parole vicine</em> (entro 5, 10 o 30 parole) e dove cercare: tutto il PDF, il capitolo (dai segnalibri), da pagina a pagina o <em>tutti i PDF</em>. Ogni parola ha il suo colore sulla pagina; gli accenti non contano e le parole spezzate a capo col trattino si trovano lo stesso. Le ultime ricerche restano a portata di tocco.</li>
+        <li><strong>↩ Vista precedente</strong>: dopo un salto (risultato, segnalibro, miniatura, numero di pagina) il pulsante ↩ in alto ti riporta dov’eri (Alt+← e Alt+→ sul PC).</li>
+        <li><strong>Due pagine affiancate</strong> (Altro ▾) sul tablet in orizzontale o sul PC; <strong>⛶</strong> per leggere a schermo intero.</li>
         <li><strong>Trascina</strong>: ogni brano che ci mandi diventa una bozza di flashcard con il testo sul retro. Scrivi la domanda (o falla proporre all’AI), riordina con la maniglia ⠿ e crea le flashcard. Sul PC puoi anche trascinare il testo selezionato direttamente nel pannello.</li>
         <li>Le flashcard nate dal PDF, dopo la risposta, hanno il link alla pagina da cui vengono.</li>
       </ul>`)}
@@ -1234,6 +1242,7 @@ function takeSharedText() {
 const MORE_ITEMS = [
   ['resume', 'Riprendi', 'Torna all’ultima sezione che stavi studiando, nella stessa scheda e allo stesso punto'],
   ['quiz', 'Allenamento', 'Tutti i quiz, Occludi, Etichette, Cloze, Mappe e simulazioni in un unico posto'],
+  ['scioltezza', 'Scioltezza all’orale', 'Rispondi a voce: partenza, pause lunghe, intercalari e velocità, con il riascolto e i progressi'],
   ['vie', 'Vie nervose', 'Le schede delle vie da completare a memoria: tappe, sinapsi e percorso a frecce'],
   ['pad', 'Blocco note', 'Tutte le pagine scritte a mano (blocco note e fogli nei PDF), divise per cartelle'],
   ['fs', 'Schermo intero', 'Nasconde le barre del tablet, in alto e in basso'],
@@ -1570,6 +1579,7 @@ async function init() {
   setupPwa();
   PullSync.init();
   UpdateBar.init();
+  setTimeout(() => FileCheck.check(), 2500);
   ShDock.init();
   Nav.init();
   SelGesture.init();
@@ -1788,6 +1798,15 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.13", title: "Lettore PDF con ricerca avanzata, scioltezza all’orale, ripassi distribuiti e backup più completo", html: `      <ul>
+        <li><strong>🔍 Ricerca nel PDF come nei lettori completi</strong>: barra in alto (Ctrl+F) con ▲ ▼ e “3/25 · p. 12”, più parole insieme (tutte, una qualsiasi, frase esatta), <code>"frase"</code>, <code>-escludi</code>, <code>cardi*</code>, <code>vago | ipoglosso</code>, parola intera, maiuscole, parole vicine (entro 5, 10 o 30 parole), e dove: tutto il PDF, il capitolo, da pagina a pagina o tutti i PDF. Risultati divisi per pagina, un colore per parola anche sulle pagine, ultime ricerche, accenti e parole spezzate a capo che si trovano lo stesso.</li>
+        <li><strong>Nel lettore PDF</strong> anche: ↩ per tornare dov’eri dopo un salto (Alt+← e Alt+→), due pagine affiancate (Altro ▾), ⛶ schermo intero e il filtro delle note per tipo, colore e testo.</li>
+        <li><strong>🎙 Scioltezza all’orale</strong> (in Altro, nella Scaletta e nell’Orale della sezione): registri la risposta e vedi quanto ci metti a partire, le pause lunghe, quanto del tempo parli davvero e, con Gemini, intercalari (ehm, cioè…) e velocità. Un punteggio da 0 a 100 con i consigli, il riascolto sulla linea delle pause e i progressi nel tempo (insieme alle risposte dell’Interrogami).</li>
+        <li><strong>Ripassi distribuiti</strong>: sezioni e flashcard vanno da sole nel giorno più libero vicino a quello giusto (±10% per le sezioni, ±5% per le flashcard). Nel Ripasso vedi quanto c’è domani e nei 7 giorni dopo, e “Alleggerisci domani” quando è troppo pieno.</li>
+        <li><strong>🧠 2 minuti attivi</strong>: dopo tre ripassi leggeri di fila, 3 domande veloci dalla sezione invece di un’altra rilettura.</li>
+        <li><strong>Backup completo</strong> con le registrazioni e gli audio delle lezioni (prima restavano solo sul telefono).</li>
+        <li><strong>Controllo dei file</strong>: ogni file dell’app ha la sua versione. Se su GitHub ne resta uno vecchio, compare un avviso con il nome del file e “Riprova”; lo vedi anche in Impostazioni → Controlla l’app. <em>Questa volta vanno caricati tutti i file</em> (tranne la cartella lib).</li>
+      </ul>` },
   { v: "5.12", title: "Correzioni dal controllo generale", html: `      <ul>
         <li><strong>Importa un PDF “Per argomenti”</strong> funziona di nuovo: dalla 5.00 si fermava con “Non riesco a leggere il testo del PDF”. La lettura dell’indice per i segnalibri usava una funzione con lo stesso nome di quella che divide il PDF per titoli, e la copriva.</li>
         <li><strong>🎯 Allenamento</strong>: a ogni visita la pagina aggiungeva un ascoltatore in più, così dopo qualche visita un tocco avviava l’esercizio due, tre, cinque volte. Ora ce n’è sempre uno.</li>

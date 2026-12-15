@@ -10,7 +10,45 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '5.12';
+const APP_VERSION = '5.13';
+/* v5.13: ogni file dice la sua versione (la riga in cima a ogni file e, per lo stile e la pagina,
+   --nb-css-ver e <meta name="nb-ver">). Qui c’è quella che serve: se su GitHub resta un file
+   vecchio, l’app se ne accorge e lo dice, invece di funzionare a metà. */
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.13';
+const NB_FILE_WANT = {
+  '01-base.js': '5.13', '02-notebook.js': '5.13', '03-flashcard.js': '5.13', '04-pdf.js': '5.13', '05-clinica.js': '5.13',
+  '06-app.js': '5.13', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.13', 'style.css': '5.13', 'index.html': '5.13'
+};
+const verNo = v => { const m = String(v || '').match(/(\d+)\.(\d+)/); return m ? +m[1] * 1000 + +m[2] : 0; };
+function fileVersions() {
+  const have = { ...(self.NB_FILE_VER || {}) };
+  try { have['style.css'] = getComputedStyle(document.documentElement).getPropertyValue('--nb-css-ver').replace(/["'\s]/g, ''); } catch { have['style.css'] = ''; }
+  have['index.html'] = document.querySelector('meta[name="nb-ver"]')?.content || '';
+  return Object.keys(NB_FILE_WANT).map(f => ({ f, want: NB_FILE_WANT[f], have: have[f] || '' }));
+}
+// i file rimasti indietro; se un file è più nuovo di quello che 01-base.js si aspetta, è 01-base.js a essere vecchio
+function fileVersionIssues() {
+  const list = fileVersions();
+  const old = list.filter(x => verNo(x.have) < verNo(x.want));
+  const newer = list.filter(x => verNo(x.have) > verNo(x.want));
+  if (newer.length) old.push({ f: '01-base.js', want: newer.map(x => x.have).sort((a, b) => verNo(b) - verNo(a))[0], have: APP_VERSION });
+  return old.filter((x, i, a) => a.findIndex(y => y.f === x.f) === i);
+}
+// rilegge dalla rete tutti i file dell’app salvati per l’uso offline, poi ricarica
+async function refreshAppFiles() {
+  try {
+    const keys = (await caches.keys()).filter(k => /^nb-.+-app$/.test(k));
+    for (const k of keys) {
+      const c = await caches.open(k);
+      for (const req of await c.keys()) {
+        try { const res = await fetch(req.url, { cache: 'reload' }); if (res.ok) await c.put(req, res); } catch { /* offline: resta la copia */ }
+      }
+    }
+    const reg = await navigator.serviceWorker?.getRegistration();
+    if (reg) await reg.update();
+  } catch { /* niente */ }
+  location.reload();
+}
 
 /* v4.72: registro degli errori. Quello che va storto (errori del programma e messaggi rossi)
    resta annotato su questo dispositivo: lo vedi in Impostazioni → Backup e app e lo puoi copiare. */
@@ -1239,6 +1277,121 @@ const GRADES = [
   { key: 'easy', label: 'Facile', q: 5 }
 ];
 
+/* ---------------------------------------------------------------------
+   v5.13: ripassi distribuiti. Quando un intervallo è di qualche giorno, il ripasso va
+   nel giorno più libero lì intorno (±10% per le sezioni, ±5% per le flashcard, come Anki),
+   così non si formano giorni pieni e giorni vuoti. “Domani” si vede nel Ripasso e, se è
+   troppo pieno, si alleggerisce spostando un po’ in avanti le cose con l’intervallo più lungo.
+   --------------------------------------------------------------------- */
+const Load = {
+  memo: null, at: 0,
+  SEC_MIN: 8, CARD_MIN: 1 / 6,
+  map() {
+    if (this.memo && Date.now() - this.at < 1500) return this.memo;
+    const m = new Map();
+    const add = (d, k) => { if (!d) return; const x = m.get(d) || { s: 0, c: 0 }; x[k]++; m.set(d, x); };
+    for (const s of state.sections) if (!s.archived && !s.studyhub && s.srs && s.srs.due) add(s.srs.due, 's');
+    for (const c of state.cards) if (!c.suspended && c.srs && c.srs.state !== 'new' && c.srs.due) add(localDateStr(new Date(c.srs.due)), 'c');
+    this.memo = m; this.at = Date.now();
+    return m;
+  },
+  touch() { this.memo = null; },
+  day(d) { return this.map().get(d) || { s: 0, c: 0 }; },
+  // il carico di un giorno in minuti circa: una sezione ~8 minuti, una flashcard ~10 secondi
+  score(d) { const x = this.day(d); return x.s * this.SEC_MIN + x.c * this.CARD_MIN; },
+  bump(d, k) { const m = this.map(); const x = m.get(d) || { s: 0, c: 0 }; x[k]++; m.set(d, x); },
+  // il giorno più libero tra lo e hi, vicino a ivl (a parità vince il più vicino)
+  best(ivl, lo, hi, frac = 0.1, today = todayStr()) {
+    if (ivl < 4) return ivl;
+    const f = Math.min(7, Math.max(1, Math.round(ivl * frac)));
+    const a = Math.max(1, lo, ivl - f), b = Math.min(hi, ivl + f);
+    if (a > b) return Math.max(1, Math.min(ivl, hi));
+    let best = ivl >= a && ivl <= b ? ivl : a, bs = Infinity;
+    for (let d = a; d <= b; d++) {
+      const sc = this.score(addDays(today, d)) + Math.abs(d - ivl) * 0.6;
+      if (sc < bs - 1e-9) { bs = sc; best = d; }
+    }
+    return best;
+  },
+  // le tre durate (Difficile, Bene, Facile) restano in ordine anche dopo lo spostamento
+  triple(h, g, e) {
+    const m1 = Math.floor((h + g) / 2), m2 = Math.floor((g + e) / 2);
+    return [this.best(h, 1, m1), this.best(g, m1 + 1, m2), this.best(e, m2 + 1, 36500)];
+  },
+  // per una flashcard: ±5%, con un po’ di caso tra giorni ugualmente liberi
+  card(ivl) {
+    if (ivl < 3) return ivl;
+    const f = Math.max(1, Math.round(ivl * 0.05));
+    const today = todayStr();
+    let best = ivl, bs = Infinity;
+    for (let d = Math.max(1, ivl - f); d <= ivl + f; d++) {
+      const sc = this.score(addDays(today, d)) + Math.abs(d - ivl) * 0.05 + Math.random() * 0.3;
+      if (sc < bs) { bs = sc; best = d; }
+    }
+    this.bump(addDays(today, best), 'c');
+    return best;
+  },
+  // i prossimi giorni, per l’anteprima
+  forecast(days = 7, from = 1) {
+    const today = todayStr();
+    return Array.from({ length: days }, (_, i) => { const d = addDays(today, from + i); return { d, ...this.day(d), score: this.score(d) }; });
+  },
+  // troppo pieno: molto sopra la media dei 7 giorni dopo, e non poco
+  heavy(d) {
+    const x = this.day(d);
+    const next = this.forecast(7, dayDiff(todayStr(), d) + 1);
+    const avg = next.reduce((a, y) => a + y.score, 0) / next.length;
+    return (x.s >= 3 || x.c >= 60) && this.score(d) > Math.max(20, avg * 1.4);
+  },
+  // sposta in avanti di qualche giorno le cose con l’intervallo più lungo, finché il giorno si alleggerisce
+  async lighten(d) {
+    const next = this.forecast(7, dayDiff(todayStr(), d) + 1);
+    const target = Math.max(15, (next.reduce((a, y) => a + y.score, 0) / next.length) * 1.1);
+    const secs = state.sections.filter(s => !s.archived && !s.studyhub && s.srs && s.srs.due === d && (s.srs.interval || 0) >= 4).sort((a, b) => (b.srs.interval || 0) - (a.srs.interval || 0));
+    const cards = state.cards.filter(c => !c.suspended && c.srs && c.srs.state === 'review' && localDateStr(new Date(c.srs.due)) === d && (c.srs.interval || 0) >= 4).sort((a, b) => (b.srs.interval || 0) - (a.srs.interval || 0));
+    const moved = { secs: [], cards: [] };
+    const tryMove = (ivl, w) => {
+      const max = Math.min(4, Math.max(1, Math.floor(ivl * 0.15)));
+      let best = 0, bs = this.score(d) - w;
+      for (let k = 1; k <= max; k++) { const sc = this.score(addDays(d, k)) + w; if (sc < bs) { bs = sc; best = k; } }
+      return best;
+    };
+    for (const s of secs) {
+      if (this.score(d) <= target) break;
+      const k = tryMove(s.srs.interval, this.SEC_MIN);
+      if (!k) continue;
+      const to = addDays(d, k);
+      moved.secs.push([s.id, s.srs.due, to]);
+      s.srs = { ...s.srs, due: to };
+      const m = this.map(); m.get(d).s--; this.bump(to, 's');
+    }
+    for (const c of cards) {
+      if (this.score(d) <= target) break;
+      const k = tryMove(c.srs.interval, this.CARD_MIN);
+      if (!k) continue;
+      const to = addDays(d, k);
+      moved.cards.push([c.id, c.srs.due, dayStartMs(to)]);
+      c.srs.due = dayStartMs(to);
+      const m = this.map(); m.get(d).c--; this.bump(to, 'c');
+    }
+    const ss = moved.secs.map(([id]) => secById(id)).filter(Boolean);
+    if (ss.length && typeof saveSectionsQuiet === 'function') await saveSectionsQuiet(ss);
+    const cs = moved.cards.map(([id]) => cardById(id)).filter(Boolean);
+    if (cs.length) await saveCards(cs);
+    this.touch();
+    return moved;
+  },
+  async undo(moved) {
+    const ss = [], cs = [];
+    moved.secs.forEach(([id, prev, to]) => { const s = secById(id); if (s && s.srs && s.srs.due === to) { s.srs = { ...s.srs, due: prev }; ss.push(s); } });
+    moved.cards.forEach(([id, prev, to]) => { const c = cardById(id); if (c && c.srs.due === to) { c.srs.due = prev; cs.push(c); } });
+    if (ss.length && typeof saveSectionsQuiet === 'function') await saveSectionsQuiet(ss);
+    if (cs.length) await saveCards(cs);
+    this.touch();
+    return ss.length + cs.length;
+  }
+};
+
 function nextSrs(srs, q, mode = '') {
   const cur = srs || newSrs();
   const prev = srs ? { ef: cur.ef ?? 2.5, interval: cur.interval ?? 0, reps: cur.reps ?? 0, due: cur.due ?? null } : null;
@@ -1261,13 +1414,15 @@ function nextSrs(srs, q, mode = '') {
       const hardIvl = Math.max(base + 1, Math.round(base * 1.3));
       const goodIvl = Math.max(hardIvl + 1, 6, Math.round((base + delay / 2) * ef0));
       const easyIvl = Math.max(goodIvl + 2, Math.round((base + delay) * ef0 * 1.3));
-      interval = q === 3 ? hardIvl : q === 5 ? easyIvl : goodIvl;
+      const [h2, g2, e2] = Load.triple(hardIvl, goodIvl, easyIvl);
+      interval = q === 3 ? h2 : q === 5 ? e2 : g2;
     } else {
       const base = Math.max(1, s.interval || 1);
       const hardIvl = Math.max(base + 1, Math.round(base * 1.2));
       const goodIvl = Math.max(hardIvl + 1, Math.round((base + delay / 2) * ef0));
       const easyIvl = Math.max(goodIvl + 1, Math.round((base + delay) * ef0 * 1.3));
-      interval = q === 3 ? hardIvl : q === 5 ? easyIvl : goodIvl;
+      const [h2, g2, e2] = Load.triple(hardIvl, goodIvl, easyIvl);
+      interval = q === 3 ? h2 : q === 5 ? e2 : g2;
     }
     if (q === 3) ef = Math.max(1.3, ef0 - 0.15);
     else if (q === 5) ef = ef0 + 0.15;
@@ -2266,7 +2421,7 @@ async function createNotebookFlow() {
 /* ---------------------------------------------------------------------
    Router
    --------------------------------------------------------------------- */
-const MORE_KEYS = ['suoni', 'pausa', 'doppioni', 'versioni', 'search', 'more', 'settings', 'links', 'guide', 'calendar', 'clinic', 'glossary', 'cases', 'incomplete', 'lab', 'semei', 'examq', 'micro', 'atlas', 'anat', 'pharma', 'diary', 'scores', 'viva', 'papers', 'graph', 'formato', 'ask', 'inbox', 'raccolta', 'pad', 'quiz'];
+const MORE_KEYS = ['scioltezza', 'suoni', 'pausa', 'doppioni', 'versioni', 'search', 'more', 'settings', 'links', 'guide', 'calendar', 'clinic', 'glossary', 'cases', 'incomplete', 'lab', 'semei', 'examq', 'micro', 'atlas', 'anat', 'pharma', 'diary', 'scores', 'viva', 'papers', 'graph', 'formato', 'ask', 'inbox', 'raccolta', 'pad', 'quiz'];
 function route() {
   cleanups.forEach(fn => { try { fn(); } catch { /* ignora */ } });
   cleanups = [];
@@ -2351,6 +2506,8 @@ function route() {
     case 'vie': return viewVie(p1, p2);
     case 'ascolta': return viewListen(p1, p2);
     case 'sfoglia': return viewBrowse(p1);
+    case 'attivo': return viewActive(p1);
+    case 'scioltezza': return viewFluency();
     default: return viewNotebooks();
   }
 }
@@ -4611,6 +4768,7 @@ function searchResultsHtml(q, filter = 'all', nbId = '') {
    ===================================================================== */
 
 const ICONS = {
+  scioltezza: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></svg>',
   suoni: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></svg>',
   pausa: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9h11v5a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5z"/><path d="M16 10h1.5a2.5 2.5 0 0 1 0 5H16"/><path d="M9 3c-.8 1 .8 2 0 3M12.5 3c-.8 1 .8 2 0 3"/></svg>',
   doppioni: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="11" height="13" rx="2"/><path d="M8 8h3M8 11h3"/><circle cx="16.5" cy="15.5" r="3.5"/><path d="m19 18 2.5 2.5"/></svg>',
@@ -5641,7 +5799,7 @@ async function buildBackup(withPdf) {
   const parts = [];
   let off = 0;
   const addFile = (kind, id, blob) => {
-    files.push({ kind, id, mime: blob.type || (kind === 'pdf' ? 'application/pdf' : 'image/webp'), size: blob.size, off });
+    files.push({ kind, id, mime: blob.type || (kind === 'pdf' ? 'application/pdf' : kind === 'audio' ? 'audio/webm' : 'image/webp'), size: blob.size, off, ...(blob.name ? { name: blob.name } : {}) });
     parts.push(blob);
     off += blob.size;
   };
@@ -5656,6 +5814,15 @@ async function buildBackup(withPdf) {
     for (const p of state.pdfs) {
       const rec = await DB.run('pdfblobs', 'readonly', tx => tx.objectStore('pdfblobs').get(p.id));
       if (rec && rec.blob) addFile('pdf', p.id, rec.blob);
+    }
+  }
+  // v5.13: nel backup completo anche le registrazioni e gli audio delle lezioni (stanno solo sul dispositivo)
+  if (withPdf && typeof AudioDB !== 'undefined') {
+    const ids = new Set([...state.sections, ...state.notebooks].flatMap(o => (Array.isArray(o.audios) ? o.audios : []).map(a => a && a.id).filter(Boolean)));
+    for (const id of ids) {
+      let f = null;
+      try { f = await AudioDB.get(id); } catch { f = null; }
+      if (f && f.size) addFile('audio', id, f);
     }
   }
   let folds = {};
@@ -5721,6 +5888,12 @@ async function restoreBackup(bk) {
     localPdfIds.add(f.id);
     pdfText.delete(f.id);
     pdfTextDone.delete(f.id);
+  }
+  // v5.13: le registrazioni delle lezioni
+  if (typeof AudioDB !== 'undefined') {
+    for (const f of bk.files.filter(x => x.kind === 'audio')) {
+      try { await AudioDB.put(f.id, new File([slice(f)], f.name || `${f.id}.webm`, { type: f.mime || 'audio/webm' })); } catch { /* niente */ }
+    }
   }
   // statistiche: per ogni giorno tengo il valore più alto
   if (d.stats && d.stats.d) {
