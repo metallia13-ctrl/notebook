@@ -3063,7 +3063,8 @@ async function pdfOcrApplyRemote(recs, tombs = new Map()) {
 const PDF_NUM_RE = /^[\[(\-–—·•|]*\s*(\d{1,4})\s*[\])\-–—·•|]*$/;
 const tocCompact = s => foldAccents(s).replace(/[^a-z0-9]+/g, '');
 // le righe della pagina, dall’alto (y 0) in basso (y 1)
-async function pdfPageLines(doc, n, cache) {
+// v5.12: nome diverso da pdfPageLines (02-notebook.js), che serve a dividere il PDF in argomenti
+async function pdfTocLines(doc, n, cache) {
   if (cache && cache.has(n)) return cache.get(n);
   const out = { lines: [] };
   try {
@@ -3152,7 +3153,7 @@ async function pdfTocRead({ doc, blob, from, to, signal, onWait }) {
   // senza AI: le righe che finiscono con un numero di pagina
   const rows = [];
   for (let n = from; n <= to; n++) {
-    const pl = await pdfPageLines(doc, n);
+    const pl = await pdfTocLines(doc, n);
     pl.lines.forEach(l => {
       if (Math.min(l.yb, 1 - l.yb) < 0.05) return;  // intestazione e piè di pagina
       const m = l.t.match(/^(.*?\p{L}.*?)[\s.·…_\-–—]*\s(\d{1,4}|[ivxlc]{1,7})$/iu);
@@ -3160,7 +3161,7 @@ async function pdfTocRead({ doc, blob, from, to, signal, onWait }) {
     });
   }
   if (!rows.length) {
-    const hasText = rows.length || (await pdfPageLines(doc, from)).lines.length;
+    const hasText = rows.length || (await pdfTocLines(doc, from)).lines.length;
     throw new Error(hasText
       ? 'Non trovo voci con il numero di pagina in queste pagine: controlla che siano quelle dell’indice.'
       : 'Queste pagine non hanno testo: fai prima riconoscere il testo (Altro → OCR) oppure aggiungi una chiave AI in Impostazioni.');
@@ -3174,7 +3175,7 @@ async function pdfTocRead({ doc, blob, from, to, signal, onWait }) {
 async function pdfTocMap(doc, entries, { offset = null, skip = null, signal, onProgress = () => {} } = {}) {
   const N = doc.numPages;
   const cache = new Map();
-  const lines = n => pdfPageLines(doc, n, cache);
+  const lines = n => pdfTocLines(doc, n, cache);
   const nums = new Map();
   const isToc = n => !!(skip && n >= skip.from && n <= skip.to);
   const numOf = async n => { if (isToc(n)) return null; if (!nums.has(n)) nums.set(n, pdfPrintedNo(await lines(n))); return nums.get(n); };

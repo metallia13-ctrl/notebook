@@ -10,7 +10,7 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '5.11';
+const APP_VERSION = '5.12';
 
 /* v4.72: registro degli errori. Quello che va storto (errori del programma e messaggi rossi)
    resta annotato su questo dispositivo: lo vedi in Impostazioni → Backup e app e lo puoi copiare. */
@@ -3368,7 +3368,12 @@ async function readClipboardImageBlobs() {
   if (!navigator.clipboard || typeof navigator.clipboard.read !== 'function') {
     throw new Error('Questo browser non permette la lettura diretta degli appunti: usa Incolla (o Ctrl+V) dentro Modifica.');
   }
-  const items = await navigator.clipboard.read();
+  let items;
+  // v5.12: il messaggio del browser (in inglese) diventa una frase che si capisce
+  try { items = await navigator.clipboard.read(); } catch (e) {
+    if (e && (e.name === 'NotAllowedError' || /permission|denied/i.test(e.message || ''))) throw new Error('Il browser non mi ha dato il permesso di leggere gli appunti: consentilo quando te lo chiede, oppure tieni premuto nel testo e scegli Incolla.');
+    throw new Error('Non riesco a leggere gli appunti: tieni premuto nel testo e scegli Incolla.');
+  }
   const out = [];
   for (const item of items) {
     const type = (item.types || []).find(t => t.startsWith('image/'));
@@ -5659,13 +5664,16 @@ async function buildBackup(withPdf) {
   let pads = {};
   if (typeof Pad !== 'undefined') Pad.flush();
   if (typeof PadDB !== 'undefined') { try { pads = await PadDB.all(); } catch { pads = {}; } }
+  // v5.12: anche il testo letto con l’OCR (costa tempo e chiamate all’AI rifarlo)
+  let ocr = [];
+  try { if (DB.db && DB.db.objectStoreNames.contains('pdfocr')) ocr = await DB.all('pdfocr'); } catch { ocr = []; }
   const st = S();
   const prefs = {};
   ['theme', 'readFont', 'readSize', 'readSpacing', 'pagesPerSection', 'newPerDay', 'aiCloze', 'aiQuestions', 'showImages', 'keepPdfImages', 'anki'].forEach(k => { if (st[k] !== undefined) prefs[k] = st[k]; });
   const header = {
     app: 'studyhub-notebook', version: 5, exported: new Date().toISOString(), appVersion: APP_VERSION,
     notebooks: state.notebooks, sections: state.sections, cards: state.cards, links: state.links,
-    pdfs: state.pdfs, images, pads, stats: Stats.load(), folds, prefs, files
+    pdfs: state.pdfs, images, pads, stats: Stats.load(), folds, prefs, files, ocr
   };
   const hb = new TextEncoder().encode(JSON.stringify(header));
   const blob = new Blob([BK_MAGIC, String(hb.length).padStart(12, '0') + '\n', hb, ...parts], { type: 'application/octet-stream' });
@@ -5729,6 +5737,15 @@ async function restoreBackup(bk) {
     const seen = new Set((st.exams || []).map(x => `${x.d}|${x.key}|${x.score}|${x.n}`));
     st.exams = [...(st.exams || []), ...(d.stats.exams || []).filter(x => !seen.has(`${x.d}|${x.key}|${x.score}|${x.n}`))].slice(-60);
     Stats.save();
+  }
+  // v5.12: l’OCR delle pagine scansionate; se c’è già sul dispositivo, tengo quello più recente
+  if (Array.isArray(d.ocr) && d.ocr.length) {
+    try {
+      const have = new Map((await DB.all('pdfocr')).map(r => [r.id, r]));
+      const put = d.ocr.filter(r => r && r.id && (!have.has(r.id) || (r.t || 0) > (have.get(r.id).t || 0)));
+      if (put.length) await DB.bulkPut('pdfocr', put);
+      if (typeof pdfOcrCache !== 'undefined') put.forEach(r => pdfOcrCache.delete(r.id));
+    } catch { /* niente */ }
   }
   if (d.pads && typeof d.pads === 'object' && typeof PadDB !== 'undefined') {
     for (const [k, v] of Object.entries(d.pads)) {

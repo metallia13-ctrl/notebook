@@ -1788,6 +1788,13 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.12", title: "Correzioni dal controllo generale", html: `      <ul>
+        <li><strong>Importa un PDF “Per argomenti”</strong> funziona di nuovo: dalla 5.00 si fermava con “Non riesco a leggere il testo del PDF”. La lettura dell’indice per i segnalibri usava una funzione con lo stesso nome di quella che divide il PDF per titoli, e la copriva.</li>
+        <li><strong>🎯 Allenamento</strong>: a ogni visita la pagina aggiungeva un ascoltatore in più, così dopo qualche visita un tocco avviava l’esercizio due, tre, cinque volte. Ora ce n’è sempre uno.</li>
+        <li><strong>Backup</strong>: ora contiene anche il testo letto con l’OCR nelle pagine scansionate, che prima andava rifatto dopo un ripristino. Se sul dispositivo c’è già un OCR più recente, resta quello.</li>
+        <li>Quando il browser non dà il permesso di leggere gli appunti (Incolla immagine), il messaggio è in italiano e dice cosa fare, invece dell’errore tecnico in inglese.</li>
+        <li>L’ascolto in sequenza non accumula più ascoltatori nascosti a ogni nuovo ascolto.</li>
+      </ul>` },
   { v: "5.11", title: "Ripasso leggero per i giorni no: riletta, ascolto, mezzo ripasso, rimanda e flashcard da sfogliare", html: `      <ul>
         <li><strong>📖 Riletta</strong>: nei giorni in cui ripetere è troppo, rileggi la sezione e segna “Riletta” (in fondo a Leggi). Il ripasso vero torna <strong>domani</strong>, con l’intervallo e la facilità di prima: non conta come ripasso, ma la giornata conta per la serie.</li>
         <li><strong>🌧 Ripasso leggero</strong>: sotto il titolo di ogni sezione da ripassare. Oltre alla riletta: <strong>🎧 Ascoltala fino in fondo</strong> (vale come riletta, anche con l’ascolto in sequenza), <strong>🔑 Mezzo ripasso</strong> (ripeti a voce solo la scaletta: torna fra metà del tempo che darebbe Bene), <strong>🕒 Rimanda</strong> senza fare niente, e “L’ho già riletta” se l’hai fatto sul libro.</li>
@@ -9220,7 +9227,10 @@ function viewQuizHub(tabParam = '') {
 
   $('#qhNb').addEventListener('change', e => { quizHubState.nb = e.target.value; draw(); });
   $('#qhQ').addEventListener('input', e => { quizHubState.q = e.target.value; draw(); });
-  $('#view').addEventListener('click', e => {
+  // v5.12: l’ascoltatore sta su #view, che resta tra una pagina e l’altra: va tolto quando esci,
+  // altrimenti a ogni visita se ne aggiunge uno (e un tocco apriva l’esercizio più volte)
+  const view = $('#view');
+  const onHubClick = e => {
     const t = e.target.closest('[data-qtab]');
     if (t) { quizHubState.tab = t.dataset.qtab; draw(); return; }
     const smart = e.target.closest('[data-qh="smart"]');
@@ -9265,7 +9275,9 @@ function viewQuizHub(tabParam = '') {
       if (quizHubState.nb) eqState.nb = quizHubState.nb;
       go('#/examq/quiz');
     }
-  });
+  };
+  view.addEventListener('click', onHubClick);
+  addCleanup(() => view.removeEventListener('click', onHubClick));
 }
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined') init();

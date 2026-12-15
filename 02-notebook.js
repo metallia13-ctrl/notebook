@@ -14236,7 +14236,8 @@ const Playlist = {
       if (a === 'stop') this.stop();
     });
     $('[data-pl-rate]', bar).addEventListener('change', e => { S().ttsRate = +e.target.value; Settings.save(); if (this.playing) this.speak(); });
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && this.playing) this.keepAwake(true); });
+    // v5.12: la barra si rifà a ogni ascolto, l’ascoltatore sul documento basta una volta
+    if (!this.visOn) { this.visOn = true; document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && this.playing) this.keepAwake(true); }); }
   },
   paint() {
     if (!this.bar) return;
