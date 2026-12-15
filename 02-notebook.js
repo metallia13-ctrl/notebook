@@ -1109,12 +1109,26 @@ async function cropSectionImage(sec, imageId) {
   let src, boxX;
   if (cropRec && okBlob(cropRec.orig)) { src = okBlob(cropRec.orig); boxX = cropRec.box; }
   else { src = (inkRec && okBlob(inkRec.orig)) || imX; boxX = { x: 0, y: 0, w: 1, h: 1 }; }
-  const boxN = await imageCropEditor(src, boxX, { note: inkRec ? 'Le scritte fatte sull’immagine restano e si spostano con il ritaglio.' : '' });
+  // v5.03: si può anche girare, se sull’immagine non c’è ancora niente che dipende dalla posizione
+  const annX = typeof atlasAnnOf === 'function' ? atlasAnnOf(sec, imageId, false) : { strokes: [], texts: [] };
+  const canTurn = !inkRec && !(labelSets(sec)[imageId]?.masks || []).length && !ImgNotes.of(imageId).length
+    && !annX.strokes.length && !annX.texts.length && !(cropRec && ((cropRec.lost || []).length || (cropRec.lostN || []).length || cropRec.lostA));
+  const srcC = { ...src };
+  const notes = [inkRec ? 'Le scritte fatte sull’immagine restano e si spostano con il ritaglio.' : '', canTurn ? 'Con ⟲ ⟳ la giri.' : ''].filter(Boolean).join(' ');
+  const boxN = await imageCropEditor(srcC, boxX, { note: notes, rotate: canTurn });
   if (!boxN) return false;
-  const same = ['x', 'y', 'w', 'h'].every(k => Math.abs(boxN[k] - boxX[k]) < 0.002);
+  const turned = srcC.blob !== src.blob;
+  if (turned) {
+    // la foto girata diventa il nuovo originale
+    try { src = await saveImage({ blob: srcC.blob, w: srcC.w, h: srcC.h }, sec.notebookId); }
+    catch (err) { toast(err.message || 'Non riesco a girare l’immagine', 'err'); return false; }
+    boxX = { x: 0, y: 0, w: 1, h: 1 };
+  }
+  const same = !turned && ['x', 'y', 'w', 'h'].every(k => Math.abs(boxN[k] - boxX[k]) < 0.002);
   if (same) return false;
   const full = boxN.x < 0.002 && boxN.y < 0.002 && boxN.w > 0.996 && boxN.h > 0.996;
-  const before = JSON.parse(JSON.stringify({ md: sec.md, imgInk: sec.imgInk || null, imgCrop: sec.imgCrop || null, labels: sec.labels || null }));
+  const before = JSON.parse(JSON.stringify({ md: sec.md, imgInk: sec.imgInk || null, imgCrop: sec.imgCrop || null, labels: sec.labels || null, atlasAnn: sec.atlasAnn || null }));
+  let notesUndo = null;
   try {
     const clean = full ? src : await saveImage(await cropBlob(src, boxN), sec.notebookId);
     const WN = clean.w, HN = clean.h, WX = imX.w || 1, HX = imX.h || 1;
@@ -1165,17 +1179,74 @@ async function cropSectionImage(sec, imageId) {
       sec.labels = next;
     }
     if (!full && lost.length) nextCrop[disp.id].lost = lost.map(m => ({ ...m, x: +m.x.toFixed(4), y: +m.y.toFixed(4), w: +m.w.toFixed(4), h: +m.h.toFixed(4) }));
+    // v5.03: anche le definizioni e i segni dell’Atlante seguono il ritaglio
+    if (disp.id !== imageId) {
+      const toO = (x, y) => [boxX.x + x * boxX.w, boxX.y + y * boxX.h];
+      const toN = (x, y) => [(x - boxN.x) / boxN.w, (y - boxN.y) / boxN.h];
+      const inN = (x, y) => x >= boxN.x && x <= boxN.x + boxN.w && y >= boxN.y && y <= boxN.y + boxN.h;
+      const r4 = v => +v.toFixed(4);
+      // definizioni (riquadri in frazioni dell’immagine)
+      const oldNotes = ImgNotes.of(imageId);
+      const nSrc = [
+        ...oldNotes.map(n => { const [x, y] = toO(n.x, n.y); return { ...n, x, y, w: n.w * boxX.w, h: n.h * boxX.h }; }),
+        ...((cropRec && cropRec.lostN) || [])
+      ];
+      if (nSrc.length) {
+        const keepN = [], lostN = [];
+        nSrc.forEach(n => {
+          if (!inN(n.x + n.w / 2, n.y + n.h / 2)) { lostN.push(n); return; }
+          const [x0, y0] = toN(Math.max(n.x, boxN.x), Math.max(n.y, boxN.y));
+          const [x1, y1] = toN(Math.min(n.x + n.w, boxN.x + boxN.w), Math.min(n.y + n.h, boxN.y + boxN.h));
+          keepN.push({ ...n, x: r4(x0), y: r4(y0), w: r4(x1 - x0), h: r4(y1 - y0) });
+        });
+        notesUndo = { id: disp.id, notes: JSON.parse(JSON.stringify(ImgNotes.of(disp.id))) };
+        await ImgNotes.set(disp.id, keepN);
+        if (!full && lostN.length) nextCrop[disp.id].lostN = lostN.map(n => ({ ...n, x: r4(n.x), y: r4(n.y), w: r4(n.w), h: r4(n.h) }));
+      }
+      // segni dell’Atlante: tratti (punti in frazioni, spessore su 1000 di larghezza) e note
+      const oldA = sec.atlasAnn && sec.atlasAnn[imageId];
+      const lostA0 = (cropRec && cropRec.lostA) || null;
+      if (oldA || lostA0) {
+        const sO = [
+          ...((oldA && oldA.strokes) || []).map(st => ({ ...st, p: (st.p || []).map(([x, y]) => toO(x, y)), w: (st.w || 4) * boxX.w })),
+          ...((lostA0 && lostA0.strokes) || [])
+        ];
+        const tO = [
+          ...((oldA && oldA.texts) || []).map(t => { const [x, y] = toO(t.x, t.y); return { ...t, x, y }; }),
+          ...((lostA0 && lostA0.texts) || [])
+        ];
+        const keep = { strokes: [], texts: [] }, gone = { strokes: [], texts: [] };
+        sO.forEach(st => {
+          const pts = st.p || [];
+          if (!pts.length) return;
+          const cx = pts.reduce((a, q) => a + q[0], 0) / pts.length, cy = pts.reduce((a, q) => a + q[1], 0) / pts.length;
+          if (!inN(cx, cy)) { gone.strokes.push(st); return; }
+          keep.strokes.push({ ...st, p: pts.map(([x, y]) => toN(x, y).map(r4)), w: +((st.w || 4) / boxN.w).toFixed(2) });
+        });
+        tO.forEach(t => {
+          if (!inN(t.x, t.y)) { gone.texts.push(t); return; }
+          const [x, y] = toN(t.x, t.y);
+          keep.texts.push({ ...t, x: r4(x), y: r4(y) });
+        });
+        const nextA = { ...(sec.atlasAnn || {}) };
+        delete nextA[imageId];
+        if (keep.strokes.length || keep.texts.length) nextA[disp.id] = keep;
+        sec.atlasAnn = nextA;
+        if (!full && (gone.strokes.length || gone.texts.length)) nextCrop[disp.id].lostA = gone;
+      }
+    }
     sec.md = String(sec.md).split(`(img:${imageId})`).join(`(img:${disp.id})`);
     await saveSection(sec);
     scheduleSync();
-    const cand = [imageId, inkRec && inkRec.orig, cropRec && cropRec.orig, clean.id, disp.id].filter(Boolean);
+    const cand = [imageId, inkRec && inkRec.orig, cropRec && cropRec.orig, clean.id, disp.id, turned && src.id].filter(Boolean);
     let undone = false;
     toast(full ? 'Immagine di nuovo intera' : 'Immagine ritagliata: l’originale resta da parte, la puoi riallargare quando vuoi', '', {
       label: 'Annulla',
       fn: async () => {
         undone = true;
         Object.assign(sec, { md: before.md });
-        ['imgInk', 'imgCrop', 'labels'].forEach(k2 => { if (before[k2]) sec[k2] = before[k2]; else delete sec[k2]; });
+        ['imgInk', 'imgCrop', 'labels', 'atlasAnn'].forEach(k2 => { if (before[k2]) sec[k2] = before[k2]; else delete sec[k2]; });
+        if (notesUndo) await ImgNotes.set(notesUndo.id, notesUndo.notes);
         await saveSection(sec);
         if (location.hash.startsWith('#/sec/')) route();
         setTimeout(() => removeOrphanImages(cand), 1500);

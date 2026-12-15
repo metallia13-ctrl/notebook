@@ -1361,7 +1361,7 @@ function attachInlineAtlasAnn(root, sec) {
   });
 }
 
-function openAtlasViewer({ kind, items, startIdx = 0, onChanged = null }) {
+function openAtlasViewer({ kind, items, startIdx = 0, onChanged = null, dirty = false }) {
   if (!items.length) { toast('Nessuna immagine da mostrare'); return; }
   const cfg = SPECIALS[kind];
   let idx = Math.max(0, Math.min(items.length - 1, startIdx));
@@ -1369,7 +1369,7 @@ function openAtlasViewer({ kind, items, startIdx = 0, onChanged = null }) {
   let revealed = false;
   let pinned = null;
   let notesOpen = false;
-  let changed = false;
+  let changed = dirty;
 
   // Stato annotazioni (v4.20)
   let annotating = false;
@@ -1471,7 +1471,9 @@ function openAtlasViewer({ kind, items, startIdx = 0, onChanged = null }) {
         <button type="button" class="btn sm" data-av="addphoto">＋ Foto</button>
         <button type="button" class="btn sm" data-av="labels" id="avLblBtn">🏷 Etichette</button>
         <button type="button" class="btn sm" data-av="io">🧩 Occlusion</button>
-        <button type="button" class="btn sm" data-av="recrop" id="avRecropBtn" hidden>✂ Ritaglia</button>
+        <button type="button" class="btn sm" data-av="crop" title="Tieni solo una parte della foto o girala (l’originale resta da parte)">✂ Ritaglia</button>
+        <button type="button" class="btn sm" data-av="recrop" id="avRecropBtn" hidden>📄 Ritaglia dal PDF</button>
+        <button type="button" class="btn sm" data-av="more" title="Scrivi sull’immagine con frecce e forme, sposta, dimensione, affianca">⋯ Altro</button>
         <button type="button" class="btn sm ghost" data-av="open">📄 Scheda</button>
       </footer>
       <div class="av-pop-bg" id="avPopBg" hidden></div>
@@ -2046,6 +2048,36 @@ function openAtlasViewer({ kind, items, startIdx = 0, onChanged = null }) {
     if (notify && changed && onChanged) onChanged();
   };
 
+  // v5.03: ritaglia, scrivi, sposta… come per le immagini delle sezioni. Il visore si chiude,
+  // l’operazione lavora sulla scheda e poi si riapre sulla stessa foto (anche se ha cambiato id).
+  const runImgOp = async op => {
+    const it0 = cur();
+    const sec = it0.sec, oldId = it0.imgId, pos = it0.photoIdx || 0;
+    const first = items.findIndex(x => x.sec.id === sec.id);
+    close(false);
+    // il tocco che ha scelto l’azione finisce prima che si apra la finestra successiva
+    await new Promise(r => setTimeout(r, 30));
+    let ok = false;
+    try { ok = !!(await op(sec, oldId)); } catch (err) { toast(err.message || 'Operazione non riuscita', 'err'); }
+    // alcune finestre (Sposta) restano aperte dopo aver risposto: aspetto che le chiudi, anche quelle che seguono
+    const mr = $('#modalRoot');
+    for (let quiet = 0, n = 0; quiet < 3 && n < 9000; n++) {
+      await new Promise(r => setTimeout(r, 150));
+      quiet = mr.children.length ? 0 : quiet + 1;
+    }
+    if (ok) { rehydrateMissing(); $$(`img[data-img="${oldId}"]`).forEach(x => { x.dataset.state = ''; }); hydrateImages(document.body); }
+    const fresh = atlasSlidesFrom([secById(sec.id) || sec]);
+    const next = items.filter(x => x.sec.id !== sec.id);
+    const at = first < 0 ? 0 : first;
+    next.splice(at, 0, ...fresh);
+    // le altre schede tengono il numero giusto di foto
+    if (!next.length) { if ((ok || changed) && onChanged) onChanged(); return; }
+    let i2 = fresh.findIndex(x => x.imgId === oldId);
+    if (i2 < 0) i2 = Math.min(pos, fresh.length - 1);
+    const startIdx2 = fresh.length ? at + Math.max(0, i2) : Math.min(at, next.length - 1);
+    openAtlasViewer({ kind, items: next, startIdx: startIdx2, onChanged, dirty: ok || changed });
+  };
+
   const onKey = e => {
     const typing = e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
     if (e.key === 'Escape') {
@@ -2124,10 +2156,23 @@ function openAtlasViewer({ kind, items, startIdx = 0, onChanged = null }) {
     else if (act === 'labels') { close(); startLabels(it.sec, it.imgId); }
     else if (act === 'io') { close(); openOcclusionEditor({ imageId: it.imgId, notebookId: it.sec.notebookId, sectionId: it.sec.id }); }
     else if (act === 'recrop') {
-      close(false);
-      const ok = await recropImage(it.imgId);
-      if (ok) { rehydrateMissing(); if (onChanged) onChanged(); }
-      openAtlasViewer({ kind, items, startIdx: idx, onChanged });
+      await runImgOp((sec, id) => recropImage(id));
+    }
+    else if (act === 'crop') {
+      await runImgOp(cropSectionImage);
+    }
+    else if (act === 'more') {
+      const rowInfo = typeof imgRowInfo === 'function' ? imgRowInfo(it.sec.md || '', it.imgId) : null;
+      const k = await actionSheet('Altro su questa immagine', [
+        { key: 'ink', label: `✏️ ${imgInkOf(it.sec)[it.imgId] ? 'Modifica le scritte' : 'Scrivi sull’immagine'} (frecce, forme, testo)` },
+        { key: 'move', label: '↕ Sposta (su, giù, in un’altra scheda) o elimina' },
+        { key: 'size', label: '↔ Dimensione e posizione nella scheda' },
+        ...(atlasImagesOf(it.sec).length > 1 ? [{ key: 'row', label: rowInfo && rowInfo.row.length > 1 ? '⇆ Affiancate: separa…' : '⇆ Affianca a un’altra immagine della scheda' }] : [])
+      ]);
+      if (k === 'ink') await runImgOp(openImageInkEditor);
+      else if (k === 'move') await runImgOp(moveImageFlow);
+      else if (k === 'size') await runImgOp(imageSizeSheet);
+      else if (k === 'row') await runImgOp(imageRowFlow);
     }
     else if (act === 'addphoto') {
       const added = await addPhotosToAtlasSec(it.sec);

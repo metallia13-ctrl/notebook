@@ -1740,6 +1740,12 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.03", title: "Atlante: ritaglia e tutti gli strumenti delle immagini", html: `      <ul>
+        <li>Nel visore dell’Atlante c’è <strong>✂ Ritaglia</strong> per ogni foto, anche per quelle caricate direttamente: tieni solo la parte utile, l’originale resta da parte e con “Cambia il ritaglio” la riallarghi quando vuoi.</li>
+        <li>Se sulla foto non hai ancora messo segni, definizioni o etichette, nel ritaglio la puoi anche <strong>girare con ⟲ ⟳</strong>. Vale anche per le immagini delle sezioni.</li>
+        <li><strong>⋯ Altro</strong> nel visore: ✏️ Scrivi sull’immagine (frecce, forme, testo), ↕ Sposta o elimina, ↔ Dimensione e posizione, ⇆ Affianca. Annota, Definizioni, Etichette e Occlusion c’erano già.</li>
+        <li>Ritagliando, i segni di Annota, le definizioni e le etichette si spostano con l’immagine; quelli che restano fuori si tengono da parte e tornano se riallarghi il ritaglio. Prima le definizioni si perdevano anche nelle sezioni.</li>
+      </ul>` },
   { v: "5.02", title: "Tira giù per sincronizzare", html: `      <ul>
         <li>Nella home, nella pagina di un notebook e nel Ripasso, con la pagina in cima, <strong>trascina in giù</strong>: quando la freccia si gira, rilascia e parte la sincronizzazione con Drive.</li>
         <li>Quando riapri l’app sincronizza subito anche se era passato poco (prima aspettava un minuto), e se appena riaperta la rete non è ancora pronta riprova da sola dopo qualche secondo.</li>
