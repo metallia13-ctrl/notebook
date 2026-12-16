@@ -10,14 +10,14 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '5.13';
+const APP_VERSION = '5.15';
 /* v5.13: ogni file dice la sua versione (la riga in cima a ogni file e, per lo stile e la pagina,
    --nb-css-ver e <meta name="nb-ver">). Qui c’è quella che serve: se su GitHub resta un file
    vecchio, l’app se ne accorge e lo dice, invece di funzionare a metà. */
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.13';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.15';
 const NB_FILE_WANT = {
-  '01-base.js': '5.13', '02-notebook.js': '5.13', '03-flashcard.js': '5.13', '04-pdf.js': '5.13', '05-clinica.js': '5.13',
-  '06-app.js': '5.13', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.13', 'style.css': '5.13', 'index.html': '5.13'
+  '01-base.js': '5.15', '02-notebook.js': '5.14', '03-flashcard.js': '5.15', '04-pdf.js': '5.13', '05-clinica.js': '5.14',
+  '06-app.js': '5.15', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.15', 'style.css': '5.15', 'index.html': '5.13'
 };
 const verNo = v => { const m = String(v || '').match(/(\d+)\.(\d+)/); return m ? +m[1] * 1000 + +m[2] : 0; };
 function fileVersions() {
@@ -467,7 +467,7 @@ function newSection(nbId, { title, md, questions, source, groupId } = {}) {
 function repairClozeLine(line) {
   if (line.indexOf('==') < 0) return line;
   // "==" finito dentro l’apertura di un’evidenziatura: {{u==|testo → {{u|testo
-  line = line.replace(/\{\{(u[cafismygbpovrtl]?|[cafismygbpovrtl])==\|/g, '{{$1|');
+  line = line.replace(/\{\{(u[cafismygbpovrtlk]?|[cafismygbpovrtlk])==\|/g, '{{$1|');
   let out = '';
   let open = -1;        // dove si è aperto il cloze (in out)
   let boldAt = -1;      // dove si è aperto il grassetto
@@ -543,7 +543,7 @@ function repairClozeLine(line) {
       i += 2;
       continue;
     }
-    const w = /^\{\{(?:u[cafismygbpovrtl]?|[cafismygbpovrtl])\|/.exec(line.slice(i, i + 5));
+    const w = /^\{\{(?:u[cafismygbpovrtlk]?|[cafismygbpovrtlk])\|/.exec(line.slice(i, i + 5));
     if (w) { wraps.push(out.length); out += w[0]; i += w[0].length; continue; }
     if (line.startsWith('}}', i)) {
       if (wraps.length) {
@@ -1551,8 +1551,8 @@ function renderMd(md) {
     html = mk.parse ? mk.parse(src2, { gfm: true, breaks: false }) : mk(src2);
   } else {
     html = src2.split(/\n{2,}/).map(p => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`).join('')
-      .replace(/&lt;mark class=&quot;(cz|hl hl-[cafismygbpovrtl])&quot;&gt;/g, '<mark class="$1">').replace(/&lt;\/mark&gt;/g, '</mark>')
-      .replace(/&lt;u class=&quot;(ul(?: ul-[cafismygbpovrtl])?)&quot;&gt;/g, '<u class="$1">').replace(/&lt;\/u&gt;/g, '</u>')
+      .replace(/&lt;mark class=&quot;(cz|kw|hl hl-[cafismygbpovrtlk])&quot;&gt;/g, '<mark class="$1">').replace(/&lt;\/mark&gt;/g, '</mark>')
+      .replace(/&lt;u class=&quot;(ul(?: ul-[cafismygbpovrtlk])?)&quot;&gt;/g, '<u class="$1">').replace(/&lt;\/u&gt;/g, '</u>')
       .replace(/&lt;a class=&quot;xref&quot; href=&quot;(#\/sec\/[a-z0-9]+)&quot;(?: data-h=&quot;([^&]*)&quot;)?[^&]*?(?:&quot;[^&]*?)*&gt;(.*?)&lt;\/a&gt;/g, (m, href, h, txt) => `<a class="xref" href="${href}"${h ? ` data-h="${h}"` : ''}>${txt}</a>`)
       .replace(/&lt;span class=&quot;xref missing&quot;[^&]*?(?:&quot;[^&]*?)*&gt;(.*?)&lt;\/span&gt;/g, '<span class="xref missing">$1</span>')
       .replace(/&lt;img class=&quot;nb-img&quot; data-img=&quot;([a-z0-9]+)&quot;[^&]*?(?:&quot;[^&]*?)*&gt;/g, '<img class="nb-img" data-img="$1" alt="">');
@@ -2508,6 +2508,7 @@ function route() {
     case 'sfoglia': return viewBrowse(p1);
     case 'attivo': return viewActive(p1);
     case 'scioltezza': return viewFluency();
+    case 'allena': return viewTrain(p1, p2, p3);
     default: return viewNotebooks();
   }
 }
@@ -3170,13 +3171,14 @@ const HL_CLASSIC_COLORS = [
 const HL_COLORS = [...HL_PASTEL_COLORS, ...HL_CLASSIC_COLORS];
 const HL_PASTEL_KEYS = new Set(HL_PASTEL_COLORS.map(c => c.key));
 const HL_PASTEL_HEX = new Set(HL_PASTEL_COLORS.map(c => c.hex.toLowerCase()));
-const isUlMark = k => k === 'u' || /^u[cafismygbpovrtl]$/.test(String(k || ''));
-const MARK_RE = /\{\{(u[cafismygbpovrtl]?|[cafismygbpovrtl])\|((?:(?!\{\{|\}\})[^\n])*)\}\}/g;
+const isUlMark = k => k === 'u' || /^u[cafismygbpovrtlk]$/.test(String(k || ''));
+const MARK_RE = /\{\{(u[cafismygbpovrtlk]?|[cafismygbpovrtlk])\|((?:(?!\{\{|\}\})[^\n])*)\}\}/g;
 function renderMarks(src) {
   let out = src;
   // dall’interno verso l’esterno, finché ce ne sono: regge anche più livelli uno dentro l’altro (es. evidenziato + sottolineato colorato)
   for (let i = 0; i < 8; i++) {
-    const next = out.replace(MARK_RE, (m, k, t) => k === 'u' ? `<u class="ul">${t}</u>`
+    // v5.14: {{k|…}} = parola chiave
+    const next = out.replace(MARK_RE, (m, k, t) => k === 'k' ? `<mark class="kw">${t}</mark>` : k === 'u' ? `<u class="ul">${t}</u>`
       : k.startsWith('u') ? `<u class="ul ul-${k.slice(1)}">${t}</u>`
       : `<mark class="hl hl-${k}">${t}</mark>`);
     if (next === out) break;
@@ -3194,7 +3196,7 @@ const stripMarks = md => {
 // Tutto ciò che nel Markdown c’è ma nel testo mostrato non si vede: grassetti, cloze (con suggerimento),
 // evidenziature, tag HTML, link [testo](indirizzo), collegamenti [[Titolo|testo]], escape \*, segni di
 // elenco, titoli e citazioni a inizio riga, separatori delle tabelle
-const MARKUP_GAP = '(?:\\*{1,3}|_{1,2}|==|~~|`|\\{\\{(?:u[cafismygbpovrtl]?|[cafismygbpovrtl])\\||\\}\\}|<[^>\\n]{1,80}>|::(?:(?!==)[^\\n])*(?===)|\\]\\([^)\\n]*\\)|\\[\\[(?:[^\\]|\\n]*\\|)?|\\]\\]|\\[|\\\\(?=[!-/:-@\\[-`{-~])|(?:^|(?<=\\n))[ \\t]*(?:[-*+]|\\d{1,3}[.)]|#{1,6}|>)[ \\t]+|[ \\t]*\\|[ \\t]*)*';
+const MARKUP_GAP = '(?:\\*{1,3}|_{1,2}|==|~~|`|\\{\\{(?:u[cafismygbpovrtlk]?|[cafismygbpovrtlk])\\||\\}\\}|<[^>\\n]{1,80}>|::(?:(?!==)[^\\n])*(?===)|\\]\\([^)\\n]*\\)|\\[\\[(?:[^\\]|\\n]*\\|)?|\\]\\]|\\[|\\\\(?=[!-/:-@\\[-`{-~])|(?:^|(?<=\\n))[ \\t]*(?:[-*+]|\\d{1,3}[.)]|#{1,6}|>)[ \\t]+|[ \\t]*\\|[ \\t]*)*';
 // caratteri che nel Markdown possono essere scritti come entità HTML
 const CHAR_ALT = { '&': '(?:&|&amp;)', '<': '(?:<|&lt;)', '>': '(?:>|&gt;)', '"': '(?:"|&quot;)', '\u00a0': '(?:\u00a0|&nbsp;| )', '’': '(?:’|\')', '‘': '(?:‘|\')', '“': '(?:“|")', '”': '(?:”|")' };
 const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -3237,10 +3239,10 @@ function findSourceRange(md, selText, occurrence) {
   if (xo > xc) { const i = md.indexOf(']]', r.end); if (i >= 0) r.end = i + 2; }
   const lk = slice().match(/^[^[]*\]\([^)\n]*\)/);
   if (lk) { const i = md.lastIndexOf('[', r.start); if (i >= 0 && md.slice(i, r.start).indexOf('\n') < 0) r.start = i; }
-  const opens = (slice().match(/\{\{(?:u[cafismygbpovrtl]?|[cafismygbpovrtl])\|/g) || []).length;
+  const opens = (slice().match(/\{\{(?:u[cafismygbpovrtlk]?|[cafismygbpovrtlk])\|/g) || []).length;
   const closes = (slice().match(/\}\}/g) || []).length;
   if (opens > closes && md.slice(r.end, r.end + 2) === '}}') r.end += 2;
-  const preOpen = closes > opens ? md.slice(Math.max(0, r.start - 5), r.start).match(/\{\{(?:u[cafismygbpovrtl]?|[cafismygbpovrtl])\|$/) : null;
+  const preOpen = closes > opens ? md.slice(Math.max(0, r.start - 5), r.start).match(/\{\{(?:u[cafismygbpovrtlk]?|[cafismygbpovrtlk])\|$/) : null;
   if (preOpen) r.start -= preOpen[0].length;
   return r;
 }
@@ -3256,7 +3258,7 @@ function markupSpans(md) {
     for (let i = 0; i < line.length; i++) {
       if (line[i] === '`') { const k = line.indexOf('`', i + 1); if (k > i) { i = k; continue; } }
       if (line.startsWith('**', i)) { if (bolds.length) spans.push([off + bolds.pop(), off + i + 2]); else bolds.push(i); i++; continue; }
-      const mw = /^\{\{(?:u[cafismygbpovrtl]?|[cafismygbpovrtl])\|/.exec(line.slice(i, i + 5));
+      const mw = /^\{\{(?:u[cafismygbpovrtlk]?|[cafismygbpovrtlk])\|/.exec(line.slice(i, i + 5));
       if (mw) { wraps.push(i); i += mw[0].length - 1; continue; }
       if (line.startsWith('}}', i) && wraps.length) { spans.push([off + wraps.pop(), off + i + 2]); i++; continue; }
     }
@@ -3290,7 +3292,7 @@ function applyMarkToMd(md, r0, kind) {
     const segs = [];
     let s0 = r0.start;
     for (let i = r0.start; i < r0.end; i++) {
-      if (md[i] === '|' && !/\{\{(?:u[cafismygbpovrtl]?|[cafismygbpovrtl])$/.test(md.slice(Math.max(0, i - 4), i))) { segs.push([s0, i]); s0 = i + 1; }
+      if (md[i] === '|' && !/\{\{(?:u[cafismygbpovrtlk]?|[cafismygbpovrtlk])$/.test(md.slice(Math.max(0, i - 4), i))) { segs.push([s0, i]); s0 = i + 1; }
     }
     if (segs.length) {
       segs.push([s0, r0.end]);
@@ -3323,12 +3325,14 @@ function applyMarkToMd(md, r0, kind) {
   const inner = md.slice(r.start, r.end);
   const before = md.slice(0, r.start);
   const after = md.slice(r.end);
-  const wrap = before.match(/\{\{(u[cafismygbpovrtl]?|[cafismygbpovrtl])\|$/);
+  const wrap = before.match(/\{\{(u[cafismygbpovrtlk]?|[cafismygbpovrtlk])\|$/);
   if (wrap && after.startsWith('}}')) {
     const prev = wrap[1];
     const openLen = wrap[0].length;
     // stesso tipo e colore: toglie; stessa famiglia (evidenziatore↔evidenziatore o sottolineatura↔sottolineatura): cambia colore; famiglia diversa: annida!
     if (prev === kind || kind === 'none') return before.slice(0, -openLen) + inner + after.slice(2);
+    // v5.14: la parola chiave convive con colori e sottolineature (si annida, non li sostituisce)
+    if (prev === 'k' || kind === 'k') return `${before}{{${kind}|${inner}}}${after}`;
     if (isUlMark(prev) === isUlMark(kind)) return `${before.slice(0, -openLen)}{{${kind}|${inner}}}${after.slice(2)}`;
   }
   if (kind === 'none') return stripMarksInRange(md, r);
@@ -3345,7 +3349,7 @@ function wrapSelectionInTextarea(ta, open, close) {
   const trail = sel.match(/\s*$/)[0];
   const core = sel.trim();
   let next;
-  const already = core.match(/^\{\{(u[cafismygbpovrtl]?|[cafismygbpovrtl])\|([\s\S]*)\}\}$/);
+  const already = core.match(/^\{\{(u[cafismygbpovrtlk]?|[cafismygbpovrtlk])\|([\s\S]*)\}\}$/);
   if (open.startsWith('{{') && already) {
     const k = open.slice(2, -1);
     if (already[1] === k) next = already[2];

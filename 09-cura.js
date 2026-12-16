@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['09-cura.js'] = '5.13';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['09-cura.js'] = '5.15';
 /* StudyHub Notebook — 09-cura.js
    v4.72: per i giorni in cui studiare costa fatica. “Come va oggi?” e la giornata no, la ripartenza
    dolce dopo una pausa, “Solo 5 minuti”, l’ascolto delle flashcard a occhi chiusi; e, per l’app,
@@ -288,7 +288,9 @@ function activeItems(sec, n = 3) {
   const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
   const out = [];
   // 1) i cloze: la riga con un buco al posto del termine
-  const cz = shuffle(clozeMatches(md).filter(m => splitHint(m.inner)[0].trim().length >= 2)).slice(0, n);
+  // v5.14: prima le parole chiave, poi i cloze
+  const kwM = [...md.matchAll(/\{\{k\|((?:(?!\{\{|\}\})[^\n])*)\}\}/g)].map(m => ({ start: m.index, end: m.index + m[0].length, inner: m[1] }));
+  const cz = shuffle([...kwM, ...clozeMatches(md).filter(m => !kwM.some(k => m.start < k.end && m.end > k.start))].filter(m => splitHint(m.inner)[0].trim().length >= 2)).slice(0, n);
   cz.forEach(m => {
     const a = md.lastIndexOf('\n', m.start) + 1;
     let b = md.indexOf('\n', m.end); if (b < 0) b = md.length;
@@ -310,7 +312,7 @@ function activeItems(sec, n = 3) {
   // 2) i titoli: “di’ a voce cosa ricordi”
   if (out.length < n) {
     const lines = md.split('\n');
-    const heads = shuffle(parseMdHeadings(md).filter(h => h.bodyLines > 0)).slice(0, n - out.length);
+    const heads = shuffle(parseMdHeadings(md).list.filter(h => h.bodyLines > 0)).slice(0, n - out.length);
     heads.forEach(h => {
       const body = lines.slice(h.line + 1, Math.min(h.endLine, h.line + 14)).join('\n').trim();
       out.push({ kind: 'h', q: `Di’ a voce cosa ricordi di <b>${esc(h.title)}</b>`, a: renderMd(stripCloze(body).slice(0, 700)) });
@@ -1051,11 +1053,11 @@ const Fluency = {
     this.log({ key: 'viva', title: String(title || '').slice(0, 120), from: 'viva', score: sc.score, start: m.start, pauses: m.pauses, wpm: m.wpm, fpm: m.fpm, secs: Math.round(secs) });
   },
   // ---------- registrazione
-  async start({ key = '', title = '', onText = null } = {}) {
+  async start({ key = '', title = '', onText = null, onDone = null } = {}) {
     if (this.cur) { this.stop(); return; }
     if (!navigator.mediaDevices?.getUserMedia) { toast('Questo browser non può usare il microfono', 'err'); return; }
     if (typeof AudioRec !== 'undefined' && AudioRec.active) { toast('Stai già registrando una lezione: fermala prima'); return; }
-    const cur = { key, title, onText, t0: Date.now(), st: null, level: 0, voice: false };
+    const cur = { key, title, onText, onDone, t0: Date.now(), st: null, level: 0, voice: false };
     this.cur = cur;
     const bar = document.createElement('div');
     bar.className = 'ink-bar fl-bar';
@@ -1147,13 +1149,15 @@ const Fluency = {
       sh.el.querySelectorAll('[data-flr]').forEach(b => b.addEventListener('click', () => {
         const k = b.dataset.flr;
         if (k === 'text' && tx && r.onText) { r.onText(tx.text); toast('Trascrizione nel riquadro'); }
-        if (k === 'again') { sh.close(); this.start({ key: r.key, title: r.title, onText: r.onText }); return; }
+        if (k === 'again') { sh.close(); this.start({ key: r.key, title: r.title, onText: r.onText, onDone: r.onDone }); return; }
         if (k === 'close' || k === 'text') sh.close();
       }));
     };
     bind();
     const save = () => this.log({ key: r.key, title: String(r.title || '').slice(0, 120), score: sc.score, start: +m.start.toFixed(1), pauses: m.pauses, longest: Math.round(m.longest), ratio: +m.ratio.toFixed(2), wpm: metrics.wpm != null ? Math.round(metrics.wpm) : null, fpm: metrics.fpm != null ? +metrics.fpm.toFixed(1) : null, secs: Math.round(m.end - m.start) });
-    if (!this.canTranscribe()) { save(); return; }
+    // v5.15: chi ha aperto la registrazione (un allenamento) riceve trascrizione e punteggio
+    const done = () => { if (r.onDone) try { r.onDone({ text: tx ? tx.text : '', score: sc.score }); } catch (err) { console.warn(err); } };
+    if (!this.canTranscribe()) { save(); done(); return; }
     AI.generate({ provider: 'gemini', system: FLU_SYS, text: 'Trascrivi la risposta.', audio: { mime: 'audio/wav', data: out.data }, json: true, maxTokens: 4000, timeoutMs: 120000 })
       .then(res => {
         let text = '';
@@ -1173,7 +1177,7 @@ const Fluency = {
         if (sh.el.isConnected) paint();
       })
       .catch(err => { const w = sh.el.isConnected && $('.fl-wait-tx', sh.el); if (w) w.textContent = `Trascrizione non riuscita (${err.message || 'errore'}): le misure dal suono restano valide.`; })
-      .finally(save);
+      .finally(() => { save(); done(); });
   }
 };
 // la pagina: un argomento a caso per allenarsi e i progressi
@@ -1220,6 +1224,544 @@ function viewFluency() {
     if (b.dataset.flp === 'other') { fluTopic = null; viewFluency(); return; }
     if (t) Fluency.start({ key: t.q ? `eq:${t.q.id}` : `sec:${t.sec.id}`, title });
   }));
+}
+
+/* =====================================================================
+   v5.14: 🔑 parole chiave e 🎯 allenamenti a difficoltà crescente
+   Le parole chiave si segnano selezionandole ({{k|…}} negli appunti). Selezionando un pezzo
+   di testo si crea un allenamento su quel pezzo, salvato nella sezione (sec.trains):
+   livello 1 “Rimetti le parole” (le parole chiave tolte dal testo, da rimettere al posto giusto),
+   livello 2 “Scrivile tu” (le scrivi senza aiuti, con “Non so”). Se nel pezzo non ci sono parole
+   chiave, valgono i cloze e poi i grassetti.
+   ===================================================================== */
+const KW_RE = /\{\{k\|((?:(?!\{\{|\}\})[^\n])*)\}\}/g;
+const kwPlain = t => stripMarks(stripCloze(String(t || ''))).replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim();
+function keywordsOf(md) { return [...String(md || '').matchAll(KW_RE)].map(m => ({ start: m.index, end: m.index + m[0].length, text: kwPlain(m[1]) })).filter(k => k.text); }
+const TRAIN_LEVELS = [
+  { id: 'place', t: 'Rimetti le parole', d: 'Le parole chiave sono tolte dal testo: rimettile al posto giusto' },
+  { id: 'order', t: 'Rimetti in ordine', d: 'I pezzi del testo sono mescolati: rimettili nell’ordine giusto' },
+  { id: 'write', t: 'Scrivile tu', d: 'Scrivi le parole chiave mancanti, senza aiuti' },
+  { id: 'rebuild', t: 'Dalle parole al testo', d: 'Vedi solo le parole chiave, in ordine: riscrivi il pezzo con parole tue' },
+  { id: 'blank', t: 'Pagina bianca', d: 'Solo il titolo: scrivi tutte le parole chiave che ricordi, in qualsiasi ordine' },
+  { id: 'voice', t: 'Spiegalo a voce', d: 'Spiegalo come all’esame: l’app misura la scioltezza e controlla quali parole chiave dici' },
+  { id: 'ask', t: 'Domande', d: 'Domande come all’orale: la risposta è una parola chiave' }
+];
+const trLvIdx = id => TRAIN_LEVELS.findIndex(l => l.id === id);
+// i link vecchi (5.14) usavano i numeri: 1 = rimetti, 2 = scrivile tu
+const trLvOf = p => (/^\d+$/.test(String(p)) ? ({ 1: 'place', 2: 'write' })[+p] || TRAIN_LEVELS[Math.min(TRAIN_LEVELS.length, +p) - 1].id : trLvIdx(p) >= 0 ? p : 'place');
+const trBest = (tr, id) => { const b = tr.best || {}; if (b[id] != null) return b[id]; if (id === 'place' && b[1] != null) return b[1]; if (id === 'write' && b[2] != null) return b[2]; return null; };
+const trNorm = t => foldAccents(String(t || '').toLowerCase()).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const Train = {
+  list(sec) { return Array.isArray(sec.trains) ? sec.trains : []; },
+  // il pezzo di appunti dell’allenamento, com’è adesso (con le parole chiave aggiunte dopo)
+  passage(sec, tr) {
+    const md = String(sec.md || '');
+    if (tr.whole) return { md, live: true };
+    const r = tr.text ? findSourceRange(md, tr.text, tr.occ || 0) : null;
+    const r2 = tr.text2 ? findSourceRange(md, tr.text2, tr.occ2 || 0) : null;
+    if (r) {
+      const a = md.lastIndexOf('\n', r.start - 1) + 1;
+      const endAt = r2 && r2.end > r.end ? r2.end : r.end;
+      let b = md.indexOf('\n', endAt); if (b < 0) b = md.length;
+      return { md: md.slice(a, b), live: true };
+    }
+    return { md: tr.src || '', live: false };
+  },
+  // le risposte del pezzo: parole chiave, altrimenti cloze, altrimenti grassetti
+  items(pmd) {
+    const out = [];
+    const take = (re, kind, g = m => m[1]) => {
+      for (const m of pmd.matchAll(re)) {
+        const t = kwPlain(kind === 'cz' ? splitHint(g(m))[0] : g(m));
+        if (t && !out.some(o => m.index < o.end && m.index + m[0].length > o.start)) out.push({ start: m.index, end: m.index + m[0].length, text: t, kind });
+      }
+    };
+    take(KW_RE, 'k');
+    if (!out.length) clozeMatches(pmd).forEach(m => { const t = kwPlain(splitHint(m.inner)[0]); if (t) out.push({ start: m.start, end: m.end, text: t, kind: 'cz' }); });
+    if (!out.length) take(/\*\*([^*\n]{2,60}?)\*\*/g, 'b');
+    return out.sort((a, b) => a.start - b.start);
+  },
+  // il testo con dei segnaposto al posto delle risposte (poi diventano caselle o campi)
+  html(pmd, items, slot) {
+    let md = pmd;
+    [...items].map((it, i) => ({ ...it, i })).sort((a, b) => b.start - a.start).forEach(it => { md = md.slice(0, it.start) + `QQTRS${it.i}QQ` + md.slice(it.end); });
+    let html = renderMd(stripCloze(md));
+    items.forEach((it, i) => { html = html.replace(`QQTRS${i}QQ`, slot(it, i)); });
+    return html;
+  },
+  title(sec, pmd, first) {
+    const at = Math.max(0, sec.md.indexOf(pmd));
+    const line = sec.md.slice(0, at).split('\n').length - 1;
+    const h = parseMdHeadings(sec.md).list.filter(x => x.line <= line).pop();
+    const w = kwPlain(first).split(/\s+/).slice(0, 6).join(' ');
+    return `${h ? `${kwPlain(h.title)} · ` : ''}“${w}${kwPlain(first).split(/\s+/).length > 6 ? '…' : ''}”`;
+  },
+  async create(sec, pieces) {
+    const c = pieces[0], z = pieces[pieces.length - 1];
+    const r = findSourceRange(sec.md, c.text, c.occurrence);
+    if (!r) { toast('Non trovo questo pezzo negli appunti: selezionalo di nuovo', 'err'); return; }
+    const tr = { id: uid(), text: c.text, occ: c.occurrence, ...(z !== c ? { text2: z.text, occ2: z.occurrence } : {}), created: Date.now(), best: {} };
+    const p = this.passage(sec, tr);
+    tr.src = p.md;
+    tr.title = this.title(sec, p.md, c.text);
+    const its = this.items(p.md);
+    sec.trains = [...this.list(sec), tr];
+    await saveSection(sec);
+    if (!its.length) toast('Allenamento creato. In questo pezzo non ci sono ancora parole chiave: selezionale e tocca 🔑 Chiave', '', { label: 'Apri', fn: () => go(`#/allena/${sec.id}/${tr.id}/place`) });
+    else { toast(`🎯 Allenamento creato: ${its.length} ${its[0].kind === 'k' ? 'parole chiave' : its[0].kind === 'cz' ? 'cloze' : 'parole in grassetto'}. Tornerà da solo nel Ripasso.`); go(`#/allena/${sec.id}/${tr.id}/place`); }
+  },
+  async wholeSection(sec) {
+    let tr = this.list(sec).find(x => x.whole);
+    if (!tr) { tr = { id: uid(), whole: true, title: 'Tutta la sezione', created: Date.now(), best: {} }; sec.trains = [...this.list(sec), tr]; await saveSection(sec); }
+    go(`#/allena/${sec.id}/${tr.id}/${this.weakest(tr)}`);
+  },
+  // la riga in Leggi: quante parole chiave, la scaletta, gli allenamenti
+  barHtml(sec) {
+    const kws = keywordsOf(sec.md);
+    const trs = this.list(sec);
+    if (!kws.length && !trs.length) return '';
+    return `<div class="kw-bar" role="group" aria-label="Parole chiave e allenamenti">
+      ${kws.length ? `<span class="kw-n">🔑 ${kws.length} ${kws.length === 1 ? 'parola chiave' : 'parole chiave'}</span>
+        <a class="btn sm ghost" href="#/scaletta/sec/${sec.id}" data-kw="ol" title="La scaletta dei titoli con le tue parole chiave, per ripetere">📋 Scaletta</a>` : ''}
+      <button type="button" class="btn sm ghost" data-kw="trains">🎯 Allenamenti${trs.length ? ` (${trs.length})` : ''}</button>
+    </div>`;
+  },
+  bindBar(body, sec) {
+    $('[data-kw="ol"]', body)?.addEventListener('click', () => { state.olSrcWant = 'kw'; });
+    $('[data-kw="trains"]', body)?.addEventListener('click', () => this.sheet(sec));
+  },
+  stars(tr) { return TRAIN_LEVELS.map(L => { const b = trBest(tr, L.id); return b == null ? '○' : b >= 90 ? '★' : b >= 60 ? '◐' : '○'; }).join(''); },
+  // da dove ripartire: il livello fatto peggio; se vanno tutti bene, il primo non ancora provato
+  weakest(tr) {
+    const done = TRAIN_LEVELS.map(L => ({ id: L.id, b: trBest(tr, L.id) })).filter(x => x.b != null);
+    if (!done.length) return 'place';
+    const low = done.reduce((a, x) => (x.b < a.b ? x : a));
+    if (low.b < 80) return low.id;
+    const nx = TRAIN_LEVELS.find(L => trBest(tr, L.id) == null && (L.id !== 'voice' || navigator.mediaDevices?.getUserMedia));
+    return nx ? nx.id : low.id;
+  },
+  // v5.15: ogni allenamento ha il suo ripasso; conta il primo risultato del giorno
+  schedule(tr, score) {
+    const today = todayStr();
+    if (tr.srs?.day === today) return;
+    if (tr.srs?.due && tr.srs.due > today) return;
+    let q = score >= 90 ? 5 : score >= 70 ? 4 : score >= 50 ? 3 : 1;
+    // appena creato: il primo ripasso è domani, qualunque sia il risultato
+    if (!tr.srs && q > 3) q = 3;
+    const s = nextSrs(tr.srs ? { ...tr.srs } : null, q, 'train');
+    if (q < 3) { s.interval = 1; s.due = addDays(today, 1); }
+    s.history = (s.history || []).slice(-30);
+    delete s.prev;
+    s.day = today;
+    tr.srs = s;
+  },
+  // gli allenamenti da ripassare oggi (tutti quelli con la data passata)
+  due(pool) {
+    const t = todayStr(), out = [];
+    for (const sec of pool) for (const tr of this.list(sec)) if (tr.srs?.due && tr.srs.due <= t) out.push({ sec, tr });
+    return out.sort((a, b) => (a.tr.srs.due < b.tr.srs.due ? -1 : a.tr.srs.due > b.tr.srs.due ? 1 : 0));
+  },
+  row({ sec, tr }) {
+    const lv = this.weakest(tr), L = TRAIN_LEVELS[trLvIdx(lv)];
+    return `<li><a class="row" href="#/allena/${sec.id}/${tr.id}/${lv}">
+      <span class="row-main"><span class="row-title">🎯 ${esc(tr.title || 'Allenamento')}</span>
+        <span class="row-sub">${esc([nbById(sec.notebookId)?.name, sec.title].filter(Boolean).join(' · '))} · si parte da: ${esc(L.t)}</span></span>
+      <span class="tr-stars" aria-label="Livelli">${this.stars(tr)}</span></a></li>`;
+  },
+  async sheet(sec) {
+    const trs = this.list(sec);
+    const sh = openSheet(`
+      <h2>🎯 Allenamenti</h2>
+      <p class="hint">Seleziona un pezzo degli appunti e tocca “🎯 Allenati” per crearne uno. Sette livelli, dal più facile: rimetti le parole, rimetti in ordine, scrivile tu, dalle parole al testo, pagina bianca, spiegalo a voce, domande. Ogni allenamento torna da solo nel Ripasso, dal livello che sai peggio.</p>
+      ${trs.length ? `<ul class="list tr-list">${trs.map(tr => `<li><div class="row">
+        <a class="row-main" href="#/allena/${sec.id}/${tr.id}/${this.weakest(tr)}"><span class="row-title">${esc(tr.title || 'Allenamento')} <span class="tr-stars">${this.stars(tr)}</span></span>
+          <span class="row-sub">${tr.srs?.due ? `Ripasso ${esc(fmtDue(tr.srs.due))} · ` : ''}si parte da: ${esc(TRAIN_LEVELS[trLvIdx(this.weakest(tr))].t)}</span></a>
+        <button type="button" class="btn sm ghost" data-trd="${tr.id}" aria-label="Elimina l’allenamento">✕</button></div></li>`).join('')}</ul>` : ''}
+      <div class="modal-actions">
+        ${keywordsOf(sec.md).length ? '<button type="button" class="btn ghost" data-trw>Su tutta la sezione</button>' : ''}
+        <button type="button" class="btn primary" data-trx>Chiudi</button>
+      </div>`, { label: 'Allenamenti' });
+    sh.el.addEventListener('click', async e => {
+      if (e.target.closest('a')) { sh.close(); return; }
+      if (e.target.closest('[data-trx]')) { sh.close(); return; }
+      if (e.target.closest('[data-trw]')) { sh.close(); this.wholeSection(sec); return; }
+      const d = e.target.closest('[data-trd]');
+      if (d) {
+        const prev = this.list(sec);
+        sec.trains = prev.filter(x => x.id !== d.dataset.trd);
+        await saveSection(sec);
+        d.closest('li').remove();
+        toast('Allenamento eliminato', '', { label: 'Annulla', fn: async () => { sec.trains = prev; await saveSection(sec); route(); } });
+        route();
+      }
+    });
+  }
+};
+// confronto di una risposta scritta: uguale, quasi (un errore di battitura), sbagliata
+// confronto di una risposta scritta: uguale, quasi (un errore di battitura), sbagliata
+function trJudge(given, want) {
+  const g = trNorm(given), w = trNorm(want);
+  if (!g) return 'empty';
+  if (g === w) return 'ok';
+  const tol = w.length >= 10 ? 2 : w.length >= 5 ? 1 : 0;
+  if (tol && editDist(g, w, tol) <= tol) return 'typo';
+  return 'no';
+}
+// una risposta breve: va bene anche con un articolo o una parola in più (“l’insulina”)
+function trLoose(given, want) {
+  const r = trJudge(given, want);
+  if (r === 'no' && trFound(given, want) && trNorm(given).split(' ').length <= trNorm(want).split(' ').length + 2) return 'ok';
+  return r;
+}
+// una parola chiave compare in un testo libero? (anche con un errore di battitura)
+function trFound(text, kw) {
+  const t = ` ${trNorm(text)} `, w = trNorm(kw);
+  if (!w) return false;
+  if (t.includes(` ${w} `) || (w.length >= 6 && t.includes(w))) return true;
+  const tw = t.trim().split(' '), n = w.split(' ').length;
+  const tol = w.length >= 10 ? 2 : w.length >= 5 ? 1 : 0;
+  if (!tol) return false;
+  for (let i = 0; i + n <= tw.length; i++) { if (editDist(tw.slice(i, i + n).join(' '), w, tol) <= tol) return true; }
+  return false;
+}
+// i pezzi da rimettere in ordine: le righe (punti dell’elenco, righe di tabella), altrimenti le frasi
+function trOrderUnits(pmd) {
+  const row = l => (/^\s*\|/.test(l) ? l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim()).filter(Boolean).join(' · ') : l);
+  let u = pmd.split('\n').map(l => l.trim()).filter(l => l && !/^\|?[\s:|-]+\|?$/.test(l) && !/^#{1,6}\s/.test(l)).map(row);
+  if (u.length < 3) u = u.join(' ').split(/(?<=[.!?;])\s+(?=[\p{Lu}\d"“(])/u).map(x => x.trim()).filter(Boolean);
+  return u.length >= 3 ? u.slice(0, 15).map(x => x.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '')) : [];
+}
+// la sottosequenza crescente più lunga: i pezzi già nell’ordine giusto tra loro
+function trLis(a) {
+  const n = a.length, len = Array(n).fill(1), prev = Array(n).fill(-1);
+  for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) if (a[j] < a[i] && len[j] + 1 > len[i]) { len[i] = len[j] + 1; prev[i] = j; }
+  let best = 0; for (let i = 1; i < n; i++) if (len[i] > len[best]) best = i;
+  const keep = new Set();
+  for (let i = n ? best : -1; i >= 0; i = prev[i]) keep.add(i);
+  return keep;
+}
+// le frasi con un buco (per le domande senza AI)
+function trBlankSentences(pmd, items) {
+  return items.map(it => {
+    const a = Math.max(pmd.lastIndexOf('\n', it.start) + 1, ...['. ', '; '].map(s => { const k = pmd.lastIndexOf(s, it.start); return k >= 0 ? k + 2 : 0; }));
+    let b = pmd.length;
+    ['\n', '. ', '; '].forEach(s => { const k = pmd.indexOf(s, it.end); if (k >= 0 && k < b) b = k + 1; });
+    const q = kwPlain(pmd.slice(a, it.start)) + ' ＿＿＿ ' + kwPlain(pmd.slice(it.end, b));
+    return { q: `Completa: ${q.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').trim()}`, a: it.text };
+  });
+}
+const TRQ_SYS = 'Sei un professore di medicina che interroga all’orale, in italiano. Ricevi un pezzo di appunti e un elenco di parole chiave. Per OGNI parola chiave scrivi UNA domanda breve e chiara la cui risposta esatta è proprio quella parola chiave, basandoti SOLO sul testo. Non scrivere la parola chiave (né una sua parte) nella domanda. Rispondi SOLO con JSON valido: {"domande":[{"q":"domanda","a":"parola chiave esatta"}]}';
+const TRR_SYS = 'Sei un professore di medicina, in italiano. Confronta la ricostruzione scritta da una studentessa con il testo originale dei suoi appunti. Valuta solo il contenuto (non lo stile): cosa manca, cosa è sbagliato. Rispondi SOLO con JSON valido: {"voto": numero da 0 a 100, "mancano": ["concetti importanti assenti"], "errori": ["affermazioni sbagliate"], "commento": "una o due frasi incoraggianti e concrete"}';
+let trSt = null, trDragOff = null;
+function viewTrain(secId, trId, lvl) {
+  const sec = secById(secId);
+  if (!sec) return notFound('Questa sezione');
+  const tr = Train.list(sec).find(x => x.id === trId);
+  if (!tr) return notFound('Questo allenamento');
+  const lv = trLvOf(lvl);
+  const L = TRAIN_LEVELS[trLvIdx(lv)];
+  const nextL = TRAIN_LEVELS[trLvIdx(lv) + 1];
+  const P = Train.passage(sec, tr);
+  const items = Train.items(P.md);
+  const uniq = [...new Map(items.map(i => [trNorm(i.text), i.text])).values()];
+  const key = `${secId}/${trId}/${lv}/${items.map(i => i.text).join('|')}`;
+  if (!trSt || trSt.key !== key) {
+    const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+    const units = lv === 'order' ? trOrderUnits(P.md) : [];
+    let ord = shuffle(units.map((_, i) => i));
+    if (ord.length > 2 && ord.every((v, i) => v === i)) ord = [ord[1], ord[0], ...ord.slice(2)];
+    trSt = { key, fill: items.map(() => null), bank: shuffle(items.map((_, i) => i)), pick: null, checked: false, res: [], typed: items.map(() => ''), idk: new Set(), lock: new Set(),
+      units, ord, sel: null, text: '', said: [], qs: null, qi: 0, qa: [], ai: null, aiBusy: false, voice: null, showKw: false };
+  }
+  const st = trSt;
+  const kindLbl = items.length ? (items[0].kind === 'k' ? 'parole chiave' : items[0].kind === 'cz' ? 'cloze' : 'parole in grassetto') : '';
+  const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+  const scoreCls = v => (v >= 90 ? 'top' : v >= 60 ? 'ok' : 'ko');
+  // ---------- il contenuto di ogni livello
+  let body = '', footer = '', score = null, retry = false;
+  if (!items.length && lv !== 'order') {
+    body = `<div class="empty"><p>In questo pezzo non ci sono parole chiave, cloze o grassetti. Vai in Leggi, seleziona le parole importanti e tocca <b>🔑 Chiave</b>.</p><a class="btn primary" href="#/sec/${sec.id}/read">Vai agli appunti</a></div>`;
+  } else if (lv === 'place' || lv === 'write') {
+    const used = new Set(st.fill.filter(x => x != null));
+    const slot1 = (it, i) => {
+      const f = st.fill[i], res = st.checked ? st.res[i] : '';
+      return `<button type="button" class="tr-slot${f != null ? ' full' : ''}${res ? ` r-${res}` : ''}" data-s="${i}" aria-label="Spazio ${i + 1}${f != null ? `: ${esc(items[f].text)}` : ' vuoto'}">${f != null ? esc(items[f].text) : '&nbsp;'}</button>${st.checked && res !== 'ok' ? `<span class="tr-fix">${esc(it.text)}</span>` : ''}`;
+    };
+    const slot2 = (it, i) => {
+      const res = st.checked ? st.res[i] : '';
+      const ch = Math.max(4, Math.min(28, it.text.length + 1));
+      if (st.idk.has(i)) return `<span class="tr-in-done r-idk" title="Non so">${esc(it.text)}</span>`;
+      if (st.lock.has(i)) return `<span class="tr-in-done r-ok">${esc(it.text)}</span>`;
+      return `<input class="tr-in${res ? ` r-${res}` : ''}" data-s="${i}" size="${ch}" style="width:${ch * 0.62 + 1.2}em" value="${esc(st.typed[i])}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Parola mancante ${i + 1}" ${st.checked ? 'readonly' : ''}>${st.checked && (res === 'no' || res === 'empty') ? `<span class="tr-fix">${esc(it.text)}</span>` : st.checked && res === 'typo' ? `<span class="tr-fix typo">${esc(it.text)}</span>` : ''}`;
+    };
+    body = `<article class="notes tr-text">${Train.html(P.md, items, lv === 'place' ? slot1 : slot2)}</article>
+      ${lv === 'place' ? `<div class="tr-bank" aria-label="Parole da rimettere">${st.bank.map(j => used.has(j) ? '' : `<button type="button" class="tr-chip${st.pick === j ? ' on' : ''}" data-w="${j}" aria-pressed="${st.pick === j}">${esc(items[j].text)}</button>`).join('') || (st.checked ? '' : '<span class="hint">Tutte al loro posto: controlla.</span>')}</div>` : ''}`;
+    if (st.checked) { score = pct(st.res.filter(r => r === 'ok' || r === 'typo').length, items.length); retry = st.res.some(r => r !== 'ok' && r !== 'typo'); }
+    footer = st.checked ? `${st.res.filter(r => r === 'ok' || r === 'typo').length} su ${items.length}${st.res.includes('typo') ? ' (con qualche errore di battitura)' : ''}${st.idk.size ? ` · ${st.idk.size} non so` : ''}`
+      : `<div class="inline">${lv === 'write' ? '<button type="button" class="btn ghost" data-tr="idk" title="Mostra la parola del campo in cui sei (o del primo vuoto) e la segna come Non so">? Non so</button>' : ''}<button type="button" class="btn primary" data-tr="check">Controlla</button></div>`;
+  } else if (lv === 'order') {
+    if (!st.units.length) body = '<div class="empty"><p>Questo pezzo è troppo corto per rimetterlo in ordine (servono almeno tre righe o tre frasi).</p></div>';
+    else {
+      const keep = st.checked ? trLis(st.ord) : null;
+      body = `<ol class="tr-ord">${st.ord.map((u, pos) => `<li class="tr-u${st.sel === pos ? ' on' : ''}${keep ? (keep.has(pos) ? ' r-ok' : ' r-no') : ''}">
+        <button type="button" class="tr-u-t notes" data-u="${pos}" aria-pressed="${st.sel === pos}">${renderMd(stripCloze(st.units[u]))}${keep && !keep.has(pos) ? `<small class="tr-fix">va al posto ${u + 1}</small>` : ''}</button>
+        ${st.checked ? '' : `<span class="tr-u-mv"><button type="button" class="btn sm ghost" data-um="${pos}:-1" aria-label="Più su" ${pos ? '' : 'disabled'}>↑</button><button type="button" class="btn sm ghost" data-um="${pos}:1" aria-label="Più giù" ${pos < st.ord.length - 1 ? '' : 'disabled'}>↓</button></span>`}
+      </li>`).join('')}</ol>`;
+      if (st.checked) { score = pct(keep.size, st.ord.length); retry = keep.size < st.ord.length; footer = `${keep.size} su ${st.ord.length} già nell’ordine giusto tra loro`; }
+      else footer = '<div class="inline"><button type="button" class="btn primary" data-tr="check">Controlla l’ordine</button></div>';
+    }
+  } else if (lv === 'rebuild') {
+    const got = st.checked ? uniq.map(k => trFound(st.text, k)) : [];
+    body = `<div class="tr-kwline">${uniq.map((k, i) => `<span class="tr-kwc${st.checked ? (got[i] ? ' r-ok' : ' r-no') : ''}">${esc(k)}</span>`).join('<span class="tr-arr">→</span>')}</div>
+      <textarea class="input tr-area" data-ta rows="9" placeholder="Riscrivi il pezzo con parole tue, usando le parole chiave…" ${st.checked ? 'readonly' : ''}>${esc(st.text)}</textarea>
+      ${st.checked ? `<details class="tr-orig" open><summary>Il testo originale</summary><div class="notes">${renderMd(stripCloze(P.md))}</div></details>
+        ${st.ai ? `<div class="tr-ai"><p><b>✨ ${st.ai.voto}/100</b> ${esc(st.ai.commento || '')}</p>${(st.ai.mancano || []).length ? `<p><b>Manca:</b> ${st.ai.mancano.map(esc).join('; ')}</p>` : ''}${(st.ai.errori || []).length ? `<p><b>Da correggere:</b> ${st.ai.errori.map(esc).join('; ')}</p>` : ''}</div>`
+          : AI.ready() ? `<button type="button" class="btn" data-tr="ai" ${st.aiBusy ? 'disabled' : ''}>${st.aiBusy ? 'L’AI legge…' : '✨ Fammi correggere dall’AI'}</button>` : ''}` : ''}`;
+    if (st.checked) { const n = got.filter(Boolean).length; score = st.ai ? Math.round((pct(n, uniq.length) + st.ai.voto) / 2) : pct(n, uniq.length); footer = `${n} parole chiave su ${uniq.length} nel tuo testo${st.ai ? ` · voto dell’AI ${st.ai.voto}` : ''}`; retry = true; }
+    else footer = '<div class="inline"><button type="button" class="btn primary" data-tr="check">Controlla</button></div>';
+  } else if (lv === 'blank') {
+    const typed = st.said;
+    let res = null;
+    if (st.checked) {
+      const usedT = new Set();
+      res = uniq.map(k => { const j = typed.findIndex((t, x) => !usedT.has(x) && ['ok', 'typo'].includes(trLoose(t, k))); if (j >= 0) usedT.add(j); return j >= 0; });
+      st.extra = typed.filter((_, x) => !usedT.has(x));
+    }
+    body = `<div class="tr-blank"><p class="tr-blank-t">${esc(tr.title || sec.title)}</p>
+      ${st.checked ? '' : `<form class="pf-form" data-bf><input class="input" data-bin placeholder="Una parola chiave…" aria-label="Scrivi una parola chiave e premi Invio" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="enter"><button class="btn sm" type="submit">Aggiungi</button></form>`}
+      <div class="tr-said">${typed.map((t, x) => `<span class="tr-kwc">${esc(t)}${st.checked ? '' : `<button type="button" class="tr-x" data-bx="${x}" aria-label="Togli">✕</button>`}</span>`).join('') || '<span class="hint">Ancora niente: comincia dalla prima che ti viene in mente.</span>'}</div>
+      ${st.checked ? `<p><b>Ricordate:</b> ${uniq.filter((_, i) => res[i]).map(k => `<span class="tr-kwc r-ok">${esc(k)}</span>`).join(' ') || '–'}</p>
+        <p><b>Dimenticate:</b> ${uniq.filter((_, i) => !res[i]).map(k => `<span class="tr-kwc r-no">${esc(k)}</span>`).join(' ') || 'nessuna'}</p>
+        ${st.extra.length ? `<p class="hint">Non tra le parole chiave: ${st.extra.map(esc).join(', ')}</p>` : ''}` : ''}</div>`;
+    if (st.checked) { const n = res.filter(Boolean).length; score = pct(n, uniq.length); retry = n < uniq.length; footer = `${n} su ${uniq.length} parole chiave ricordate`; }
+    else footer = `<div class="inline"><button type="button" class="btn ghost" data-tr="check" title="Finisci e guarda quali mancano">Non me ne vengono altre</button><button type="button" class="btn primary" data-tr="check">Ho finito</button></div>`;
+  } else if (lv === 'voice') {
+    const V = st.voice;
+    body = `<div class="tr-blank"><p class="tr-blank-t">${esc(tr.title || sec.title)}</p>
+      <label class="check"><input type="checkbox" data-vk ${st.showKw ? 'checked' : ''}><span>Mostra le parole chiave mentre parli</span></label>
+      ${st.showKw ? `<div class="tr-kwline">${uniq.map(k => `<span class="tr-kwc">${esc(k)}</span>`).join(' ')}</div>` : ''}
+      ${!V ? `<p class="hint">Spiega il pezzo a voce come all’esame, poi tocca “Fine”. ${Fluency.canTranscribe() ? 'Gemini trascrive e controlla quali parole chiave hai detto.' : 'Dopo, segni tu le parole chiave che hai detto (con la chiave di Gemini lo farebbe da sola).'}</p>`
+        : V.wait ? '<p class="hint">Trascrivo e controllo le parole chiave…</p>'
+        : V.text != null && !V.self ? `<p><b>Dette:</b> ${uniq.filter((_, i) => V.got[i]).map(k => `<span class="tr-kwc r-ok">${esc(k)}</span>`).join(' ') || '–'}</p><p><b>Non dette:</b> ${uniq.filter((_, i) => !V.got[i]).map(k => `<span class="tr-kwc r-no">${esc(k)}</span>`).join(' ') || 'nessuna'}</p>`
+        : `<p>Tocca le parole chiave che hai detto:</p><div class="tr-said">${uniq.map((k, i) => `<button type="button" class="tr-kwc tr-tog${V.got[i] ? ' r-ok' : ''}" data-vg="${i}" aria-pressed="${!!V.got[i]}">${esc(k)}</button>`).join('')}</div>`}</div>`;
+    if (st.checked && V) { const n = V.got.filter(Boolean).length; score = Math.round(pct(n, uniq.length) * 0.7 + (V.flu || 0) * 0.3); retry = true; footer = `${n} su ${uniq.length} parole chiave dette · scioltezza ${V.flu ?? '–'}/100`; }
+    else if (V && !V.wait && (V.self || V.text == null)) footer = '<div class="inline"><button type="button" class="btn primary" data-tr="vconfirm">Conferma</button></div>';
+    else if (!V) footer = '<div class="inline"><button type="button" class="btn primary" data-tr="rec">🎙 Inizia a spiegare</button></div>';
+  } else if (lv === 'ask') {
+    if (!st.qs) {
+      const key2 = uniq.join('|');
+      if (tr.qs && tr.qsKey === key2) st.qs = tr.qs;
+      else if (!AI.ready()) st.qs = trBlankSentences(P.md, items).sort(() => Math.random() - 0.5);
+    }
+    if (!st.qs) {
+      body = `<div class="tr-blank"><p class="hint">${st.aiBusy ? 'L’AI prepara le domande…' : 'Le domande le prepara l’AI dai tuoi appunti, una per parola chiave.'}</p></div>`;
+      footer = `<div class="inline"><button type="button" class="btn primary" data-tr="mkq" ${st.aiBusy ? 'disabled' : ''}>${st.aiBusy ? 'Preparo…' : '✨ Prepara le domande'}</button></div>`;
+    } else if (st.qi < st.qs.length) {
+      const q = st.qs[st.qi], a = st.qa[st.qi];
+      body = `<div class="tr-q"><p class="tr-qn">Domanda ${st.qi + 1} di ${st.qs.length}${AI.ready() ? '' : ' · senza AI: frasi con un buco, in ordine sparso'}</p>
+        <p class="tr-qq">${esc(q.q)}</p>
+        <input class="input tr-qin" data-qin value="${esc(a ? a.given : '')}" ${a ? 'readonly' : ''} autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="La risposta" enterkeyhint="done">
+        ${a ? `<p class="tr-qfb r-${a.r}">${a.r === 'ok' ? '✓ Giusto' : a.r === 'typo' ? `≈ Quasi: si scrive <b>${esc(q.a)}</b>` : a.r === 'idk' ? `Era <b>${esc(q.a)}</b>` : `✗ Era <b>${esc(q.a)}</b>`}</p>` : ''}</div>`;
+      footer = a ? `<div class="inline"><button type="button" class="btn primary" data-tr="qnext">${st.qi + 1 < st.qs.length ? 'Avanti ▸' : 'Risultato'}</button></div>`
+        : '<div class="inline"><button type="button" class="btn ghost" data-tr="qidk">? Non so</button><button type="button" class="btn primary" data-tr="qok">Rispondi</button></div>';
+    } else {
+      const ok = st.qa.filter(x => x && (x.r === 'ok' || x.r === 'typo')).length;
+      score = pct(ok, st.qs.length); retry = ok < st.qs.length;
+      body = `<ul class="tr-qres">${st.qs.map((q, i) => `<li class="r-${st.qa[i]?.r || 'empty'}"><span>${esc(q.q)}</span><b>${esc(q.a)}</b>${st.qa[i] && st.qa[i].r === 'no' ? `<small>tu: ${esc(st.qa[i].given)}</small>` : ''}</li>`).join('')}</ul>`;
+      body += AI.ready() && tr.qs ? '<p><button type="button" class="btn sm ghost" data-tr="mkq-again">✨ Altre domande dall’AI</button></p>' : '';
+      footer = `${ok} su ${st.qs.length} giuste`;
+    }
+  }
+  const done = score != null;
+  const best = trBest(tr, lv);
+  setView(`<div class="trn">
+    <div class="back-row"><a class="back" href="#/sec/${sec.id}/read">${esc(sec.title)}</a></div>
+    <header class="page-head"><div><h1>🎯 ${esc(tr.title || 'Allenamento')}</h1>
+      <p class="lede">${items.length ? `${items.length} ${kindLbl}` : 'Nessuna parola chiave'}${P.live ? '' : ' · questo pezzo non c’è più negli appunti: uso la copia salvata'}${tr.srs?.due ? ` · torna nel Ripasso ${esc(fmtDue(tr.srs.due))}` : ''}</p></div></header>
+    <nav class="tr-levels" aria-label="Livelli">${TRAIN_LEVELS.map((x, i) => { const b = trBest(tr, x.id); return `<a class="tr-lv${x.id === lv ? ' on' : ''}${b != null ? ` b-${scoreCls(b)}` : ''}" href="#/allena/${secId}/${trId}/${x.id}" aria-current="${x.id === lv ? 'page' : 'false'}"><b>${i + 1}</b><span>${esc(x.t)}</span><small>${b == null ? '–' : `${b}%`}</small></a>`; }).join('')}</nav>
+    <p class="hint">${esc(L.d)}${lv === 'place' ? '. Tocca una parola e poi il suo spazio (oppure trascinala). Un tocco su uno spazio pieno rimette la parola tra le altre.' : lv === 'write' ? '. Invio passa alla prossima; “Non so” la mostra e la conta come da rivedere.' : lv === 'order' ? '. Tocca un pezzo e poi il posto dove va (oppure usa ↑ ↓).' : ''}${best != null ? ` Il tuo meglio qui: ${best}%.` : ''}</p>
+    ${body}
+    <div class="tr-acts${done ? ' done' : ''}">
+      ${done ? `<p class="tr-score ${scoreCls(score)}"><b>${score}%</b> ${footer}</p>
+        <div class="inline">
+          ${retry ? '<button type="button" class="btn" data-tr="retry-wrong">↻ Riprova</button>' : ''}
+          <button type="button" class="btn ghost" data-tr="again">↺ Da capo</button>
+          ${(() => { const nx = Train.due(liveSecs()).find(x => x.tr.id !== tr.id); return nx ? `<a class="btn" href="#/allena/${nx.sec.id}/${nx.tr.id}/${Train.weakest(nx.tr)}" title="Il prossimo allenamento da ripassare oggi">🎯 Prossimo allenamento</a>` : ''; })()}
+          ${nextL ? `<a class="btn primary" href="#/allena/${secId}/${trId}/${nextL.id}">${trLvIdx(nextL.id) + 1} · ${esc(nextL.t)} ▸</a>` : `<a class="btn primary" href="#/scaletta/sec/${sec.id}" data-tr="ol">📋 Ripeti con la scaletta ▸</a>`}
+        </div>` : footer}
+    </div>
+  </div>`);
+  const root = $('#view .trn');
+  const again = () => viewTrain(secId, trId, lv);
+  { const on = $('.tr-lv.on', root), nav = $('.tr-levels', root); if (on && nav) nav.scrollLeft = Math.max(0, on.offsetLeft - nav.offsetLeft - 24); }
+  // salvo il meglio del livello e, una volta al giorno, il prossimo ripasso dell’allenamento
+  if (done && !st.saved) {
+    st.saved = true;
+    tr.best = { ...(tr.best || {}), [lv]: Math.max(score, trBest(tr, lv) ?? 0) };
+    tr.last = Date.now();
+    Train.schedule(tr, score);
+    saveSection(sec);
+    if (typeof Stats !== 'undefined') Stats.addLite();
+  }
+  const check = () => {
+    if (lv === 'place') st.res = items.map((it, i) => (st.fill[i] == null ? 'empty' : trNorm(items[st.fill[i]].text) === trNorm(it.text) ? 'ok' : 'no'));
+    else if (lv === 'write') {
+      $$('.tr-in', root).forEach(inp => { st.typed[+inp.dataset.s] = inp.value; });
+      st.res = items.map((it, i) => (st.idk.has(i) ? 'idk' : st.lock.has(i) ? 'ok' : trJudge(st.typed[i], it.text)));
+    } else if (lv === 'rebuild') { st.text = $('[data-ta]', root)?.value || st.text; if (!st.text.trim()) { toast('Scrivi qualcosa prima di controllare'); return; } }
+    st.checked = true; st.saved = false;
+    again();
+  };
+  const placeW = (j, i) => { const prev = st.fill.indexOf(j); if (prev >= 0) st.fill[prev] = null; st.fill[i] = j; st.pick = null; again(); };
+  root.addEventListener('click', async e => {
+    const chip = e.target.closest('.tr-chip');
+    if (chip && !st.checked) { const j = +chip.dataset.w; st.pick = st.pick === j ? null : j; again(); return; }
+    const sl = e.target.closest('.tr-slot');
+    if (sl && !st.checked) {
+      const i = +sl.dataset.s;
+      if (st.pick != null) placeW(st.pick, i); else if (st.fill[i] != null) { st.fill[i] = null; again(); } else toast('Prima tocca una parola qui sotto');
+      return;
+    }
+    const u = e.target.closest('[data-u]');
+    if (u && !st.checked) {
+      const pos = +u.dataset.u;
+      if (st.sel == null) st.sel = pos;
+      else if (st.sel === pos) st.sel = null;
+      else { const [x] = st.ord.splice(st.sel, 1); st.ord.splice(pos, 0, x); st.sel = null; }
+      again(); return;
+    }
+    const um = e.target.closest('[data-um]');
+    if (um && !st.checked) { const [pos, d] = um.dataset.um.split(':').map(Number); const to = pos + d; [st.ord[pos], st.ord[to]] = [st.ord[to], st.ord[pos]]; st.sel = null; again(); return; }
+    const bx = e.target.closest('[data-bx]');
+    if (bx) { st.said.splice(+bx.dataset.bx, 1); again(); return; }
+    const vg = e.target.closest('[data-vg]');
+    if (vg && st.voice) { const i = +vg.dataset.vg; st.voice.got[i] = !st.voice.got[i]; again(); return; }
+    const b = e.target.closest('[data-tr]');
+    if (!b) return;
+    const k = b.dataset.tr;
+    if (k === 'check') {
+      if (lv === 'blank') { const v = $('[data-bin]', root)?.value.trim(); if (v) v.split(/\s*[,;]\s*/).filter(Boolean).forEach(x => st.said.push(x)); }
+      check();
+    } else if (k === 'ol') state.olSrcWant = 'kw';
+    else if (k === 'again') { trSt = null; again(); }
+    else if (k === 'retry-wrong') {
+      if (lv === 'place') st.fill = st.fill.map((f, i) => (st.res[i] === 'ok' ? f : null));
+      else if (lv === 'write') items.forEach((_, i) => { if (st.res[i] === 'ok' || st.res[i] === 'typo') st.lock.add(i); else { st.typed[i] = ''; st.idk.delete(i); } });
+      else if (lv === 'blank') { /* tengo le parole già scritte e ne aggiungi altre */ }
+      else if (lv === 'voice') st.voice = null;
+      else if (lv === 'ask') { const wrong = st.qs.filter((_, i) => !(st.qa[i] && (st.qa[i].r === 'ok' || st.qa[i].r === 'typo'))); st.qs = wrong; st.qa = []; st.qi = 0; }
+      else if (lv === 'rebuild') st.ai = null;
+      st.checked = false; st.res = []; st.pick = null; st.saved = false;
+      again();
+    } else if (k === 'idk') {
+      const ins = $$('.tr-in', root);
+      ins.forEach(inp => { st.typed[+inp.dataset.s] = inp.value; });
+      const cur = ins.find(x => x === document.activeElement) || ins.find(x => !x.value.trim()) || ins[0];
+      if (!cur) return;
+      st.idk.add(+cur.dataset.s);
+      again();
+      $$('.tr-in', $('#view .trn')).find(x => !x.value.trim())?.focus();
+    } else if (k === 'ai') {
+      st.aiBusy = true; again();
+      try {
+        const r = await AI.generate({ system: TRR_SYS, text: `TESTO ORIGINALE:\n${stripMarks(stripCloze(P.md))}\n\nRICOSTRUZIONE DELLA STUDENTESSA:\n${st.text}`, json: true, maxTokens: 1500 });
+        const j = JSON.parse((String(r.text || '').match(/\{[\s\S]*\}/) || ['{}'])[0]);
+        if (!Number.isFinite(+j.voto)) throw new Error('Risposta dell’AI non valida');
+        st.ai = { voto: Math.max(0, Math.min(100, Math.round(+j.voto))), mancano: Array.isArray(j.mancano) ? j.mancano.map(String).slice(0, 8) : [], errori: Array.isArray(j.errori) ? j.errori.map(String).slice(0, 8) : [], commento: String(j.commento || '') };
+        st.saved = false;
+      } catch (err) { toast(`Correzione non riuscita: ${err.message || 'errore'}`, 'err'); }
+      st.aiBusy = false;
+      if (location.hash.startsWith(`#/allena/${secId}/${trId}/${lv}`)) again();
+    } else if (k === 'rec') {
+      Fluency.start({ key: `tr:${tr.id}`, title: tr.title || sec.title, onDone: ({ text, score: flu }) => {
+        st.voice = { text: text || null, flu, got: uniq.map(kw => !!text && trFound(text, kw)), self: !text, wait: false };
+        if (text) st.checked = true;
+        st.saved = false;
+        if (location.hash.startsWith(`#/allena/${secId}/${trId}/voice`)) again();
+      }});
+    } else if (k === 'vconfirm') { st.checked = true; st.saved = false; again(); }
+    else if (k === 'mkq') {
+      st.aiBusy = true; again();
+      try {
+        const r = await AI.generate({ system: TRQ_SYS, text: `APPUNTI:\n${stripMarks(stripCloze(P.md))}\n\nPAROLE CHIAVE:\n${uniq.join('\n')}`, json: true, maxTokens: 2000 });
+        const j = JSON.parse((String(r.text || '').match(/\{[\s\S]*\}/) || ['{}'])[0]);
+        const qs = (Array.isArray(j.domande) ? j.domande : []).map(x => ({ q: String(x.q || '').trim(), a: String(x.a || '').trim() })).filter(x => x.q && x.a);
+        // la risposta deve essere una delle parole chiave
+        const fixed = qs.map(x => ({ q: x.q, a: uniq.find(k2 => trNorm(k2) === trNorm(x.a)) || uniq.find(k2 => ['ok', 'typo'].includes(trLoose(x.a, k2))) || '' })).filter(x => x.a && !trFound(x.q, x.a));
+        if (!fixed.length) throw new Error('nessuna domanda utilizzabile');
+        tr.qs = fixed; tr.qsKey = uniq.join('|');
+        await saveSection(sec);
+        st.qs = fixed;
+      } catch (err) { toast(`Domande non pronte: ${err.message || 'errore'}. Uso le frasi con il buco.`, 'err'); st.qs = trBlankSentences(P.md, items).sort(() => Math.random() - 0.5); }
+      st.aiBusy = false;
+      if (location.hash.startsWith(`#/allena/${secId}/${trId}/ask`)) again();
+    } else if (k === 'qok' || k === 'qidk') {
+      const v = $('[data-qin]', root)?.value || '';
+      if (k === 'qok' && !v.trim()) { toast('Scrivi la risposta, oppure “Non so”'); return; }
+      st.qa[st.qi] = { given: v, r: k === 'qidk' ? 'idk' : trLoose(v, st.qs[st.qi].a) };
+      again();
+    } else if (k === 'qnext') { st.qi++; st.saved = false; again(); setTimeout(() => $('[data-qin]')?.focus(), 30); }
+    else if (k === 'mkq-again') { tr.qs = null; st.qs = null; st.qa = []; st.qi = 0; st.saved = false; await saveSection(sec); again(); }
+  });
+  root.addEventListener('change', e => { if (e.target.closest('[data-vk]')) { st.showKw = e.target.checked; again(); } });
+  root.addEventListener('input', e => {
+    const inp = e.target.closest('.tr-in');
+    if (inp) st.typed[+inp.dataset.s] = inp.value;
+    if (e.target.closest('[data-ta]')) st.text = e.target.value;
+  });
+  root.addEventListener('submit', e => {
+    if (!e.target.closest('[data-bf]')) return;
+    e.preventDefault();
+    const inp = $('[data-bin]', root);
+    const v = inp.value.trim();
+    if (!v) return;
+    v.split(/\s*[,;]\s*/).filter(Boolean).forEach(x => st.said.push(x));
+    again();
+    $('[data-bin]', $('#view .trn'))?.focus();
+  });
+  root.addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    const inp = e.target.closest('.tr-in');
+    if (inp) { e.preventDefault(); const ins = $$('.tr-in', root); const nx = ins[ins.indexOf(inp) + 1]; if (nx) nx.focus(); else check(); return; }
+    if (e.target.closest('[data-qin]') && !e.target.readOnly) { e.preventDefault(); $('[data-tr="qok"]', root)?.click(); }
+  });
+  if (!st.checked) setTimeout(() => {
+    if (!matchMedia('(pointer: fine)').matches) return;
+    const f = lv === 'write' ? $$('.tr-in', root).find(x => !x.value.trim()) : lv === 'blank' ? $('[data-bin]', root) : lv === 'ask' ? $('[data-qin]:not([readonly])', root) : lv === 'rebuild' ? $('[data-ta]', root) : null;
+    f?.focus();
+  }, 50);
+  // trascinare una parola sul suo spazio (dito, penna o mouse)
+  if (lv === 'place' && !st.checked) {
+    let drag = null;
+    root.addEventListener('pointerdown', e => { const chip = e.target.closest('.tr-chip'); if (chip) drag = { j: +chip.dataset.w, x: e.clientX, y: e.clientY, ghost: null, chip }; });
+    const onMove = e => {
+      if (!drag) return;
+      if (!drag.ghost && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 8) {
+        drag.ghost = drag.chip.cloneNode(true); drag.ghost.classList.add('tr-ghost'); document.body.append(drag.ghost); drag.chip.classList.add('dragging');
+      }
+      if (drag.ghost) {
+        e.preventDefault();
+        drag.ghost.style.left = `${e.clientX}px`; drag.ghost.style.top = `${e.clientY}px`;
+        $$('.tr-slot.over', root).forEach(x => x.classList.remove('over'));
+        document.elementFromPoint(e.clientX, e.clientY)?.closest('.tr-slot')?.classList.add('over');
+      }
+    };
+    const onUp = e => {
+      if (!drag) return;
+      const d = drag; drag = null;
+      if (!d.ghost) return;
+      d.ghost.remove(); d.chip.classList.remove('dragging');
+      const el = document.elementFromPoint(e.clientX, e.clientY)?.closest('.tr-slot');
+      if (el) { e.preventDefault(); placeW(d.j, +el.dataset.s); }
+    };
+    document.addEventListener('pointermove', onMove, { passive: false });
+    document.addEventListener('pointerup', onUp);
+    document.addEventListener('pointercancel', onUp);
+    const off = () => { document.removeEventListener('pointermove', onMove); document.removeEventListener('pointerup', onUp); document.removeEventListener('pointercancel', onUp); };
+    if (trDragOff) trDragOff();
+    trDragOff = off;
+    addCleanup(off);
+  }
 }
 
 /* =====================================================================

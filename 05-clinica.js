@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['05-clinica.js'] = '5.13';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['05-clinica.js'] = '5.14';
 /* StudyHub Notebook — 05-clinica.js
    Materie cliniche: glossario e note cliniche, diagnosi differenziale, sezioni speciali (microbiologia, atlanti, farmacologia, diario), score, domande d’esame, semeiotica, laboratorio, casi clinici.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -7016,6 +7016,23 @@ function outlineFromHeadings(md, topic = '') {
   const open = intro && intro.split(/\s+/).length <= 40 ? intro : '';
   return { open, points };
 }
+// v5.14: la scaletta dalle parole chiave: per ogni titolo, le parole chiave che contiene (in ordine)
+function outlineFromKeywords(md, topic = '') {
+  const src = String(md || '').replace(/\r\n?/g, '\n');
+  const kws = typeof keywordsOf === 'function' ? keywordsOf(src) : [];
+  if (!kws.length) return null;
+  const { list } = parseMdHeadings(src);
+  const norm = t => foldAccents(String(t || '').toLowerCase()).replace(/\s+/g, ' ').trim();
+  const groups = [];
+  for (const k of kws) {
+    const h = list.filter(x => x.charOffset <= k.start && !(x.level === 1 && norm(x.title) === norm(topic))).pop();
+    const ttl = h ? h.title : 'In generale';
+    let g = groups.find(x => x.ttl === ttl);
+    if (!g) { g = { ttl, kw: [] }; groups.push(g); }
+    if (!g.kw.some(x => norm(x) === norm(k.text))) g.kw.push(k.text);
+  }
+  return { open: '', points: groups.map(g => `${g.ttl}: ${g.kw.join(', ')}`).slice(0, 30) };
+}
 function olDrillOwner(kind, id) {
   if (kind === 'eq') {
     const x = examQs().find(r => r.id === id);
@@ -7040,12 +7057,18 @@ function viewOutlineDrill(kind, id, scopeId) {
   const key = `${kind}/${id}`;
   const saved = outlineOf(o.owner);
   const heads = outlineFromHeadings(o.md, o.topic);
+  const kwOl = outlineFromKeywords(o.md, o.topic);
+  const want = state.olSrcWant;
+  state.olSrcWant = null;
+  if (olDrill && olDrill.key === key && want === 'kw' && kwOl) { olDrill.src = 'kw'; olDrill.step = 0; }
   if (!olDrill || olDrill.key !== key) {
-    olDrill = { key, src: saved ? 'saved' : heads ? 'heads' : '', ol: null, step: 0, mode: (olDrill && olDrill.mode) || 'step', hideKw: !!(olDrill && olDrill.hideKw), t0: Date.now(), peek: new Set() };
+    olDrill = { key, src: want === 'kw' && kwOl ? 'kw' : saved ? 'saved' : kwOl ? 'kw' : heads ? 'heads' : '', ol: null, step: 0, mode: (olDrill && olDrill.mode) || 'step', hideKw: !!(olDrill && olDrill.hideKw), t0: Date.now(), peek: new Set() };
   }
   const st = olDrill;
   if (st.src === 'saved') st.ol = saved;
   else if (st.src === 'heads') st.ol = heads;
+  else if (st.src === 'kw') st.ol = kwOl;
+  if (st.src === 'kw' && !kwOl) { st.src = saved ? 'saved' : heads ? 'heads' : ''; st.ol = saved || heads; }
   if (st.src === 'saved' && !saved) { st.src = heads ? 'heads' : ''; st.ol = heads; }
   const ol = st.ol;
   const pts = ol ? ol.points || [] : [];
@@ -7088,12 +7111,14 @@ function viewOutlineDrill(kind, id, scopeId) {
     ${kind === 'sec' && o.sec && state.liteHalf === o.sec.id && typeof Lite !== 'undefined' && Lite.can(o.sec) ? `<p class="callout lite-tip">🔑 <b>Mezzo ripasso</b>: di’ a voce solo i punti della scaletta, senza entrare nei dettagli. Alla fine tocca “Mezzo ripasso”: il ripasso vero torna fra ${Lite.halfDays(o.sec)} giorni.</p>` : ''}
     <div class="old-src" role="group" aria-label="Quale scaletta">
       ${srcBtn('saved', saved ? '📋 La mia scaletta' : '📋 La mia (non c’è)', !!saved)}
+      ${kwOl ? srcBtn('kw', '🔑 Dalle parole chiave') : ''}
       ${srcBtn('heads', '§ Dai titoli degli appunti', !!heads)}
       ${AI.ready() ? srcBtn('ai', `✨ ${st.src === 'ai' && ol ? 'Un’altra con l’AI' : 'Creala con l’AI'}`) : ''}
       <button type="button" class="old-sb" data-old-act="write">✎ ${saved ? 'Modifica la mia' : 'Scrivila ora'}</button>
     </div>
     <p class="hint" id="oldMsg">${!ol ? (heads || saved || AI.ready() ? 'Scegli da dove prendere la scaletta.' : 'Questa sezione non ha titoli da cui ricavarla: scrivila tu con “Scrivila ora”.')
       : st.src === 'heads' ? 'Scaletta creata sul momento dai titoli (e dai sottotitoli o dalle parole in grassetto) dei tuoi appunti.'
+      : st.src === 'kw' ? 'Le tue parole chiave, titolo per titolo. Con “Nascondi le parole chiave” le devi ricordare tu.'
       : st.src === 'ai' ? 'Scaletta proposta dall’AI adesso: controllala. Se ti piace, salvala come tua.'
       : 'La tua scaletta salvata.'}</p>
     ${ol ? `

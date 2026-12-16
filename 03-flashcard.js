@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['03-flashcard.js'] = '5.13';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['03-flashcard.js'] = '5.15';
 /* StudyHub Notebook — 03-flashcard.js
    Flashcard e ripasso: algoritmo di Anki, viste delle flashcard, ripasso, calendario, simulazione e modalità esame.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -15,6 +15,7 @@ function viewReview(onlyExam = false) {
   const pool = onlyExam ? liveSecs().filter(s => inExam(s, ex)) : liveSecs();
   const due = pool.filter(isDue).sort(sortDue);
   const dueAds = dueAddonsOf(pool);
+  const dueTr = typeof Train !== 'undefined' ? Train.due(pool) : [];
   const upAds = [];
   for (const s of pool) {
     for (const a of addReviewsOf(s)) {
@@ -37,8 +38,9 @@ function viewReview(onlyExam = false) {
     </a></li>`;
   const dueSummary = [
     due.length ? `${due.length} ${due.length === 1 ? 'sezione' : 'sezioni'}` : '',
-    dueAds.length ? `${dueAds.length} ${dueAds.length === 1 ? 'blocco di nuove aggiunte' : 'blocchi di nuove aggiunte'}` : ''
-  ].filter(Boolean).join(' e ');
+    dueAds.length ? `${dueAds.length} ${dueAds.length === 1 ? 'blocco di nuove aggiunte' : 'blocchi di nuove aggiunte'}` : '',
+    dueTr.length ? `${dueTr.length} ${dueTr.length === 1 ? 'allenamento' : 'allenamenti'}` : ''
+  ].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' e $1');
   setView(`
     <header class="page-head">
       <div>
@@ -47,6 +49,7 @@ function viewReview(onlyExam = false) {
       </div>
       <div class="actions">
         ${due.length || dueAds.length ? '<button class="btn primary" data-act="start">Inizia il ripasso</button>' : ''}
+        ${!due.length && !dueAds.length && dueTr.length ? `<a class="btn primary" href="#/allena/${dueTr[0].sec.id}/${dueTr[0].tr.id}/${Train.weakest(dueTr[0].tr)}">🎯 Inizia gli allenamenti</a>` : ''}
         ${due.length ? '<button class="btn" data-act="lite-start" title="Non riesci a ripetere? Rileggi le sezioni una dopo l’altra: per ognuna il ripasso vero torna domani">🌧 Ripasso leggero</button>' : ''}
         ${ex ? '' : '<button class="btn ghost" data-act="exam-new">Modalità esame</button>'}
       </div>
@@ -73,6 +76,7 @@ function viewReview(onlyExam = false) {
       </div>` : ''}
     ${dueAds.length ? `<h2 class="sub">✨ Nuove aggiunte da ripassare</h2><ul class="list">${dueAds.map(addonRow).join('')}</ul>` : ''}
     ${due.length ? `${dueAds.length ? '<h2 class="sub">Sezioni</h2>' : ''}<ul class="list">${due.map(s => sectionRow(s, { showNb: true, review: true })).join('')}</ul>` : ''}
+    ${dueTr.length ? `<h2 class="sub">🎯 Allenamenti da ripassare</h2><p class="hint">Ognuno riparte dal livello che sai peggio.</p><ul class="list">${dueTr.map(x => Train.row(x)).join('')}</ul>` : ''}
     ${linked ? `<p class="hint">${linked} ${linked === 1 ? 'sezione è pianificata' : 'sezioni sono pianificate'} da StudyHub e non compaiono qui.</p>` : ''}
     ${upcoming.length || upAds.length ? `<h2 class="sub">In arrivo</h2><ul class="list">${upAds.slice(0, 6).map(addonRow).join('')}${upcoming.map(s => sectionRow(s, { showNb: true })).join('')}</ul>` : ''}
     ${fresh.length ? `
@@ -579,7 +583,7 @@ function clozeCardsFromMd(md) {
   const lines = (md || '').split('\n');
   const out = [];
   // le | delle evidenziature {{y|…}} non separano le celle
-  const cells = l => l.trim().replace(/^\|/, '').replace(/\|$/, '').replace(/\{\{(u[cafismygbpovrtl]?|[cafismygbpovrtl])\|/g, '{{$1\u0001').split('|').map(x => x.replace(/\u0001/g, '|').trim());
+  const cells = l => l.trim().replace(/^\|/, '').replace(/\|$/, '').replace(/\{\{(u[cafismygbpovrtlk]?|[cafismygbpovrtlk])\|/g, '{{$1\u0001').split('|').map(x => x.replace(/\u0001/g, '|').trim());
   const isSep = l => /^[\s|:-]+$/.test(l) && /-{2,}/.test(l);
   let heading = '';
   let header = null;

@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.13';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.14';
 /* StudyHub Notebook — 02-notebook.js
    Notebook e sezioni: elenchi, modalità di studio (Cloze, Leggi, Orale, Pagina bianca, Domande, Mappe, Video, Audio, Modifica), importazione, scrittura a mano, etichette.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -2423,6 +2423,7 @@ function modeRead(sec, body) {
         <button class="btn sm ghost" type="button" data-act="fp-pretest" title="3–5 domande veloci prima di leggere per attivare la memoria">⚡ Pre-test</button>
         ${typeof helpBtn === 'function' ? helpBtn('firstPass') : ''}
       </div>
+      ${typeof Train !== 'undefined' ? Train.barHtml(sec) : ''}
       <div class="fp-radar" id="fpRadar" hidden></div>
       <div class="pk-bar" id="pkBar" hidden></div>
       <div class="fold-tools"><button class="btn sm ghost ink-btn" data-act="listen" hidden>Ascolta</button><button class="btn sm ghost" data-act="listen-on" hidden title="Legge questa sezione e poi le successive del notebook">Ascolta da qui in poi</button><button class="btn sm ghost ink-btn" data-act="ink" hidden>Scrivi a mano</button><button class="btn sm ghost" type="button" data-act="paste-img" title="Incolla un’immagine copiata (es. dal lazo S Pen o da uno screenshot); puoi anche trascinarla qui sopra">📋 Incolla img</button>${canDiff ? `<button class="btn sm ghost${hasDiff ? ' on' : ''}" type="button" data-act="para-diff" aria-pressed="${hasDiff}" title="Segna singoli paragrafi come Da studiare e tieni gli altri Da ripassare">🏷️ ${hasDiff ? 'Stati attivi' : 'Differenzia'}</button>` : ''}<button class="btn sm ghost" data-act="imgs" hidden></button><button class="btn sm ghost" data-act="fold-all" hidden></button></div><article class="notes">${renderMd(sec.md)}</article>` : `
@@ -2452,6 +2453,7 @@ function modeRead(sec, body) {
   `;
   bindAddonBanner(body, sec);
   if (typeof Lite !== 'undefined') Lite.bindRead(body, sec);
+  if (typeof Train !== 'undefined') Train.bindBar(body, sec);
   bindLessonBlock(body, sec);
   bindSourcesBlock(body, sec, () => saveSection(sec), isCase(sec) ? 'caso' : 'sezione');
   $$('[data-eqopen]', body).forEach(b => b.addEventListener('click', async () => { const x = examQs().find(r => r.id === b.dataset.eqopen); if (x && await eqSheet(x)) route(); }));
@@ -7022,6 +7024,8 @@ function readingToolsHtml() {
     <button type="button" class="rt-btn" data-rt="move" title="Sposta il paragrafo, il titolo o le voci selezionate in un’altra sezione">↗ Sposta</button>
     <button type="button" class="rt-btn" data-rt="pnote" title="Aggiunge una nota che compare come ⓘ dopo il testo scelto">ⓘ Nota</button>
     <button type="button" class="rt-btn" data-rt="cloze" title="Nascondi nel Cloze">Cloze</button>
+    <button type="button" class="rt-btn rt-kw" data-rt="k" title="Segna come parola chiave (di nuovo per toglierla): servono per gli allenamenti e per la scaletta">🔑 Chiave</button>
+    <button type="button" class="rt-btn rt-train" data-rt="train" title="Crea un allenamento su questo pezzo: prima rimetti le parole chiave al loro posto, poi le scrivi tu">🎯 Allenati</button>
     <button type="button" class="rt-btn rt-burst" data-rt="burst" title="Cloze a raffica: da qui in poi ogni parte che selezioni con la penna viene tenuta da parte, senza toccare altro; alla fine “Crea i cloze”">⚡ Raffica</button>
     <span class="rt-mode" role="group" aria-label="Evidenzia o Sottolinea">
       <button type="button" class="rt-btn rt-mbtn on" data-rtm="hl" aria-pressed="true" title="Evidenzia con i colori qui accanto">🖍</button>
@@ -7645,6 +7649,11 @@ function setupReadingTools(container, sec) {
     const c = cur || pieces[pieces.length - 1];
     if (!c) return;
     document.getSelection()?.removeAllRanges();
+    if (kind === 'train') {
+      // più parti tenute da parte: l’allenamento va dalla prima all’ultima
+      await Train.create(sec, pieces.length > 1 ? pieces : [c]);
+      return;
+    }
     if (pieces.length > 1 && !['gloss', 'clin', 'move', 'edit', 'card', 'map', 'link'].includes(kind)) {
       // tutte le parti in un colpo, dalla più in fondo, così le posizioni prima non cambiano
       const rs = [];
@@ -7663,7 +7672,7 @@ function setupReadingTools(container, sec) {
       const y = window.scrollY;
       route();
       window.scrollTo(0, y);
-      toast(`${kind === 'cloze' ? 'Cloze' : kind === 'none' ? 'Formattazione tolta' : 'Fatto'} su ${keep.length} parti${lost ? ` (${lost} non trovate)` : ''}`, '', {
+      toast(`${kind === 'cloze' ? 'Cloze' : kind === 'k' ? '🔑 Parole chiave' : kind === 'none' ? 'Formattazione tolta' : 'Fatto'} su ${keep.length} parti${lost ? ` (${lost} non trovate)` : ''}`, '', {
         label: 'Annulla',
         fn: async () => {
           if (sec.md !== md) { toast('Non posso annullare: gli appunti sono cambiati nel frattempo', 'err'); return; }
@@ -7750,7 +7759,7 @@ function setupReadingTools(container, sec) {
     const y = window.scrollY;
     route();
     window.scrollTo(0, y);
-    toast(kind === 'cloze' ? 'Cloze aggiornato' : kind === 'none' ? 'Formattazione tolta' : 'Fatto', '', {
+    toast(kind === 'cloze' ? 'Cloze aggiornato' : kind === 'k' ? (next.length > prevMd.length ? '🔑 Parola chiave segnata' : 'Parola chiave tolta') : kind === 'none' ? 'Formattazione tolta' : 'Fatto', '', {
       label: 'Annulla',
       fn: async () => {
         if (sec.md !== next) { toast('Non posso annullare: gli appunti sono cambiati nel frattempo', 'err'); return; }

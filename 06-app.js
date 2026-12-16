@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.13';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.15';
 /* StudyHub Notebook — 06-app.js
    L’app intorno: impostazioni, StudyHub, link, guida, aiuto e tutorial, pagina Altro, Affianca, blocco note, Riprendi, protezione dei dati, avvio.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -1798,6 +1798,21 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.15", title: "Sette livelli di allenamento, anche nel Ripasso", html: `      <ul>
+        <li><strong>2 · Rimetti in ordine</strong>: i punti (o le frasi) del pezzo sono mescolati; tocca un pezzo e poi il posto dove va, oppure usa ↑ ↓. Il punteggio conta quanti pezzi sono già nell’ordine giusto tra loro, e quelli fuori posto ti dicono dove vanno.</li>
+        <li><strong>4 · Dalle parole al testo</strong>: vedi solo le parole chiave, in fila, e riscrivi il pezzo con parole tue. L’app conta quante parole chiave hai usato e ti mostra l’originale; con l’AI puoi farti dire cosa manca e cosa è sbagliato.</li>
+        <li><strong>5 · Pagina bianca</strong>: solo il titolo. Scrivi tutte le parole chiave che ricordi, in qualsiasi ordine (anche più insieme, separate da virgola); alla fine vedi quali hai ricordato e quali no.</li>
+        <li><strong>6 · Spiegalo a voce</strong>: lo spieghi come all’esame con la misura della scioltezza; Gemini trascrive e controlla quali parole chiave hai detto. Senza Gemini le segni tu. Si possono tenere visibili le parole chiave mentre parli.</li>
+        <li><strong>7 · Domande</strong>: domande come all’orale, una per parola chiave, preparate dall’AI dai tuoi appunti e salvate per le volte dopo (“Altre domande” per cambiarle). Senza AI sono frasi del testo con un buco. “Non so”, errori di battitura e articoli (“l’insulina”) sono gestiti.</li>
+        <li><strong>🎯 Allenamenti nel Ripasso</strong>: ogni allenamento ha il suo ripasso, calcolato dal primo risultato della giornata (il giorno dopo la creazione, poi a intervalli crescenti). Nella pagina Ripasso compare “🎯 Allenamenti da ripassare” e ognuno riparte dal livello che sai peggio; finito uno, “🎯 Prossimo allenamento”.</li>
+        <li>I livelli sono in una fila che scorre, ognuno con il tuo miglior risultato; nell’elenco degli allenamenti le stelline dicono a che punto sei. I collegamenti vecchi (livello 1 e 2) funzionano ancora.</li>
+      </ul>` },
+  { v: "5.14", title: "Parole chiave e allenamenti a difficoltà crescente", html: `      <ul>
+        <li><strong>🔑 Parole chiave</strong>: in Leggi seleziona una o più parole e tocca “🔑 Chiave” (di nuovo per toglierla). Si vedono sottolineate negli appunti e convivono con i colori. Sopra gli appunti trovi quante sono, la scaletta e gli allenamenti.</li>
+        <li><strong>📋 Scaletta dalle parole chiave</strong>: titolo per titolo, le tue parole chiave in ordine. Con “Nascondi le parole chiave” le devi ricordare tu.</li>
+        <li><strong>🎯 Allenati</strong>: seleziona un pezzo di testo e tocca “🎯 Allenati”. L’allenamento resta salvato nella sezione (🎯 Allenamenti) e ha due livelli: <em>1 · Rimetti le parole</em>, con le parole chiave tolte dal testo da rimettere al posto giusto (tocca o trascina), e <em>2 · Scrivile tu</em>, dove le scrivi senza aiuti, con “Non so” e gli errori di battitura perdonati. Alla fine vedi il punteggio, rifai solo gli sbagliati e passi al livello dopo o alla scaletta. Se nel pezzo non ci sono parole chiave valgono i cloze e poi i grassetti. C’è anche “Su tutta la sezione”.</li>
+        <li><strong>🧠 2 minuti attivi</strong> ora usa per prime le parole chiave (e non si blocca più sulle sezioni senza cloze).</li>
+      </ul>` },
   { v: "5.13", title: "Lettore PDF con ricerca avanzata, scioltezza all’orale, ripassi distribuiti e backup più completo", html: `      <ul>
         <li><strong>🔍 Ricerca nel PDF come nei lettori completi</strong>: barra in alto (Ctrl+F) con ▲ ▼ e “3/25 · p. 12”, più parole insieme (tutte, una qualsiasi, frase esatta), <code>"frase"</code>, <code>-escludi</code>, <code>cardi*</code>, <code>vago | ipoglosso</code>, parola intera, maiuscole, parole vicine (entro 5, 10 o 30 parole), e dove: tutto il PDF, il capitolo, da pagina a pagina o tutti i PDF. Risultati divisi per pagina, un colore per parola anche sulle pagine, ultime ricerche, accenti e parole spezzate a capo che si trovano lo stesso.</li>
         <li><strong>Nel lettore PDF</strong> anche: ↩ per tornare dov’eri dopo un salto (Alt+← e Alt+→), due pagine affiancate (Altro ▾), ⛶ schermo intero e il filtro delle note per tipo, colore e testo.</li>
@@ -2036,6 +2051,7 @@ const CHANGES = [
         <li><strong>🎧 Ascolto a occhi chiusi</strong> (in Flashcard e nei mazzi): l’app legge la domanda, ti lascia qualche secondo per rispondere a mente e legge la risposta. Tocchi la metà destra dello schermo se la sapevi, la sinistra se no: non serve guardare, anche da sdraiata. C’è lo schermo scuro e, se non c’è niente in scadenza, l’ascolto di quelle ripassate di recente, che non cambia i ripassi.</li>
         <li><strong>Giorni di margine nel piano d’esame</strong>: ogni 5 giorni uno senza argomenti nuovi. Se salti un giorno, il piano usa un margine invece di caricare tutti gli altri giorni. Si tolgono con “Margine: no”.</li>
         <li><strong>Vista a basso stimolo</strong> (Impostazioni → Giornate difficili, o “Vista più tranquilla” nella giornata no): testo più grande, niente numeri, badge e animazioni, meno decorazioni.</li>
+        <li><strong>🔑 Parole chiave e 🎯 allenamenti</strong>: seleziona le parole importanti e tocca “🔑 Chiave”; seleziona un pezzo e tocca “🎯 Allenati” per un allenamento in sette livelli: rimetti le parole, rimetti in ordine, scrivile tu (con “Non so”), dalle parole al testo, pagina bianca, spiegalo a voce, domande. Ogni allenamento torna da solo nel Ripasso, dal livello che sai peggio. Dalle parole chiave nasce anche una scaletta (📋 Scaletta → 🔑 Dalle parole chiave).</li>
         <li><strong>⚡ Cloze a raffica</strong> con la S Pen: selezioni una parte, tocchi “⚡ Raffica” nella barra, poi ogni parte che selezioni viene tenuta da parte da sola, senza barra e senza altri tocchi. Un tocco su una parte la toglie; “Crea i cloze” le trasforma tutte insieme.</li>
         <li><strong>Avvio più veloce</strong>: l’app si apre subito dalla copia salvata, senza aspettare la rete. Quando carichi una versione nuova su GitHub compare in alto “È pronta una nuova versione · Aggiorna”.</li>
         <li><strong>Se qualcosa non va</strong> (Impostazioni → Backup e app): <em>Controlla l’app</em> verifica archivio, dati e funzioni principali; il <em>Registro degli errori</em> tiene quello che è andato storto, da copiare e incollare nella chat.</li>
