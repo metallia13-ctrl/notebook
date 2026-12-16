@@ -1620,7 +1620,7 @@ function actionSheet(title, items) {
         <div class="modal sheet" role="dialog" aria-modal="true" aria-labelledby="asTitle">
           <h2 id="asTitle">${esc(title)}</h2>
           <div class="as-list">
-            ${items.map(it => `<button type="button" class="as-item ${it.danger ? 'danger' : ''}" data-as="${it.key}" ${it.disabled ? 'disabled' : ''}>${esc(it.label)}</button>`).join('')}
+            ${items.map(it => `<button type="button" class="as-item ${it.danger ? 'danger' : ''} ${it.cur ? 'cur' : ''}" data-as="${it.key}" ${it.cur ? 'aria-current="true"' : ''} ${it.disabled ? 'disabled' : ''}>${esc(it.label)}</button>`).join('')}
           </div>
           <div class="modal-actions"><button class="btn ghost" type="button" data-as-close>Chiudi</button></div>
         </div>
@@ -5962,6 +5962,16 @@ function viewImport(nbParam, groupParam) {
         <button role="tab" data-src="gdocs" aria-selected="${importDraft.src === 'gdocs'}">Google Docs</button>
         <button role="tab" data-src="xmind" aria-selected="${importDraft.src === 'xmind'}">XMind</button>
         <button role="tab" data-src="office" aria-selected="${importDraft.src === 'office'}">Word, PPT, foto</button>
+        <button role="tab" data-src="pack" aria-selected="${importDraft.src === 'pack'}">Pacchetto d’esame</button>
+      </div>
+
+      <div id="srcPack" ${importDraft.src === 'pack' ? '' : 'hidden'}>
+        <label class="file-drop">
+          <input type="file" id="pkFile" accept=".json,application/json">
+          <span id="pkLabel">${importDraft.pack ? `${esc(importDraft.pack.name)}, tocca per cambiarlo` : 'Scegli il pacchetto d’esame (.json)'}</span>
+        </label>
+        <p class="hint">Il file <code>.json</code> con sezioni, scalette, flashcard e schemi HTML (per esempio quello preparato da Claude). Va nel notebook scelto qui sopra, in una cartella sua; nella finestra successiva puoi ancora cambiarlo e, se la materia ha le domande d’esame, controlli i collegamenti. Non servono domande d’esame per importarlo, e reimportarlo non crea doppioni.</p>
+        <div id="pkInfo"></div>
       </div>
 
       <div id="srcFiles" ${importDraft.src === 'files' ? '' : 'hidden'}>
@@ -6029,7 +6039,7 @@ function viewImport(nbParam, groupParam) {
         <div id="xmInfo"></div>
       </div>
 
-      <fieldset class="opts" id="aiOpts" ${['xmind', 'office', 'files', 'gdocs'].includes(importDraft.src) ? 'hidden' : ''}>
+      <fieldset class="opts" id="aiOpts" ${['xmind', 'office', 'files', 'gdocs', 'pack'].includes(importDraft.src) ? 'hidden' : ''}>
         <legend>Elaborazione</legend>
         <label class="check"><input type="checkbox" id="optAi" ${aiOk && st.aiFormat ? 'checked' : ''} ${aiOk ? '' : 'disabled'}>
           <span>Formatta con ${AI.name()} in elenchi puntati e tabelle</span></label>
@@ -6055,7 +6065,8 @@ function viewImport(nbParam, groupParam) {
   const fillGroups = () => {
     const nb = nbById(importDraft.nbId);
     if (!groupsOf(nb).some(g => g.id === importDraft.groupId)) importDraft.groupId = '';
-    $('#imGroupBox').hidden = !nb;
+    // il pacchetto d’esame si crea le sue cartelle
+    $('#imGroupBox').hidden = !nb || importDraft.src === 'pack';
     $('#imGroup').innerHTML = groupOptions(nb, importDraft.groupId);
   };
   fillGroups();
@@ -6076,6 +6087,8 @@ function viewImport(nbParam, groupParam) {
     } else if (importDraft.src === 'gdocs') {
       const n = gdPicked.size;
       btn.textContent = n ? `Importa ${n} ${n === 1 ? 'documento' : 'documenti'} da Google Docs` : 'Importa da Google Docs';
+    } else if (importDraft.src === 'pack') {
+      btn.textContent = importDraft.pack ? 'Importa il pacchetto' : 'Scegli il pacchetto';
     } else {
       btn.textContent = 'Crea le sezioni';
     }
@@ -6089,7 +6102,9 @@ function viewImport(nbParam, groupParam) {
     $('#srcGdocs').hidden = importDraft.src !== 'gdocs';
     $('#srcXmind').hidden = importDraft.src !== 'xmind';
     $('#srcOffice').hidden = importDraft.src !== 'office';
-    $('#aiOpts').hidden = ['xmind', 'office', 'files', 'gdocs'].includes(importDraft.src);
+    $('#srcPack').hidden = importDraft.src !== 'pack';
+    $('#imGroupBox').hidden = !nbById(importDraft.nbId) || importDraft.src === 'pack';
+    $('#aiOpts').hidden = ['xmind', 'office', 'files', 'gdocs', 'pack'].includes(importDraft.src);
     if (importDraft.src === 'gdocs' && !gdLoaded) loadGdocs();
     syncOpts();
     syncStartBtn();
@@ -6135,6 +6150,24 @@ function viewImport(nbParam, groupParam) {
   });
   $('#imTitle').addEventListener('input', e => { importDraft.title = e.target.value; });
   textInfo();
+
+  // v5.16: pacchetto d’esame (.json), senza passare dalla Preparazione
+  const renderPackInfo = () => {
+    const d = importDraft.pack;
+    $('#pkLabel').textContent = d ? `${d.name}, tocca per cambiarlo` : 'Scegli il pacchetto d’esame (.json)';
+    $('#pkInfo').innerHTML = d ? `<p class="hint"><b>${esc(d.data.title || 'Pacchetto')}</b>: ${esc(packSummary(d.data))}.</p>` : '';
+  };
+  $('#pkFile').addEventListener('change', async e => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    const pack = await readPackFile(f);
+    if (!$('#pkLabel')) return;
+    importDraft.pack = pack ? { name: f.name, data: pack } : null;
+    renderPackInfo();
+    syncStartBtn();
+  });
+  renderPackInfo();
 
   $('#optAi').addEventListener('change', e => { S().aiFormat = e.target.checked; Settings.save(); syncOpts(); });
   $('#optCloze').addEventListener('change', e => { S().aiCloze = e.target.checked; Settings.save(); });
@@ -6515,6 +6548,12 @@ function viewImport(nbParam, groupParam) {
 
   on('[data-act="start"]', 'click', async () => {
     const nbId = $('#imNb').value;
+    if (importDraft.src === 'pack') {
+      if (!importDraft.pack) { $('#pkFile').click(); return; }
+      const done = await eqPackSheet(null, importDraft.pack.data, { nbId });
+      if (done) { importDraft.pack = null; go(`#/nb/${done}`); }
+      return;
+    }
     if (!nbId || !nbById(nbId)) { toast('Scegli o crea un notebook'); return; }
     const opts = { ai: $('#optAi').checked && aiOk, cloze: $('#optCloze').checked, questions: $('#optQs').checked };
     const gv = $('#imGroup').value;

@@ -3480,12 +3480,15 @@ function eqFiltered() {
   return list;
 }
 // la materia su cui lavorare (struttura, simulazione): quella scelta, l’unica, o la chiedo
-async function eqPickSubject(title) {
-  if (eqState.nb) return eqState.nb;
+// v5.16: con ask (Preparazione) la chiedo anche se c’è un filtro: quella del filtro sta in cima, segnata
+async function eqPickSubject(title, ask = false) {
+  if (eqState.nb && !ask) return eqState.nb;
   const keys = [...new Set(examQs().map(eqSubjKey))];
   if (keys.length === 1) return keys[0];
   if (!keys.length) { toast('Importa prima le domande d’esame'); return null; }
-  return actionSheet(title, keys.map(k => ({ key: k, label: `${eqSubjLabel(k)} · ${eqOfSubj(k).length} argomenti` })));
+  const cur = keys.includes(eqState.nb) ? eqState.nb : '';
+  const ord = cur ? [cur, ...keys.filter(k => k !== cur)] : keys;
+  return actionSheet(title, ord.map(k => ({ key: k, label: `${eqSubjLabel(k)} · ${eqOfSubj(k).length} argomenti`, cur: k === cur })));
 }
 function viewExamQ(p1, p2) {
   if (p1 === 'quiz') return viewExamQuiz();
@@ -3563,7 +3566,7 @@ function viewExamQ(p1, p2) {
   on('[data-act="eq-prompt"]', 'click', eqCopyPrompt);
   on('[data-act="eq-sim"]', 'click', async () => { const k = await eqPickSubject('Simulazione: quale materia?'); if (k) go(`#/examq/sim/${encodeURIComponent(k)}`); });
   on('[data-act="eq-oral"]', 'click', async () => { const k = await eqPickSubject('Esame orale: quale materia?'); if (k) go(`#/viva/exam/${encodeURIComponent(k)}`); });
-  on('[data-act="eq-prep"]', 'click', async () => { const k = await eqPickSubject('Preparazione: quale materia?'); if (k) go(`#/examq/prep/${encodeURIComponent(k)}`); });
+  on('[data-act="eq-prep"]', 'click', async () => { const k = await eqPickSubject('Preparazione: quale materia?', true); if (k) go(`#/examq/prep/${encodeURIComponent(k)}`); });
   on('[data-act="eq-real"]', 'click', async () => { const k = await eqPickSubject('Un appello vero: quale materia?'); if (k) go(`#/examq/real/${encodeURIComponent(k)}`); });
   on('[data-act="eq-struct"]', 'click', async () => { const k = await eqPickSubject('Struttura dell’esame: quale materia?'); if (k && await eqStructSheet(k)) route(); });
   on('[data-act="eq-rescan"]', 'click', async () => { if (await eqRescanSheet(eqFiltered())) route(); });
@@ -4442,6 +4445,76 @@ function eqPriorities(key) {
     return { x, secs: g.secs, guessed: g.guessed, ...rd, imp, p: imp * (1 - rd.r) };
   }).sort((a, b) => b.p - a.p || eqFreq(b.x) - eqFreq(a.x));
 }
+/* ---------- v5.17: Tutti gli esami insieme ----------
+   Nella Preparazione, la scheda “Tutti gli esami”: giorno per giorno, il lavoro
+   di tutti i piani degli esami che hanno una data, sommato (un colore per materia),
+   con i giorni degli esami segnati. I piani restano separati: si spunta e si
+   sposta da quello di ogni materia. */
+const prepAll = { on: false, i: 0 };
+function prepAllData() {
+  const today = todayStr();
+  const keys = [...new Set(examQs().map(eqSubjKey))];
+  const rows = keys.map(k => ({ key: k, name: eqSubjLabel(k), prep: eqPrepOf(k) }));
+  const dated = rows.filter(r => r.prep && r.prep.date && r.prep.date >= today).sort((a, b) => a.prep.date.localeCompare(b.prep.date) || a.name.localeCompare(b.name, 'it'));
+  const undated = rows.filter(r => !r.prep || !r.prep.date).sort((a, b) => a.name.localeCompare(b.name, 'it'));
+  dated.forEach((r, n) => {
+    r.c = n % 6;
+    r.days = dayDiff(today, r.prep.date);
+    r.pl = r.days > 0 ? planOfPrep(r.prep) : null;
+  });
+  const span = dated.length ? Math.max(...dated.map(r => r.days)) + 1 : 0;
+  const days = Array.from({ length: span }, (_, i) => ({ i, date: addDays(today, i), parts: [], exams: dated.filter(r => r.days === i) }));
+  dated.forEach(r => (r.pl ? r.pl.plan : []).forEach(p => { if (days[p.i] && (p.items.length || p.load)) days[p.i].parts.push({ r, p }); }));
+  days.forEach(d => {
+    d.load = d.parts.reduce((a, x) => a + x.p.load, 0);
+    const its = d.parts.flatMap(x => x.p.items);
+    d.nNew = its.filter(it => it.type === 'new').length;
+    d.nRev = its.filter(it => it.type === 'rev' || it.type === 'weak' || it.type === 'ol').length;
+    d.nSim = its.filter(it => it.type === 'sim').length;
+  });
+  // giornata piena: più esami insieme e molto sopra una tua giornata normale (la mediana dei giorni con lavoro)
+  const loads = days.map(d => d.load).filter(v => v > 0).sort((a, b) => a - b);
+  const med = loads.length ? loads[Math.floor(loads.length / 2)] : 0;
+  days.forEach(d => { d.heavy = med > 0 && d.parts.length > 1 && d.load >= med * 1.5; });
+  return { dated, undated, days, maxLoad: Math.max(1, ...days.map(d => d.load)) };
+}
+function prepAllHtml(key) {
+  const D = prepAllData();
+  const when = r => (r.days === 0 ? 'oggi' : r.days === 1 ? 'domani' : `tra ${r.days} giorni`);
+  const undated = D.undated.length ? `<p class="hint">Senza data: ${D.undated.map(r => `<a href="#/examq/prep/${encodeURIComponent(r.key)}" data-pa-open="1">${esc(r.name)}</a>`).join(', ')}. Mettila nella loro Preparazione per vederli qui.</p>` : '';
+  if (!D.dated.length) return `<section class="plan pa-sec"><h2>Tutti gli esami insieme</h2><p class="hint">Nessun esame ha ancora una data. Mettila nella Preparazione di ogni materia: qui vedrai il lavoro di tutti, giorno per giorno.</p>${undated}</section>`;
+  if (prepAll.i >= D.days.length) prepAll.i = 0;
+  const sel = D.days[prepAll.i];
+  const strip = D.days.map(d => `
+    <button type="button" class="plan-day pa-day ${d.i === sel.i ? 'sel' : ''} ${d.i === 0 ? 'today' : ''} ${d.exams.length ? 'exam' : ''} ${d.heavy ? 'heavy' : ''}" data-pa-day="${d.i}" aria-pressed="${d.i === sel.i}">
+      <b>${esc(planDayLabel(d.date, d.i))}</b>
+      <span class="pa-bar" aria-hidden="true">${d.parts.map(x => `<i class="pa-c${x.r.c}" style="width:${Math.max(3, Math.round((x.p.load / D.maxLoad) * 100))}%"></i>`).join('')}</span>
+      <small>${d.exams.length ? `🎓 ${esc(d.exams.map(r => r.name).join(', '))}` : !d.parts.length ? 'libero' : [d.nNew ? `${d.nNew} ${d.nNew === 1 ? 'nuovo' : 'nuovi'}` : '', d.nRev ? `${d.nRev} rip.` : '', d.nSim ? 'simulazione' : ''].filter(Boolean).join(' · ') || 'libero'}</small>
+    </button>`).join('');
+  const grp = x => {
+    const r = x.r, p = x.p;
+    const label = p.eve ? 'vigilia' : p.sim ? (p.noSim ? 'punti deboli' : 'simulazione') : p.buf ? 'margine' : '';
+    return `<div class="pa-grp pa-c${r.c}">
+      <div class="pa-grp-h"><i class="pa-dot"></i><b>${esc(r.name)}</b>${label ? ` <span class="muted-inline">${label}</span>` : ''}
+        <button class="btn sm ghost" type="button" data-pa-go="${encodeURIComponent(r.key)}" data-pa-i="${p.i}">Apri nel piano</button></div>
+      ${p.items.length ? `<ul class="pa-items">${p.items.map(it => `<li class="${it.done ? 'done' : ''}"><span class="plan-kind ${it.type === 'new' ? 'k-new' : ''}">${PLAN_KIND[it.type]}</span> ${it.type === 'sim' ? 'Esame orale completo' : esc(it.o.x.q)}${it.done ? ' ✓' : ''}</li>`).join('')}</ul>` : '<p class="hint">Niente in programma.</p>'}
+    </div>`;
+  };
+  const selTitle = sel.i === 0 ? `Oggi, ${planLongLabel(sel.date)}` : sel.i === 1 ? `Domani, ${planLongLabel(sel.date)}` : planLongLabel(sel.date);
+  return `<section class="plan pa-sec" aria-label="Tutti gli esami insieme">
+    <div class="plan-head"><h2>Tutti gli esami insieme</h2>
+      <p class="hint">Ogni barra somma il lavoro del giorno di tutti i piani, un colore per materia: gli argomenti nuovi (soprattutto i difficili) pesano di più, i ripassi poco. L’esame che viene prima ha la precedenza: i piani di quelli dopo mettono meno argomenti nuovi nei giorni già pieni e niente di nuovo nel giorno di un altro esame. Si spunta e si sposta dal piano di ciascuna materia.</p></div>
+    <ul class="pa-exams">${D.dated.map(r => `<li class="pa-c${r.c} ${r.key === key ? 'cur' : ''}"><i class="pa-dot"></i><a href="#/examq/prep/${encodeURIComponent(r.key)}" data-pa-open="1">${esc(r.name)}</a> <span class="muted-inline">${when(r)}, ${esc(eqDateIt(r.prep.date))}</span></li>`).join('')}</ul>
+    ${undated}
+    <div class="plan-strip pa-strip">${strip}</div>
+    <div class="plan-sel">
+      <p class="plan-title"><b>${esc(selTitle)}</b></p>
+      ${sel.exams.length ? `<p class="pa-examday">🎓 ${sel.exams.map(r => `Esame di <b>${esc(r.name)}</b>`).join(' · ')}</p>` : ''}
+      ${sel.heavy ? `<p class="hint warn-hint">Giornata più piena del solito: ${sel.parts.length} esami insieme. Se ti pesa, ${sel.i === 0 ? 'usa ⏭ Rimanda o ' : ''}sposta qualche argomento nuovo con ↔ Cambia, dal piano di una materia.</p>` : ''}
+      ${sel.parts.length ? sel.parts.map(grp).join('') : sel.exams.length ? '' : '<p class="hint">Niente in programma: giornata libera.</p>'}
+    </div>
+  </section>`;
+}
 function viewExamPrep(key) {
   if (!key || !eqOfSubj(key).length) { setView('<div class="empty"><p>Nessuna domanda per questa materia.</p><a class="btn primary" href="#/examq">Domande d’esame</a></div>'); return; }
   const prep = eqPrepOf(key);
@@ -4464,9 +4537,13 @@ function viewExamPrep(key) {
     if (plan && pr && plan.bufOn && plan.capBase > 0 && (!pr.plan || pr.plan.rateFor !== pr.date || pr.plan.rateN !== list.length || !pr.plan.rate)) planSave(key, p2 => { p2.rate = Math.round(plan.capBase * 10000) / 10000; p2.rateFor = pr.date; p2.rateN = list.length; });
     setView(`
       <div class="back-row"><a class="back" href="#/examq">Domande d’esame</a></div>
-      <header class="page-head"><div><h1>Preparazione all’esame</h1><p class="lede">${esc(eqSubjLabel(key))}: gli argomenti che escono di più, a partire da quelli su cui sei più indietro.</p></div>
+      <header class="page-head"><div><h1>Preparazione all’esame</h1><p class="lede">${prepAll.on ? 'Il lavoro di tutti gli esami con una data, giorno per giorno.' : `${esc(eqSubjLabel(key))}: gli argomenti che escono di più, a partire da quelli su cui sei più indietro.`}</p></div>
         <div class="inline"><a class="btn primary" href="#/viva/exam/${encodeURIComponent(key)}">Esame orale</a>${nbById(key) ? `<a class="btn" href="#/graph/${key}">Mappa dei collegamenti</a>` : ''}<button class="btn ghost" type="button" data-act="prep-pack" title="Sezioni, scalette, flashcard e schemi da un file .json">Importa pacchetto</button></div></header>
-      <div class="prep-top">
+      <div class="seg prep-tabs" role="tablist" aria-label="Quale piano">
+        <button type="button" role="tab" data-prep-tab="one" aria-selected="${!prepAll.on}">${esc(eqSubjLabel(key))}</button>
+        <button type="button" role="tab" data-prep-tab="all" aria-selected="${prepAll.on}">Tutti gli esami</button>
+      </div>
+      ${prepAll.on ? prepAllHtml(key) : `<div class="prep-top">
         <div class="prep-count ${days === null ? '' : days < 0 ? 'past' : days <= 7 ? 'near' : ''}">
           ${days === null ? '<b>?</b><span>Quando hai l’esame?</span>' : days < 0 ? `<b>✓</b><span>Esame del ${eqDateIt(date)} passato</span>` : days === 0 ? '<b>Oggi</b><span>In bocca al lupo!</span>' : `<b>${days}</b><span>${days === 1 ? 'giorno' : 'giorni'} all’esame del ${eqDateIt(date)}</span>`}
           <label class="field prep-date"><span>Data dell’esame</span><input class="input" type="date" id="prepDate" value="${esc(date)}"></label>
@@ -4497,7 +4574,40 @@ function viewExamPrep(key) {
             <button class="btn sm ghost" type="button" data-prep-edit="${o.x.id}" aria-label="Modifica la domanda e le sezioni collegate">✎</button>
           </div>
         </li>`).join('')}</ol>
-      ${!showAll && list.length > 40 ? `<button class="btn ghost" type="button" data-act="prep-all">Mostra tutti (${list.length})</button>` : ''}`);
+      ${!showAll && list.length > 40 ? `<button class="btn ghost" type="button" data-act="prep-all">Mostra tutti (${list.length})</button>` : ''}`}`);
+    on('[data-prep-tab]', 'click', e => {
+      const v = e.currentTarget.dataset.prepTab === 'all';
+      if (v === prepAll.on) return;
+      prepAll.on = v;
+      render();
+      window.scrollTo(0, 0);
+    });
+    on('[data-act="prep-pack"]', 'click', () => eqImportPack(key));
+    if (prepAll.on) {
+      $('.pa-sec')?.addEventListener('click', e => {
+        const d = e.target.closest('[data-pa-day]');
+        if (d) {
+          prepAll.i = +d.dataset.paDay;
+          const y = window.scrollY;
+          render();
+          window.scrollTo(0, y);
+          $('.pa-day.sel')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          return;
+        }
+        // da un’altra materia o dal suo piano: si torna alla scheda della materia
+        if (e.target.closest('[data-pa-open]')) { prepAll.on = false; return; }
+        const g = e.target.closest('[data-pa-go]');
+        if (g) {
+          const k = decodeURIComponent(g.dataset.paGo);
+          prepAll.on = false;
+          planSel.key = k;
+          planSel.i = +g.dataset.paI;
+          go(`#/examq/prep/${encodeURIComponent(k)}`);
+          setTimeout(() => $('.plan-day.sel')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }), 150);
+        }
+      });
+      return;
+    }
     $('#prepDate').addEventListener('change', async e => {
       const v = e.target.value;
       const rec = eqPrepOf(key) || { id: uid(), kind: 'examprep', notebookId: '_examprep', subjKey: key, created: Date.now() };
@@ -4506,7 +4616,6 @@ function viewExamPrep(key) {
       route();
     });
     on('[data-act="prep-all"]', 'click', () => { showAll = true; render(); });
-    on('[data-act="prep-pack"]', 'click', () => eqImportPack(key));
     const pl = $('.plan');
     if (pl) {
       pl.addEventListener('click', async e => {
@@ -4531,6 +4640,12 @@ function viewExamPrep(key) {
         if (pa) {
           if (pa.dataset.planAct === 'pp') { if (await planPostponeFlow(key)) again(); }
           else if (pa.dataset.planAct === 'pp-undo') { await planPostponeUndo(key); again(); }
+          else if (pa.dataset.planAct === 'tog') {
+            const on2 = eqPrepOf(key)?.plan?.together === false;
+            await planSave(key, p2 => { if (on2) delete p2.together; else p2.together = false; });
+            toast(on2 ? 'Il piano tiene conto degli esami che vengono prima' : 'Il piano va per conto suo, senza gli altri esami');
+            again();
+          }
           else if (pa.dataset.planAct === 'buf') {
             const on2 = !(eqPrepOf(key)?.plan?.buffer !== false);
             await planSave(key, p2 => { p2.buffer = on2; delete p2.rate; delete p2.rateFor; delete p2.rateN; });
@@ -4623,21 +4738,73 @@ function eqSimilar(a, b) {
   const hit = A.filter(x => B.some(y => same(x, y))).length;
   return hit / Math.min(A.length, B.length) >= 0.5;
 }
+/* v5.18: i piani degli esami si tengono d’occhio
+   L’esame che viene prima (data, poi materia: con due esami lo stesso giorno decide l’ordine fisso delle materie) ha la precedenza: il piano di un esame
+   successivo vede, giorno per giorno, il lavoro dei piani di quelli prima e mette meno
+   argomenti nuovi nei giorni già pieni; il giorno di un altro esame niente di nuovo, e i
+   ripassi che ci cadrebbero vanno al giorno dopo. Si spegne per materia (prep.plan.together = false).
+   I piani calcolati si ricordano solo finché finisce il calcolo in corso (un microtask). */
+const planMemo = new Map();
+let planMemoQ = false;
+function planMemoGet(k, fn) {
+  if (!planMemoQ) { planMemoQ = true; queueMicrotask(() => { planMemo.clear(); planMemoQ = false; }); }
+  if (!planMemo.has(k)) planMemo.set(k, fn());
+  return planMemo.get(k);
+}
+const planOrd = l => `${l.date}|${l.subjKey}`;
+const planLive = l => l.kind === 'examprep' && l.date && l.date > todayStr() && eqOfSubj(l.subjKey).length;
+// gli esami prima di questo (questo piano si adatta a loro) e quelli dopo (si adattano a questo)
+const planBefore = prep => state.links.filter(l => l !== prep && l.subjKey !== prep.subjKey && planLive(l) && planOrd(l) < planOrd(prep));
+const planAfter = prep => state.links.filter(l => l !== prep && l.subjKey !== prep.subjKey && planLive(l) && planOrd(l) > planOrd(prep) && !(l.plan && l.plan.together === false));
+function planOfPrep(p) {
+  return planMemoGet(`plan|${p.subjKey}`, () => { try { return eqStudyPlan(eqPriorities(p.subjKey), p); } catch { return null; } });
+}
+function planExt(prep, days) {
+  if (!prep || !prep.subjKey || (prep.plan && prep.plan.together === false)) return null;
+  const others = planBefore(prep).sort((a, b) => planOrd(a).localeCompare(planOrd(b)));
+  if (!others.length) return null;
+  const today = todayStr();
+  const load = new Array(days).fill(0), names = new Array(days).fill(''), block = new Set(), who = [];
+  const sim = new Set(), simNames = new Array(days).fill('');
+  others.forEach(o => {
+    const name = eqSubjLabel(o.subjKey);
+    const ed = dayDiff(today, o.date);
+    if (ed >= 0 && ed < days) { block.add(ed); names[ed] = names[ed] ? `${names[ed]}, ${name}` : name; }
+    const pl = planOfPrep(o);
+    if (pl) pl.plan.forEach(q => {
+      if (q.i >= days) return;
+      load[q.i] += q.load || 0;
+      if (q.items.some(it => it.type === 'sim')) { sim.add(q.i); simNames[q.i] = simNames[q.i] ? `${simNames[q.i]}, ${name}` : name; }
+    });
+    who.push({ key: o.subjKey, name, date: o.date });
+  });
+  return { load, names, block, who, sim, simNames };
+}
 function eqStudyPlan(list, prep) {
   const date = prep?.date;
   if (!date) return null;
   const today = todayStr();
   const days = dayDiff(today, date);
   if (days <= 0) return null;
-  const simN = days >= 10 ? 2 : days >= 5 ? 1 : 0;
-  const studyN = days - simN;
   const eve = days >= 3;
+  // v5.18: il lavoro degli esami che vengono prima (o lo stesso giorno), giorno per giorno
+  const ext = planExt(prep, days);
+  let simN = days >= 10 ? 2 : days >= 5 ? 1 : 0;
+  // v5.19: la tua simulazione non nello stesso giorno della simulazione o dell’esame di un altro: se serve, un giorno prima
+  const extBusy = i => !!ext && (ext.sim.has(i) || ext.block.has(i));
+  const simDays = n => { const out = []; for (let i = days - n; i < days; i++) if (!(eve && i === days - 1)) out.push(i); return out; };
+  if (ext && simN && simDays(simN).length) while (simDays(simN).every(extBusy) && days - simN > 3) simN++;
+  const studyN = days - simN;
   const log = planLogOf(prep);
   const pins = planPinsOf(prep), away = planAwayOf(prep), pp = planPpOf(prep);
   const diff = eqDiffMap(list);
   const wOf = o => EQ_DIFF_W[(diff.get(o.x.id) || { d: 2 }).d];
   const plan = Array.from({ length: days }, (_, i) => ({ i, date: addDays(today, i), sim: i >= studyN, eve: eve && i === days - 1, items: [] }));
+  const extW = ext ? ext.load : new Array(days).fill(0);
+  const extBlock = ext ? ext.block : new Set();
   const push = (i, it) => {
+    // il giorno di un altro esame: i ripassi passano al giorno dopo (non quelli fatti o messi da te)
+    if (extBlock.has(i) && !it.done && !it.pinned && it.type !== 'ol') { while (i < days - 1 && extBlock.has(i)) i++; }
     // Rimanda: i ripassi di oggi vanno a domani, oppure tutti i ripassi slittano di un giorno
     if (pp && pp.what === 'all' && it.type === 'rev' && !it.done) {
       if (pp.how === 'shift') i = Math.min(days - 1, i + 1);
@@ -4683,7 +4850,7 @@ function eqStudyPlan(list, prep) {
   let bufDays = [];
   if (bufOn && studyN >= 8) bufDays = plan.filter(p => p.i < studyN - 1 && p.i >= firstDay && (days - p.i) >= 6 && (days - p.i - 6) % 5 === 0).map(p => p.i);
   const bufAll = bufDays.length;
-  const okDay = (o, d) => d >= firstDay && d < studyN && !bufSet.has(d) && !(away[o.x.id] || []).includes(plan[d].date);
+  const okDay = (o, d) => d >= firstDay && d < studyN && !bufSet.has(d) && !extBlock.has(d) && !(away[o.x.id] || []).includes(plan[d].date);
   const dayOf = new Map();
   const place = (o, d) => { dayOf.set(o.x.id, d); newW[d] += wOf(o); newOn[d].push(o); if ((diff.get(o.x.id) || {}).d === 3) hardOn[d]++; };
   const pinned = fresh.filter(o => pins[o.x.id]);
@@ -4703,17 +4870,22 @@ function eqStudyPlan(list, prep) {
   const bufSet = new Set(bufDays);
   const studyAvail = Math.max(1, studyN - firstDay - bufDays.length);
   const cap = Math.max(1, rawCap(bufDays.length));
+  // v5.18: con gli altri esami il carico di un giorno è il tuo più il loro, e la misura di un giorno pieno li comprende
+  let extSum = 0, extOff = 0;
+  for (let d = firstDay; d < studyN; d++) { if (bufSet.has(d)) continue; if (extBlock.has(d)) extOff++; else extSum += extW[d]; }
+  const capMix = ext ? Math.max(1, (totalW + extSum) / Math.max(1, studyAvail - extOff)) : cap;
+  const dayW = d => newW[d] + extW[d];
   const nHard = fresh.filter(o => (diff.get(o.x.id) || {}).d === 3).length;
   const hardMax = Math.max(1, Math.ceil(nHard / studyAvail));
   let ptr = firstDay;
-  const full = d => newW[d] >= cap * 0.95;
+  const full = d => dayW(d) >= capMix * 0.95;
   free.forEach(o => {
     while (ptr < studyN - 1 && (full(ptr) || bufSet.has(ptr))) ptr++;
     const w = wOf(o), hard = (diff.get(o.x.id) || {}).d === 3;
     const score = d => {
       if (!okDay(o, d)) return Infinity;
-      let s = Math.abs(d - ptr) * 2 + newW[d] / cap;
-      if (newW[d] > 0 && newW[d] + w > cap * 1.2) s += 100;
+      let s = Math.abs(d - ptr) * 2 + dayW(d) / capMix;
+      if (dayW(d) > 0 && dayW(d) + w > capMix * 1.2) s += 100;
       // due argomenti simili nello stesso giorno sono peggio di un giorno un po’ più pieno
       if (newOn[d].some(x => eqSimilar(x.x.q, o.x.q))) s += 120;
       if ((newOn[d - 1] || []).some(x => eqSimilar(x.x.q, o.x.q)) || (newOn[d + 1] || []).some(x => eqSimilar(x.x.q, o.x.q))) s += 3;
@@ -4741,7 +4913,7 @@ function eqStudyPlan(list, prep) {
       let best = studyN - 1, bs = Infinity;
       for (let d = 1; d < studyN; d++) {
         if (!okDay(o, d)) continue;
-        const sc = newW[d] / cap + (newOn[d].some(x => eqSimilar(x.x.q, o.x.q)) ? 45 : 0) + (studyN - 1 - d) * 0.35;
+        const sc = dayW(d) / capMix + (newOn[d].some(x => eqSimilar(x.x.q, o.x.q)) ? 45 : 0) + (studyN - 1 - d) * 0.35;
         if (sc < bs) { bs = sc; best = d; }
       }
       place(o, best);
@@ -4758,8 +4930,12 @@ function eqStudyPlan(list, prep) {
   const weak = [...list].filter(o => o.r < 0.4).sort((a, b) => b.imp - a.imp);
   let wk = 0;
   plan.filter(p => p.sim && !p.eve).forEach(p => {
-    p.items.unshift({ type: 'sim', done: (log._sim || []).includes(p.date) && p.i === 0 });
-    for (let n = 0; n < 4 && wk < weak.length; wk++) {
+    const busy = ext && ext.block.has(p.i) ? 'exam' : ext && ext.sim.has(p.i) ? 'sim' : '';
+    if (busy) p.noSim = busy;
+    else p.items.unshift({ type: 'sim', done: (log._sim || []).includes(p.date) && p.i === 0 });
+    // il giorno della simulazione di un altro esame solo un paio di punti deboli; quello del suo esame niente
+    const maxWeak = busy === 'exam' ? 0 : busy === 'sim' ? 2 : 4;
+    for (let n = 0; n < maxWeak && wk < weak.length; wk++) {
       if (p.items.some(it => it.o && it.o.x.id === weak[wk].x.id)) continue;
       p.items.push({ o: weak[wk], type: 'weak' });
       n++;
@@ -4776,11 +4952,15 @@ function eqStudyPlan(list, prep) {
     const nw = p.items.filter(it => it.type === 'new');
     nw.forEach(it => { const twin = nw.find(y => y !== it && eqSimilar(y.o.x.q, it.o.x.q)); if (twin) it.twin = twin.o.x.q; });
     p.load = p.items.reduce((a, it) => a + (it.type === 'new' ? EQ_DIFF_W[it.diff || 2] : it.type === 'sim' ? 1.5 : it.type === 'weak' ? 0.6 : it.type === 'ol' ? 0.15 : 0.3 * EQ_DIFF_W[it.diff || 2]), 0);
+    if (ext) { p.extLoad = extW[p.i]; p.extExam = ext.names[p.i]; p.extSim = ext.simNames[p.i]; }
   });
   const studied = list.filter(o => (log[o.x.id] || []).length).length;
   const perDay = Math.max(1, Math.ceil((fresh.length + newToday) / Math.max(1, studyN - bufDays.length)));
   bufSet.forEach(i => { plan[i].buf = true; });
-  return { days, simN, studyN, perDay, plan, studied, fresh: fresh.length, ready: ready.length, pp, bufOn, buf: bufDays.length, bufUsed: bufAll - bufDays.length, capBase };
+  const together = !(prep.plan && prep.plan.together === false);
+  const before = prep.subjKey ? planBefore(prep) : [];
+  return { days, simN, studyN, perDay, plan, studied, fresh: fresh.length, ready: ready.length, pp, bufOn, buf: bufDays.length, bufUsed: bufAll - bufDays.length, capBase,
+    date, together, extWho: ext ? ext.who : [], hasBefore: before.length > 0, after: prep.subjKey ? planAfter(prep).sort((a, b) => planOrd(a).localeCompare(planOrd(b))).map(l => ({ key: l.subjKey, name: eqSubjLabel(l.subjKey), date: l.date })) : [] };
 }
 const PLAN_KIND = { new: 'Da studiare', rev: 'Ripasso', weak: 'Punto debole', ol: 'Scaletta', sim: 'Simulazione' };
 function planDayLabel(d, i) {
@@ -4793,6 +4973,23 @@ function planLongLabel(d) {
   const [y, m, dd] = d.split('-').map(Number);
   return new Date(y, m - 1, dd).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
 }
+// v5.18: con quali altri esami si tiene il piano
+function planTogetherTxt(pl) {
+  const lst = (a, withDate = true) => a.map(x => `<b>${esc(x.name)}</b>${withDate ? ` (${esc(eqDateIt(x.date))})` : ''}`).join(a.length > 2 ? ', ' : ' e ');
+  const one = a => a.length === 1;
+  const out = [];
+  const bef = pl.extWho.filter(x => x.date !== pl.date), same = pl.extWho.filter(x => x.date === pl.date);
+  if (pl.extWho.length) {
+    const who = [];
+    if (bef.length) who.push(`${one(bef) ? 'dell’esame' : 'degli esami'} di ${lst(bef)}, che ${one(bef) ? 'viene' : 'vengono'} prima`);
+    if (same.length) who.push(`${one(same) ? 'dell’esame' : 'degli esami'} di ${lst(same, false)}, lo stesso giorno di questo`);
+    out.push(`Tiene conto ${who.join(', e ')}: nei giorni già pieni per ${one(pl.extWho) ? 'quello' : 'quelli'} qui ci sono meno argomenti nuovi${bef.length ? ', il giorno di un altro esame (🎓) niente di nuovo' : ''}, e la simulazione non cade nello stesso giorno di un’altra.`);
+  } else if (pl.hasBefore && !pl.together) out.push('Per ora questo piano non tiene conto degli altri esami.');
+  const aSame = pl.after.filter(x => x.date === pl.date), aLater = pl.after.filter(x => x.date !== pl.date);
+  if (aSame.length) out.push(`${one(aSame) ? 'L’esame' : 'Gli esami'} di ${lst(aSame, false)} ${one(aSame) ? 'è' : 'sono'} lo stesso giorno: è ${one(aSame) ? 'il suo piano' : 'il loro piano'} ad adattarsi a questo.`);
+  if (aLater.length) out.push(`${one(aLater) ? 'L’esame' : 'Gli esami'} di ${lst(aLater)} ${one(aLater) ? 'viene' : 'vengono'} dopo: è ${one(aLater) ? 'il suo piano' : 'il loro piano'} ad adattarsi a questo.`);
+  return out.map(t => `<span class="plan-tog">${t}</span>`).join('');
+}
 function planHtml(key, pl) {
   if (!pl) return '';
   if (planSel.key !== key) { planSel.key = key; planSel.i = 0; }
@@ -4804,7 +5001,7 @@ function planHtml(key, pl) {
     return `<button type="button" class="plan-day ${p.i === sel.i ? 'sel' : ''} ${p.sim ? 'sim' : ''} ${p.eve ? 'eve' : ''} ${p.buf ? 'buf' : ''} ${p.i === 0 ? 'today' : ''}" data-plan-day="${p.i}" aria-pressed="${p.i === sel.i}">
       <b>${esc(planDayLabel(p.date, p.i))}</b>
       <span class="plan-load"><i style="width:${Math.round((p.load / maxLoad) * 100)}%"></i></span>
-      <small>${p.eve ? 'vigilia' : p.sim ? 'simulazione' : p.buf && !p.items.some(it => it.type === 'new') ? `margine · ${p.items.filter(it => it.type === 'rev').length} rip.` : `${p.items.filter(it => it.type === 'new').length} nuovi · ${p.items.filter(it => it.type === 'rev').length} rip.`}${p.i === 0 && dn ? ` · ${dn}✓` : ''}${!n ? ' · libero' : ''}</small>
+      <small>${p.extExam ? `🎓 ${esc(p.extExam)}${p.items.filter(it => it.type === 'rev').length ? ` · ${p.items.filter(it => it.type === 'rev').length} rip.` : ''}` : p.eve ? 'vigilia' : p.sim ? (p.noSim ? 'punti deboli' : 'simulazione') : p.buf && !p.items.some(it => it.type === 'new') ? `margine · ${p.items.filter(it => it.type === 'rev').length} rip.` : `${p.items.filter(it => it.type === 'new').length} ${p.items.filter(it => it.type === 'new').length === 1 ? 'nuovo' : 'nuovi'} · ${p.items.filter(it => it.type === 'rev').length} rip.`}${p.i === 0 && dn ? ` · ${dn}✓` : ''}${!n && !p.extExam ? ' · libero' : ''}</small>
     </button>`;
   }).join('');
   const isToday = sel.i === 0;
@@ -4826,7 +5023,9 @@ function planHtml(key, pl) {
         ${it.type !== 'ol' ? `<a class="btn sm ghost" href="#/viva/examq/${o.x.id}">Interrogami</a>` : ''}
       </div></li>`;
   };
-  const tip = sel.eve ? 'La vigilia: niente di nuovo. Ripeti a voce la frase d’apertura e i punti delle scalette, poi riposati.'
+  const tip = sel.extExam ? `Il giorno dell’esame di ${esc(sel.extExam)}: in questo piano niente di nuovo, e i ripassi passano al giorno dopo.`
+    : sel.eve ? 'La vigilia: niente di nuovo. Ripeti a voce la frase d’apertura e i punti delle scalette, poi riposati.'
+    : sel.sim && sel.noSim ? `Oggi c’è la simulazione di ${esc(sel.extSim || 'un altro esame')}: qui solo un paio di punti deboli. La simulazione di questo esame è in un altro giorno.`
     : sel.sim ? 'Giorno di simulazione: un esame orale completo, poi i punti deboli che escono di più.'
     : sel.buf ? 'Giorno di margine: niente argomenti nuovi. Serve a recuperare se qualche giorno salta; se sei in pari, bastano i ripassi, o riposati.'
     : 'Prima gli argomenti nuovi (leggi la sezione, poi “Interrogami”), poi i ripassi: bastano la scaletta a voce e qualche flashcard.';
@@ -4836,8 +5035,9 @@ function planHtml(key, pl) {
         ${pl.pp ? `<span class="plan-pp">⏭ Oggi rimandato: ${pl.pp.what === 'all' ? 'nuovi e ripassi' : 'solo i nuovi'}, ${pl.pp.how === 'shift' ? 'tutto il piano slitta di un giorno' : 'solo quelli di oggi'}</span><button class="btn sm ghost" type="button" data-plan-act="pp-undo">Annulla</button>`
           : '<button class="btn sm" type="button" data-plan-act="pp" title="Oggi non ce la fai? Sposta gli argomenti di oggi (o tutto il piano) più avanti">⏭ Rimanda</button>'}
         <button class="btn sm ghost" type="button" data-plan-act="buf" aria-pressed="${pl.bufOn}" title="Ogni 5 giorni un giorno senza argomenti nuovi, per recuperare i giorni che saltano">Margine: ${pl.bufOn ? 'sì' : 'no'}</button>
+        ${pl.hasBefore ? `<button class="btn sm ghost" type="button" data-plan-act="tog" aria-pressed="${pl.together}" title="Il piano tiene conto del lavoro degli esami che vengono prima">Con gli altri esami: ${pl.together ? 'sì' : 'no'}</button>` : ''}
       </div>
-      <p class="hint">${pl.fresh} da studiare la prima volta (circa ${pl.perDay} al giorno), ${pl.ready} già pronti da ripassare${pl.simN ? `, ${pl.simN} ${pl.simN === 1 ? 'giorno' : 'giorni'} di simulazione` : ''}.${pl.bufOn && (pl.buf || pl.bufUsed) ? ` ${pl.buf ? `${pl.buf} ${pl.buf === 1 ? 'giorno' : 'giorni'} di margine, senza argomenti nuovi` : 'Nessun giorno di margine rimasto'}${pl.bufUsed ? ` (${pl.bufUsed} già ${pl.bufUsed === 1 ? 'usato' : 'usati'} per recuperare)` : ''}.` : ''} Ogni giorno mescola argomenti facili e difficili e tiene lontani quelli simili; con <b>↔ Cambia</b> scegli tu. Spunta quello che fai oggi: il resto del piano si sistema da solo.</p></div>
+      <p class="hint">${pl.fresh} da studiare la prima volta (circa ${pl.perDay} al giorno), ${pl.ready} già pronti da ripassare${pl.simN ? `, ${pl.simN} ${pl.simN === 1 ? 'giorno' : 'giorni'} di simulazione` : ''}.${pl.bufOn && (pl.buf || pl.bufUsed) ? ` ${pl.buf ? `${pl.buf} ${pl.buf === 1 ? 'giorno' : 'giorni'} di margine, senza argomenti nuovi` : 'Nessun giorno di margine rimasto'}${pl.bufUsed ? ` (${pl.bufUsed} già ${pl.bufUsed === 1 ? 'usato' : 'usati'} per recuperare)` : ''}.` : ''} Ogni giorno mescola argomenti facili e difficili e tiene lontani quelli simili; con <b>↔ Cambia</b> scegli tu. Spunta quello che fai oggi: il resto del piano si sistema da solo.${planTogetherTxt(pl)}</p></div>
     <div class="plan-strip">${strip}</div>
     <div class="plan-sel">
       <p class="plan-title"><b>${esc(sel.i === 0 ? `Oggi, ${planLongLabel(sel.date)}` : sel.i === 1 ? `Domani, ${planLongLabel(sel.date)}` : planLongLabel(sel.date))}</b> <span class="muted-inline">${sel.items.length ? (isToday ? `${todo} da fare${sel.items.length - todo ? `, ${sel.items.length - todo} fatti` : ''}` : `${sel.items.length} ${sel.items.length === 1 ? 'cosa' : 'cose'}`) : 'niente in programma'}</span></p>
@@ -4925,7 +5125,7 @@ async function planSwapFlow(key, list, id) {
     const opts = pl.plan.filter(p => !p.sim && !p.eve && p.date !== day.date).map(p => {
       const n = p.items.filter(it => it.type === 'new').length;
       const twin = p.items.find(it => it.type === 'new' && eqSimilar(it.o.x.q, o.x.q));
-      return { key: p.date, label: `${p.i === 0 ? 'Oggi' : p.i === 1 ? 'Domani' : planLongLabel(p.date)} · ${n} ${n === 1 ? 'nuovo' : 'nuovi'}${twin ? ` · ⚠ c’è “${twin.o.x.q}”` : ''}` };
+      return { key: p.date, label: `${p.i === 0 ? 'Oggi' : p.i === 1 ? 'Domani' : planLongLabel(p.date)} · ${n} ${n === 1 ? 'nuovo' : 'nuovi'}${p.extExam ? ` · 🎓 esame di ${p.extExam}` : ''}${twin ? ` · ⚠ c’è “${twin.o.x.q}”` : ''}` };
     });
     const to = await actionSheet('In quale giorno?', opts);
     if (!to) return false;
@@ -5113,34 +5313,76 @@ function eqMatchPackItem(item, qs) {
   });
   return bestSc >= 0.6 ? best : null;
 }
+// il file del pacchetto; null (con un avviso) se non è un pacchetto d’esame
+async function readPackFile(f) {
+  let pack;
+  try { pack = JSON.parse(await f.text()); } catch { toast('Il file non è un pacchetto d’esame leggibile', 'err'); return null; }
+  if (!pack || pack.type !== PACK_TYPE || !Array.isArray(pack.items) || !pack.items.length) { toast('Questo file non è un pacchetto d’esame', 'err'); return null; }
+  return pack;
+}
+// “12 sezioni, 3 scalette, 40 flashcard…”
+function packSummary(pack) {
+  const items = (pack.items || []).filter(it => it && it.id && it.title);
+  const nSec = items.filter(it => String(it.md || '').trim()).length;
+  const nCards = items.reduce((a, it) => a + (it.cards || []).length, 0);
+  const nMaps = items.reduce((a, it) => a + (it.htmls || []).length, 0);
+  const nOl = items.filter(it => it.outline).length;
+  const nPatch = items.reduce((a, it) => a + packPatchesOf(it).length, 0);
+  return [[nSec, 'sezioni'], [nOl, 'scalette'], [nCards, 'flashcard'], [nMaps, 'schemi HTML'], [nPatch, 'aggiunte']].filter(([n], i) => n || i === 0).map(([n, w]) => `${n} ${w}`).join(', ');
+}
+// v5.16: dalla Preparazione di una materia; il notebook si sceglie nella finestra
 async function eqImportPack(key) {
   const f = await choosePackFile();
   if (!f) return;
-  let pack;
-  try { pack = JSON.parse(await f.text()); } catch { toast('Il file non è un pacchetto d’esame leggibile', 'err'); return; }
-  if (!pack || pack.type !== PACK_TYPE || !Array.isArray(pack.items) || !pack.items.length) { toast('Questo file non è un pacchetto d’esame', 'err'); return; }
-  if (await eqPackSheet(key, pack)) route();
+  const pack = await readPackFile(f);
+  if (!pack) return;
+  const nbId = await eqPackSheet(key, pack);
+  if (!nbId) return;
+  // finito in un’altra materia: ti porto lì
+  if (nbById(key) && nbId !== key) go(`#/nb/${nbId}`);
+  else route();
 }
-function eqPackSheet(key, pack) {
+// le domande d’esame a cui collegare le voci: quelle del notebook scelto (anche scritte col suo nome
+// senza notebook) e, se la Preparazione era di una materia senza notebook, quelle di quella materia
+function packQsFor(nbId, key) {
+  const nb = nbById(nbId);
+  const name = nb ? foldAccents(nb.name).trim() : '';
+  const subjKey = key && !nbById(key) ? key : '';
+  return examQs().filter(x => (nbId && x.notebookId === nbId) || (subjKey && eqSubjKey(x) === subjKey) || (!x.notebookId && name && foldAccents(x.subject || '').trim() === name))
+    .sort((a, b) => a.q.localeCompare(b.q, 'it'));
+}
+// i notebook in cui ci sono già le sezioni di questo pacchetto
+function packHomes(items) {
+  const ids = new Set(items.map(it => it.id));
+  return [...new Set(liveSecs().filter(s => s.packId && ids.has(s.packId)).map(s => s.notebookId))].filter(id => nbById(id));
+}
+// v5.16: il notebook si sceglie sempre (prima scelta: la materia da cui arrivi); risolve con l’id del notebook, o null
+function eqPackSheet(key, pack, { nbId: prefNb = '' } = {}) {
   return new Promise(resolve => {
-    const qs = eqOfSubj(key).slice().sort((a, b) => a.q.localeCompare(b.q, 'it'));
     const items = pack.items.filter(it => it && it.id && it.title);
     const linkable = items.filter(it => it.examq);
-    const guess = new Map(linkable.map(it => [it.id, eqMatchPackItem(it, qs)]));
-    const nSec = items.filter(it => String(it.md || '').trim()).length;
-    const nCards = items.reduce((a, it) => a + (it.cards || []).length, 0);
-    const nMaps = items.reduce((a, it) => a + (it.htmls || []).length, 0);
-    const nOl = items.filter(it => it.outline).length;
-    const nPatch = items.reduce((a, it) => a + packPatchesOf(it).length, 0);
-    const fixedNb = nbById(key);
-    const nbs = state.notebooks.slice().sort((a, b) => String(a.name).localeCompare(String(b.name), 'it'));
+    const nbs = state.notebooks.filter(n => !n.kind).sort((a, b) => String(a.name).localeCompare(String(b.name), 'it'));
+    if (!nbs.length) { toast('Crea prima un notebook', 'err'); resolve(null); return; }
+    const fold = t => foldAccents(String(t || '')).trim();
+    const byName = t => {
+      const f = fold(t);
+      if (!f) return null;
+      return nbs.find(n => fold(n.name) === f) || nbs.find(n => { const k = fold(n.name); return k.length > 3 && f.includes(k); }) || null;
+    };
+    const homes = packHomes(items);
+    const start = nbs.find(n => n.id === key) || nbs.find(n => n.id === prefNb)
+      || (key && !nbById(key) ? byName(eqSubjLabel(key)) : null)
+      || byName(pack.subject) || byName(pack.title)
+      || (homes.length === 1 ? nbs.find(n => n.id === homes[0]) : null) || nbs[0];
+    let qs = [];
     const opt = (x, cur) => `<option value="${x.id}" ${cur === x ? 'selected' : ''}>${esc(x.q.length > 90 ? `${x.q.slice(0, 88)}…` : x.q)}</option>`;
     const sh = openSheet(`
       <h2>Importa il pacchetto d’esame</h2>
-      <p class="sheet-sub">${esc(pack.title || 'Pacchetto')}: ${[[nSec, 'sezioni'], [nOl, 'scalette'], [nCards, 'flashcard'], [nMaps, 'schemi HTML'], [nPatch, 'aggiunte']].filter(([n], i) => n || i === 0).map(([n, w]) => `${n} ${w}`).join(', ')}.</p>
+      <p class="sheet-sub">${esc(pack.title || 'Pacchetto')}: ${packSummary(pack)}.</p>
       ${pack.update ? `<p class="hint"><b>È un aggiornamento.</b> Le sezioni che non hai toccato vengono sostituite con la versione nuova. In quelle che hai modificato (cloze, evidenziazioni, note) aggiungo solo le parti nuove, al loro posto: il tuo lavoro resta com’è.${pack.note ? ` ${esc(pack.note)}` : ''}</p>` : ''}
-      ${fixedNb ? `<p class="hint">Va nel notebook <b>${esc(fixedNb.name)}</b>, nella cartella “${esc(pack.root || 'Pacchetto d’esame')}”.</p>`
-        : `<label class="field"><span>In quale notebook?</span><select class="input" id="pkNb">${nbs.map(n => `<option value="${n.id}">${esc(n.name)}</option>`).join('')}</select></label>`}
+      <label class="field"><span>In quale notebook?</span><select class="input" id="pkNb">${nbs.map(n => `<option value="${n.id}" ${n === start ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}</select></label>
+      <p class="hint" id="pkWhere"></p>
+      <p class="hint warn-hint" id="pkWarn" hidden></p>
       <div class="eq-rs-opts">
         <label class="check"><input type="checkbox" id="pkSecs" checked><span>Sezioni con le risposte</span></label>
         <label class="check"><input type="checkbox" id="pkMaps" checked><span>Schemi HTML</span></label>
@@ -5148,42 +5390,63 @@ function eqPackSheet(key, pack) {
         <label class="check"><input type="checkbox" id="pkOl" checked><span>Scalette nelle domande d’esame e nelle sezioni</span></label>
         <label class="check"><input type="checkbox" id="pkOlOver"><span>Sostituisci anche le scalette che hai già scritto</span></label>
       </div>
-      ${linkable.length ? `<p class="hint" style="margin-top:10px"><b>Collegamento alle domande d’esame.</b> ${[...guess.values()].filter(Boolean).length} su ${linkable.length} abbinate da sole: controlla quelle vuote o sbagliate.</p>
-      <div class="pk-list">${linkable.map((it, i) => `
-        <label class="field pk-row ${guess.get(it.id) ? '' : 'pk-miss'}"><span>${esc(it.title)}</span>
-          <select class="input" data-pk-match="${i}"><option value="">— non collegare —</option>${qs.map(x => opt(x, guess.get(it.id))).join('')}</select></label>`).join('')}</div>` : ''}
+      <div id="pkLink"></div>
       <p class="hint" id="pkMsg"></p>
       <div class="modal-actions">
         <button class="btn ghost" type="button" data-pk="no">Annulla</button>
         <button class="btn primary" type="button" data-pk="ok">Importa</button>
-      </div>`, { label: 'Importa il pacchetto d’esame', onClose: v => resolve(!!v) });
+      </div>`, { label: 'Importa il pacchetto d’esame', onClose: v => resolve(v || null) });
+    // dove va e, se la materia cambia, con quali domande d’esame si collega
+    const draw = () => {
+      const nb = nbById($('#pkNb', sh.el).value);
+      if (!nb) return;
+      const here = homes.includes(nb.id);
+      $('#pkWhere', sh.el).innerHTML = `Va nel notebook <b>${esc(nb.name)}</b>, nella cartella “${esc(pack.root || 'Pacchetto d’esame')}”.${here ? ' L’hai già importato qui: quello che c’è già non si doppia.' : ''}`;
+      const other = homes.filter(id => id !== nb.id).map(id => nbById(id)?.name).filter(Boolean);
+      const warn = $('#pkWarn', sh.el);
+      warn.hidden = here || !other.length;
+      warn.innerHTML = other.length ? `Questo pacchetto è già in <b>${other.map(esc).join('</b> e <b>')}</b>: qui ne crei una copia. Per aggiornarlo, scegli quel notebook.` : '';
+      qs = packQsFor(nb.id, key);
+      const guess = new Map(linkable.map(it => [it.id, eqMatchPackItem(it, qs)]));
+      $('#pkLink', sh.el).innerHTML = !linkable.length ? ''
+        : !qs.length ? `<p class="hint" style="margin-top:10px"><b>Collegamento alle domande d’esame.</b> ${esc(nb.name)} non ha ancora domande d’esame: le sezioni si importano lo stesso. Dopo aver importato le domande, reimporta il pacchetto per collegarle (non crea doppioni).</p>`
+        : `<p class="hint" style="margin-top:10px"><b>Collegamento alle domande d’esame di ${esc(nb.name)}.</b> ${[...guess.values()].filter(Boolean).length} su ${linkable.length} abbinate da sole: controlla quelle vuote o sbagliate.</p>
+      <div class="pk-list">${linkable.map((it, i) => `
+        <label class="field pk-row ${guess.get(it.id) ? '' : 'pk-miss'}"><span>${esc(it.title)}</span>
+          <select class="input" data-pk-match="${i}"><option value="">— non collegare —</option>${qs.map(x => opt(x, guess.get(it.id))).join('')}</select></label>`).join('')}</div>`;
+    };
+    draw();
     let busy = false;
     sh.el.addEventListener('change', e => {
+      if (e.target.id === 'pkNb') { draw(); return; }
       const s = e.target.closest('[data-pk-match]');
       if (s) s.closest('.pk-row').classList.toggle('pk-miss', !s.value);
     });
     sh.el.addEventListener('click', async e => {
       const b = e.target.closest('[data-pk]');
       if (!b || busy) return;
-      if (b.dataset.pk === 'no') { sh.close(false); return; }
-      const nbId = fixedNb ? fixedNb.id : $('#pkNb', sh.el)?.value;
-      if (!nbById(nbId)) { toast('Scegli un notebook', 'err'); return; }
+      if (b.dataset.pk === 'no') { sh.close(null); return; }
+      const nbId = $('#pkNb', sh.el).value;
+      const nb = nbById(nbId);
+      if (!nb) { toast('Scegli un notebook', 'err'); return; }
       const matches = new Map();
       $$('[data-pk-match]', sh.el).forEach(s => { const x = qs.find(q => q.id === s.value); if (x) matches.set(linkable[+s.dataset.pkMatch].id, x); });
       const opts = { secs: $('#pkSecs', sh.el).checked, maps: $('#pkMaps', sh.el).checked, cards: $('#pkCards', sh.el).checked, ol: $('#pkOl', sh.el).checked, olOver: $('#pkOlOver', sh.el).checked };
       busy = true;
       b.disabled = true;
+      $('#pkNb', sh.el).disabled = true;
       const msg = $('#pkMsg', sh.el);
       try {
         const r = await eqApplyPack(nbId, pack, items, matches, opts, t => { msg.textContent = t; });
-        sh.close(true);
-        toast(pack.update
-          ? `Fatto: ${r.secUpd} sezioni aggiornate${r.secPatch ? `, ${r.secPatch} con le tue modifiche conservate` : ''}${r.secNew ? `, ${r.secNew} nuove` : ''}${r.secSame ? `, ${r.secSame} erano già aggiornate` : ''}`
-          : `Fatto: ${r.secNew} sezioni nuove${r.secUpd ? `, ${r.secUpd} aggiornate` : ''}${r.secPatch ? `, ${r.secPatch} con le aggiunte` : ''}, ${r.cards} flashcard, ${r.maps} schemi, ${r.ol} scalette, ${r.linked} domande collegate`);
+        sh.close(nbId);
+        toast(`${nb.name}: ${pack.update
+          ? `${r.secUpd} sezioni aggiornate${r.secPatch ? `, ${r.secPatch} con le tue modifiche conservate` : ''}${r.secNew ? `, ${r.secNew} nuove` : ''}${r.secSame ? `, ${r.secSame} erano già aggiornate` : ''}`
+          : `${r.secNew} sezioni nuove${r.secUpd ? `, ${r.secUpd} aggiornate` : ''}${r.secPatch ? `, ${r.secPatch} con le aggiunte` : ''}, ${r.cards} flashcard, ${r.maps} schemi, ${r.ol} scalette, ${r.linked} domande collegate`}`);
       } catch (err) {
         msg.textContent = err.message || 'Importazione non riuscita';
         busy = false;
         b.disabled = false;
+        $('#pkNb', sh.el).disabled = false;
       }
     });
   });

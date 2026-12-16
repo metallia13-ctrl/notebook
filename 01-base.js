@@ -10,7 +10,7 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '5.15';
+const APP_VERSION = '5.19';
 /* v5.13: ogni file dice la sua versione (la riga in cima a ogni file e, per lo stile e la pagina,
    --nb-css-ver e <meta name="nb-ver">). Qui c’è quella che serve: se su GitHub resta un file
    vecchio, l’app se ne accorge e lo dice, invece di funzionare a metà. */
@@ -365,7 +365,7 @@ const state = { notebooks: [], sections: [], cards: [], images: [], links: [], p
 const drafts = {};              // richiami "pagina bianca" non ancora valutati
 let orderSeq = 0;
 let importJob = null;
-const importDraft = { nbId: '', groupId: '', src: 'text', text: '', title: '', pdf: null, split: 'every', rangesText: '', xmind: null, topicLevel: 0, topicOff: new Set(), topicTitles: {}, topicGroups: true };
+const importDraft = { nbId: '', groupId: '', src: 'text', text: '', title: '', pdf: null, split: 'every', rangesText: '', xmind: null, pack: null, topicLevel: 0, topicOff: new Set(), topicTitles: {}, topicGroups: true };
 let cleanups = [];
 
 // v3.89: stai scrivendo? Vale anche per i testi modificabili (nodi delle mappe, anteprima di Modifica), così le scorciatoie a un tasto non rubano le lettere

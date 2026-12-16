@@ -1467,6 +1467,7 @@ details.guide[open] > summary { border-bottom: 1px solid var(--line); }
 }
 .as-item:hover:not(:disabled) { background: var(--surface-2); }
 .as-item.danger { color: var(--danger); }
+.as-item.cur { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent); }
 .as-item:disabled { opacity: 0.4; cursor: default; }
 
 .ed-head { align-items: end; }
@@ -4301,6 +4302,7 @@ body.map-full-on .pad-fab, body.map-full-on .au-bar { display: none; }
 .plan-head h2, .prep-h2 { margin: 0 0 4px; font-size: 1.15rem; }
 .prep-h2 { margin: 18px 0 4px; }
 .plan-head .hint { margin: 0 0 10px; }
+.plan-tog { display: block; margin-top: 6px; }
 .plan-none { margin: 0 0 14px; }
 .plan-strip { display: flex; gap: 6px; overflow-x: auto; padding: 2px 2px 8px; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; }
 .plan-day { flex: 0 0 auto; scroll-snap-align: start; display: grid; gap: 4px; min-width: 86px; padding: 8px 10px; text-align: left; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer; }
@@ -4314,6 +4316,33 @@ body.map-full-on .pad-fab, body.map-full-on .au-bar { display: none; }
 .plan-load i { display: block; height: 100%; background: var(--accent); border-radius: 2px; }
 .plan-day.sim .plan-load i { background: var(--warn); }
 .plan-sel { margin-top: 8px; }
+/* v5.17: Preparazione, scheda “Tutti gli esami” */
+.prep-tabs { margin: 0 0 14px; max-width: 100%; overflow-x: auto; }
+.prep-tabs button { min-width: 0; white-space: nowrap; }
+.pa-c0 { --pa: hsl(200 80% 56%); }
+.pa-c1 { --pa: hsl(165 60% 44%); }
+.pa-c2 { --pa: hsl(262 60% 64%); }
+.pa-c3 { --pa: hsl(226 72% 62%); }
+.pa-c4 { --pa: hsl(186 72% 42%); }
+.pa-c5 { --pa: hsl(292 42% 58%); }
+.pa-exams { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.pa-exams li { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pa-exams li.cur a { font-weight: 700; }
+.pa-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--pa, var(--accent)); flex: none; }
+.pa-bar { display: flex; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.pa-bar i { display: block; height: 100%; background: var(--pa); }
+.pa-bar i + i { box-shadow: inset 1px 0 0 var(--surface-2); }
+.pa-day.exam small { color: var(--accent); font-weight: 600; white-space: normal; max-width: 120px; }
+.pa-day.heavy { border-color: var(--warn); }
+.pa-day.heavy b::after { content: " •"; color: var(--warn); }
+.pa-examday { margin: 4px 0 8px; }
+.pa-grp { margin-top: 10px; padding: 8px 10px 10px 12px; border: 1px solid var(--line); border-left: 4px solid var(--pa); border-radius: var(--r-md); background: var(--bg); }
+.pa-grp-h { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pa-grp-h .btn { margin-left: auto; }
+.pa-items { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
+.pa-items li.done { opacity: 0.6; }
+.pa-items .k-new { background: var(--accent-soft); color: var(--accent); }
+.pa-sec .plan-sel .hint { margin: 4px 0; }
 .plan-title { margin: 0; text-transform: none; }
 .plan-title b::first-letter { text-transform: uppercase; }
 .plan-tip { margin: 4px 0 8px; }
@@ -4343,8 +4372,9 @@ body.map-full-on .pad-fab, body.map-full-on .au-bar { display: none; }
 }
 @media (max-width: 600px) {
   .prep-count, .prep-stats { flex-basis: 100%; }
-  .prep-row { grid-template-columns: 6px 1fr; }
-  .prep-acts { grid-column: 2; }
+  .prep-row { grid-template-columns: 6px minmax(0, 1fr); }
+  /* v5.18: i pulsanti vanno a capo invece di allargare la pagina sul telefono */
+  .prep-acts { grid-column: 2; flex-wrap: wrap; }
 }
 
 /* v3.86: lezioni su Google Drive */
