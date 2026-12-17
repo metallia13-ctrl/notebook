@@ -4303,6 +4303,9 @@ body.map-full-on .pad-fab, body.map-full-on .au-bar { display: none; }
 .prep-h2 { margin: 18px 0 4px; }
 .plan-head .hint { margin: 0 0 10px; }
 .plan-tog { display: block; margin-top: 6px; }
+/* v5.20: app Android */
+.app-errs { margin-top: 10px; }
+.app-errs pre { max-height: 180px; overflow: auto; padding: 8px 10px; border-radius: var(--r-md); background: var(--surface-2); font-size: 0.78rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .plan-none { margin: 0 0 14px; }
 .plan-strip { display: flex; gap: 6px; overflow-x: auto; padding: 2px 2px 8px; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; }
 .plan-day { flex: 0 0 auto; scroll-snap-align: start; display: grid; gap: 4px; min-width: 86px; padding: 8px 10px; text-align: left; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer; }

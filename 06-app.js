@@ -262,6 +262,7 @@ function viewSettings() {
       <div class="actions"><button class="btn sm" type="button" data-act="persist">Proteggi l’archivio</button></div>
       <p class="hint" id="usage"></p>
     </section>
+    ${NativeApp.on ? NativeApp.settingsHtml() : ''}
 
     <section class="block">
       <h2>App sul telefono</h2>
@@ -544,11 +545,12 @@ function viewSettings() {
     if (pb && st2.persisted === true) pb.hidden = true;
     if (!el) return;
     const lb = DataGuard.lastBackup();
-    el.textContent = [st2.persisted === true ? 'Archivio protetto: il browser non lo cancella per fare spazio.' : st2.persisted === false ? 'Archivio non ancora protetto dal browser: tieni un backup o Drive attivo.' : '',
+    el.textContent = [NATIVE ? 'Archivio dentro l’app: Android non lo cancella per fare spazio.' : st2.persisted === true ? 'Archivio protetto: il browser non lo cancella per fare spazio.' : st2.persisted === false ? 'Archivio non ancora protetto dal browser: tieni un backup o Drive attivo.' : '',
       st2.usage ? `Spazio usato: ${fmtSize(st2.usage)}${st2.quota ? ` su ${fmtSize(st2.quota)} disponibili` : ''}.` : '',
       lb ? `Ultimo backup scaricato: ${new Date(lb).toLocaleDateString('it-IT')}.` : 'Nessun backup scaricato da questo dispositivo.'].filter(Boolean).join(' ');
   });
   on('[data-act="export-light"]', 'click', e => runExport(false, e.currentTarget));
+  if (NativeApp.on) NativeApp.bindSettings();
   $('#bkFile').addEventListener('change', async e => {
     const file = e.target.files[0];
     e.target.value = '';
@@ -975,6 +977,7 @@ function viewGuide() {
         <li><strong>XMind</strong>: ogni foglio della mappa diventa una sezione con elenchi annidati; se vuoi, ogni nodo con sottopunti diventa una flashcard.</li>
         <li><strong>Pacchetto d’esame</strong> (.json): sezioni con le risposte, scalette, flashcard e schemi HTML in un solo file. Si importa dalla scheda “Pacchetto d’esame” di Importa o da Preparazione all’esame; nella finestra scegli il notebook e controlli i collegamenti alle domande d’esame.</li>
         <li>Da altre app puoi usare <strong>Condividi → Notebook</strong> per mandare testo o PDF.</li>
+        <li><strong>App Android</strong>: se usi l’app per il tablet, i file che scarichi vanno in Download › Notebook e ci sono i backup automatici (Impostazioni → Backup e app → App Android).</li>
       </ul>`)}
     ${sec('Lettore PDF', `
       <ul>
@@ -1195,9 +1198,10 @@ async function takeSharedFile() {
    App installabile (PWA) e condivisione verso il Notebook
    --------------------------------------------------------------------- */
 let installPrompt = null;
-const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true || !!NATIVE;
 
 function installInfoText() {
+  if (NATIVE) return 'Stai usando l’app Android: funziona anche offline per leggere e ripassare; AI e sincronizzazione richiedono internet. Le impostazioni dell’app sono qui sopra, in App Android.';
   if (isStandalone()) return 'Stai usando l’app installata. Funziona anche offline per leggere e ripassare; AI e sincronizzazione richiedono internet.';
   if (installPrompt) return 'Installala per aprirla dall’icona come un’app, usarla offline e condividerci testo dalle altre app.';
   return 'Su Android: apri il menu ⋮ di Chrome e scegli “Installa app” o “Aggiungi a schermata Home”.';
@@ -1630,19 +1634,30 @@ async function init() {
   applyBlueLight();
   watchKeyboard();
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && statsPushTimer) pushStatsNow(); });
+  // v5.20: nell’app Android quello che arriva da Condividi o Apri con passa di qui
+  if (NativeApp.on) { try { await NativeApp.stageShare(30000); } catch (err) { toast(`Non riesco a leggere quello che hai condiviso: ${err.message || err}`, 'err'); } }
+  const shared = await takeShared();
+  route();
+  sharedToast(shared);
+  if (NativeApp.on) NativeApp.start();
+  if (Sync.configured()) Sync.run({ silent: true });
+}
+// quello che arriva da Condividi (sito installato o app Android): Importa o Raccolta
+async function takeShared() {
   const sharedFile = await takeSharedFile();
   let shared = sharedFile || takeSharedText();
   // il link di un post condiviso dall’app (senza file): lo salvo nella Raccolta
   if (shared === 'clip-link') {
     shared = await sharedToClip(sharedClipLink, []);
   }
-  route();
+  return shared;
+}
+function sharedToast(shared) {
   if (shared === 'pdf') toast('PDF ricevuto: scegli il notebook e le pagine');
   else if (shared === 'clip') toast('Salvato nella Raccolta: aggiungi un tag con la materia o l’argomento');
   else if (shared === 'clip-old') toast('L’avevi già salvato: eccolo');
   else if (shared === 'clip-err') { /* il messaggio c’è già */ }
   else if (shared) toast('Testo ricevuto: scegli il notebook e crea le sezioni');
-  if (Sync.configured()) Sync.run({ silent: true });
 }
 
 /* ---------------------------------------------------------------------
@@ -1764,6 +1779,8 @@ const DataGuard = {
   async status() {
     const out = { persisted: null, usage: 0, quota: 0 };
     try { if (navigator.storage?.persisted) out.persisted = await navigator.storage.persisted(); } catch { /* niente */ }
+    // v5.20: nell’app Android i dati stanno dentro l’app e Android non li cancella per fare spazio
+    if (NATIVE) out.persisted = true;
     try { if (navigator.storage?.estimate) { const e = await navigator.storage.estimate(); out.usage = e.usage || 0; out.quota = e.quota || 0; } } catch { /* niente */ }
     return out;
   },
@@ -1799,6 +1816,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.20", title: "Pronto per l’app Android", html: `      <ul>
+        <li><strong>App Android</strong>: il Notebook può girare dentro un’app per il tablet (repository <code>notebook-android</code>), con lo stesso codice del sito. Sul PC e in Chrome non cambia niente.</li>
+        <li>Nell’app: <strong>dettatura</strong> con il riconoscimento vocale di Android, <strong>gomma della S Pen</strong> letta da Android, file scaricati in <b>Download › Notebook</b>, PDF, immagini e testo da <strong>Condividi</strong> e <strong>Apri con</strong>, schermo acceso quando serve e tasto <strong>Indietro</strong> che chiude prima le finestre.</li>
+        <li><strong>Backup automatici</strong> nell’app: ogni giorno senza PDF e audio, una volta alla settimana completo, in Download › Notebook › Backup automatici. Si regolano in Impostazioni → Backup e app → App Android.</li>
+      </ul>` },
   { v: "5.19", title: "Due esami vicini o lo stesso giorno", html: `      <ul>
         <li><strong>Simulazioni in giorni diversi</strong>: se la simulazione di un esame cadrebbe nello stesso giorno della simulazione (o dell’esame) di un altro, si sposta di un giorno prima. In quel giorno restano solo un paio di punti deboli, e nella striscia c’è scritto “punti deboli”.</li>
         <li><strong>Esami lo stesso giorno</strong>: uno dei due piani si adatta all’altro come per gli esami in giorni diversi, e sotto il titolo del piano c’è scritto “lo stesso giorno” invece di “viene prima” o “viene dopo”.</li>

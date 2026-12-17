@@ -10,7 +10,7 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '5.19';
+const APP_VERSION = '5.20';
 /* v5.13: ogni file dice la sua versione (la riga in cima a ogni file e, per lo stile e la pagina,
    --nb-css-ver e <meta name="nb-ver">). Qui c’è quella che serve: se su GitHub resta un file
    vecchio, l’app se ne accorge e lo dice, invece di funzionare a metà. */
@@ -125,7 +125,8 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 // Gomma della penna: pulsante laterale tenuto premuto (S Pen) o estremità con la gomma
 // (Staedtler Noris digital, penne Wacom e Surface). Vale per tutto il tratto.
-const penErases = e => e.pointerType === 'pen' && ((e.buttons & 32) === 32 || e.button === 5 || (e.buttons & 2) === 2 || e.button === 2);
+// v5.20: nell’app Android lo dice anche Android (nativePenErases, 00-app.js)
+const penErases = e => e.pointerType === 'pen' && ((e.buttons & 32) === 32 || e.button === 5 || (e.buttons & 2) === 2 || e.button === 2 || nativePenErases());
 // Tocco con due dita = annulla, come nelle app di appunti (utile con Apple Pencil, che non ha gomma)
 function twoFingerTap(el, onTap, when = () => true) {
   let t = null;
