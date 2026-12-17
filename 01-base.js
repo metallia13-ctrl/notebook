@@ -10,14 +10,14 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '5.20';
+const APP_VERSION = '5.21';
 /* v5.13: ogni file dice la sua versione (la riga in cima a ogni file e, per lo stile e la pagina,
    --nb-css-ver e <meta name="nb-ver">). Qui c’è quella che serve: se su GitHub resta un file
    vecchio, l’app se ne accorge e lo dice, invece di funzionare a metà. */
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.15';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.21';
 const NB_FILE_WANT = {
-  '01-base.js': '5.15', '02-notebook.js': '5.14', '03-flashcard.js': '5.15', '04-pdf.js': '5.13', '05-clinica.js': '5.14',
-  '06-app.js': '5.15', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.15', 'style.css': '5.15', 'index.html': '5.13'
+  '01-base.js': '5.21', '02-notebook.js': '5.14', '03-flashcard.js': '5.15', '04-pdf.js': '5.13', '05-clinica.js': '5.14',
+  '06-app.js': '5.21', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.15', 'style.css': '5.15', 'index.html': '5.13'
 };
 const verNo = v => { const m = String(v || '').match(/(\d+)\.(\d+)/); return m ? +m[1] * 1000 + +m[2] : 0; };
 function fileVersions() {
@@ -2972,6 +2972,9 @@ async function applyRemote(records, m = Sync.meta(), merged = []) {
   const basePuts = [], baseDels = [];
   let changed = 0;
   for (const r of records) {
+    // v5.21: lo stato delle mappe HTML arriva in silenzio (non è un dato che stai guardando)
+    const c0 = changed, quiet = r.store === 'links' && /^_hm:/.test(r.id || '');
+    try {
     if (!SYNC_STORES.includes(r.store) || !r.id) continue;
     const arr = state[r.store];
     const i = arr.findIndex(x => x.id === r.id);
@@ -3047,6 +3050,7 @@ async function applyRemote(records, m = Sync.meta(), merged = []) {
       baseDels.push(bkey);
       changed++;
     }
+    } finally { if (quiet) changed = c0; }
   }
   for (const st of SYNC_STORES) if (puts[st].length) await DB.bulkPut(st, puts[st], { raw: true });
   if (dels.length) await DB.removeMany(dels);
@@ -5390,12 +5394,121 @@ const EMBED_RESIZE = `<script>(function(){function s(){parent.postMessage({nbEmb
    - evita che i link #scheda / relativi risolvano sull’URL dell’app (che caricava Notebook dentro l’iframe bloccando IndexedDB)
    - fornisce localStorage/sessionStorage isolati per ogni mappa (così schede, quiz e stato non vanno in SecurityError)
    - protegge history.pushState/replaceState e submit di form vuoti */
+/* v5.21: quello che una mappa HTML salva (i risultati di un quiz, le schede aperte…) non resta più
+   solo nel browser di questo dispositivo: va in un record sincronizzato (“_hm:” + id della mappa),
+   quindi arriva sugli altri dispositivi con Drive ed entra nei backup. I valori che sono JSON si
+   tengono come oggetti: se usi la stessa mappa su due dispositivi, le modifiche si uniscono voce per
+   voce (nei quiz, domanda per domanda) invece di sovrascriversi. Prima era in localStorage (“nb-hm:”). */
+const HmStore = {
+  MAX: 600000,           // oltre questa misura lo stato resta solo su questo dispositivo, come prima
+  seen: new Map(),       // com’era lo stato quando l’ho dato alla mappa aperta: la base per unire
+  pending: new Set(),
+  timer: null,
+  rid: id => `_hm:${id}`,
+  rec(id) { return state.links.find(l => l.id === `_hm:${id}`) || null; },
+  // i testi JSON diventano oggetti (si uniscono voce per voce); gli altri restano interi
+  pack(data) {
+    const out = {};
+    Object.keys(data || {}).forEach(k => {
+      const v = String(data[k]);
+      let j;
+      try { j = JSON.parse(v); } catch { j = undefined; }
+      out[k] = j !== null && typeof j === 'object' ? { j } : { r: [1, v] };
+    });
+    return out;
+  },
+  unpack(kv) {
+    const out = {};
+    Object.keys(kv || {}).forEach(k => {
+      const e = kv[k];
+      if (!e || typeof e !== 'object') return;
+      if (e.j !== undefined) out[k] = JSON.stringify(e.j);
+      else if (Array.isArray(e.r)) out[k] = String(e.r[1] ?? '');
+    });
+    return out;
+  },
+  legacy(id) {
+    try { const raw = localStorage.getItem(`nb-hm:${id}`); const d = raw ? JSON.parse(raw) : null; return d && typeof d === 'object' ? d : null; } catch { return null; }
+  },
+  // lo stato da dare alla mappa che si apre
+  load(id) {
+    const r = this.rec(id);
+    const kv = r && r.kv ? r.kv : this.pack(this.legacy(id) || {});
+    this.seen.set(id, kv);
+    const d = this.unpack(kv);
+    return Object.keys(d).length ? d : null;
+  },
+  // la mappa ha salvato: unisco con quello che nel frattempo è arrivato dagli altri dispositivi
+  put(id, data) {
+    let json;
+    try { json = JSON.stringify(data); } catch { return; }
+    if (json.length > this.MAX) {
+      if (json.length <= 262144) { try { localStorage.setItem(`nb-hm:${id}`, json); } catch { /* spazio pieno */ } }
+      return;
+    }
+    const mine = this.pack(data);
+    const base = this.seen.get(id);
+    this.seen.set(id, mine);
+    let r = this.rec(id);
+    if (!r) {
+      r = { id: this.rid(id), kind: 'hmstore', mapId: id, created: Date.now(), kv: mine };
+      state.links.push(r);
+    } else {
+      const out = merge3(base, mine, r.kv || {}, true);
+      if (mEq(out, r.kv)) return;
+      r.kv = out;
+    }
+    // subito “modificato”: se intanto arriva una sincronizzazione, si unisce invece di sovrascrivere
+    r.updated = Date.now();
+    this.pending.add(id);
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.flush(), 300);
+  },
+  async flush() {
+    clearTimeout(this.timer);
+    this.timer = null;
+    const ids = [...this.pending];
+    this.pending.clear();
+    for (const id of ids) {
+      const r = this.rec(id);
+      if (!r) continue;
+      try {
+        await saveLink(r);
+        try { localStorage.removeItem(`nb-hm:${id}`); } catch { /* niente */ }
+      } catch { this.pending.add(id); }
+    }
+  },
+  // una volta: lo stato salvato dalle versioni di prima (solo su questo dispositivo) entra nei record
+  async migrate() {
+    let keys = [];
+    try { keys = Object.keys(localStorage).filter(k => k.startsWith('nb-hm:')); } catch { return; }
+    if (!keys.length) return;
+    const used = new Set(state.sections.flatMap(s => (s.htmls || []).map(h => h && h.id)).filter(Boolean));
+    for (const k of keys) {
+      const id = k.slice(6);
+      if (!used.has(id)) continue;
+      if (!this.rec(id)) {
+        const d = this.legacy(id);
+        if (!d || !Object.keys(d).length) continue;
+        let size = 0;
+        try { size = JSON.stringify(d).length; } catch { continue; }
+        if (size > this.MAX) continue;
+        const r = { id: this.rid(id), kind: 'hmstore', mapId: id, created: Date.now(), kv: this.pack(d) };
+        try { await saveLink(r); } catch { continue; }
+      }
+      try { localStorage.removeItem(k); } catch { /* niente */ }
+    }
+  }
+};
+document.addEventListener('visibilitychange', () => { if (document.hidden && HmStore.pending.size) HmStore.flush(); });
+window.addEventListener('pagehide', () => { if (HmStore.pending.size) HmStore.flush(); });
 function htmlSandboxShim(mapId = '') {
   let initJson = 'null';
   if (mapId) {
     try {
-      const raw = localStorage.getItem(`nb-hm:${mapId}`);
-      if (raw) { JSON.parse(raw); initJson = raw.replace(/<\//g, '<\\/').replace(/\u2028|\u2029/g, ''); }
+      const data = HmStore.load(mapId);
+      // dentro <script>: niente “<” letterali (</script>, <!--) e niente separatori di riga Unicode
+      if (data) initJson = JSON.stringify(data).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
     } catch { initJson = 'null'; }
   }
   const idLit = JSON.stringify(String(mapId || ''));
@@ -5487,10 +5600,7 @@ window.addEventListener('message', e => {
   if (typeof d.nbHmStore === 'string' && d.data && typeof d.data === 'object') {
     const ok = [...document.querySelectorAll('iframe.hm-frame')].some(fr => fr.contentWindow === e.source && fr.dataset.hmid === d.nbHmStore);
     if (!ok) return;
-    try {
-      const json = JSON.stringify(d.data);
-      if (json.length <= 262144) localStorage.setItem(`nb-hm:${d.nbHmStore}`, json);
-    } catch { /* spazio pieno */ }
+    HmStore.put(d.nbHmStore, d.data);
   }
 });
 

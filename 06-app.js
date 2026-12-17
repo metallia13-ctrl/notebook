@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.15';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.21';
 /* StudyHub Notebook — 06-app.js
    L’app intorno: impostazioni, StudyHub, link, guida, aiuto e tutorial, pagina Altro, Affianca, blocco note, Riprendi, protezione dei dati, avvio.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -1051,6 +1051,7 @@ function viewGuide() {
         <li><strong>⛶ Schermo intero</strong> per usarle a tutto schermo; da <strong>Altro ▾</strong> le rinomini, le sostituisci con una versione nuova dello stesso file, le scarichi o le togli.</li>
         <li>Girano isolate dal resto dell’app: non possono leggere né cambiare i tuoi appunti. Se usano librerie prese da internet (grafici, Mermaid, D3…), serve la connessione.</li>
         <li>Si sincronizzano con Drive ed entrano nel backup. Si aprono anche in <strong>Affianca</strong>, accanto a un PDF.</li>
+        <li>Quello che una mappa salva, per esempio i <strong>risultati di un quiz</strong> (giuste, da rivedere) o le sue impostazioni, si sincronizza anche lui: lo ritrovi sugli altri dispositivi e nel backup. Se usi lo stesso quiz su due dispositivi, le risposte si uniscono domanda per domanda.</li>
       </ul>`)}
     ${sec('Leggere ed evidenziare', `
       <ul>
@@ -1469,6 +1470,8 @@ async function init() {
   const fix = state.notebooks.filter(n => !n.updated);
   if (fix.length) { fix.forEach(n => { n.updated = n.created || Date.now(); }); await DB.bulkPut('notebooks', fix); }
   if (!EMBED) await Bridge.prune();
+  // v5.21: lo stato delle mappe HTML salvato solo qui dalle versioni di prima va nella sincronizzazione
+  if (!EMBED && typeof HmStore !== 'undefined') HmStore.migrate().catch(() => {});
   updateBadge();
   window.addEventListener('hashchange', route);
   // dentro Affianca: app completa con tutte le funzioni (PDF, sezioni, mappe, quiz, atlanti, flashcard…)
@@ -1816,6 +1819,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.21", title: "I quiz in HTML ricordano i risultati su tutti i dispositivi", html: `      <ul>
+        <li>Quello che una <strong>mappa HTML</strong> salva (nei quiz: le risposte giuste, quelle da rivedere, la grandezza del testo) prima restava solo nel browser del dispositivo dove l’avevi usata. Ora si <strong>sincronizza con Drive</strong> ed entra nei <strong>backup</strong>, quindi lo ritrovi sul telefono, sul tablet e nell’app Android.</li>
+        <li>Se fai lo stesso quiz su due dispositivi prima che si sincronizzino, le risposte si uniscono domanda per domanda invece di sovrascriversi.</li>
+        <li>Quello che le mappe avevano già salvato con le versioni di prima viene portato dentro da solo, la prima volta che apri l’app.</li>
+      </ul>` },
   { v: "5.20", title: "Pronto per l’app Android", html: `      <ul>
         <li><strong>App Android</strong>: il Notebook può girare dentro un’app per il tablet (repository <code>notebook-android</code>), con lo stesso codice del sito. Sul PC e in Chrome non cambia niente.</li>
         <li>Nell’app: <strong>dettatura</strong> con il riconoscimento vocale di Android, <strong>gomma della S Pen</strong> letta da Android, file scaricati in <b>Download › Notebook</b>, PDF, immagini e testo da <strong>Condividi</strong> e <strong>Apri con</strong>, schermo acceso quando serve e tasto <strong>Indietro</strong> che chiude prima le finestre.</li>
