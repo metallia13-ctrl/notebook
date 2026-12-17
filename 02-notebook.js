@@ -1717,20 +1717,22 @@ function srsLabel(s) {
   return `Prossimo ripasso ${fmtDue(s.srs.due)}${tail}`;
 }
 
+const secAutoRepaired = new Set();
 function viewSection(id, mode) {
   const sec = secById(id);
   if (!sec) return notFound('Questa sezione');
   // appunti già salvati con un cloze rimasto aperto, schemi ASCII o tabelle spezzate da NotebookLM: li sistemo una volta
-  if (mode !== 'edit' && typeof sec.md === 'string') {
+  if (mode !== 'edit' && typeof sec.md === 'string' && !secAutoRepaired.has(sec.id)) {
     const fixedCloze = repairClozes(sec.md);
     const fixedAscii = repairAsciiDiagrams(fixedCloze);
     const fixedAll = cleanSimpleTex(repairMarkdownTables(fixedAscii));
     if (fixedAll !== sec.md) {
+      secAutoRepaired.add(sec.id);
       const msg = fixedCloze !== sec.md ? 'Ho chiuso un cloze rimasto aperto in questa sezione'
         : fixedAscii !== fixedCloze ? 'Ho isolato e sistemato automaticamente gli schemi ASCII in questa sezione'
         : 'Ho sistemato automaticamente le tabelle in questa sezione';
-      saveSection(sec).then(() => { toast(msg); route(); });
-      return;
+      sec.md = fixedAll;
+      saveSection(sec).then(() => toast(msg));
     }
   }
   const caseSec = isCase(sec);

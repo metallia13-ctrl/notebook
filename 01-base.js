@@ -576,6 +576,14 @@ function repairClozes(md) {
 /* ---------------------------------------------------------------------
    Riparazione tabelle Markdown (NotebookLM / Gemini) e simboli LaTeX semplici
    --------------------------------------------------------------------- */
+function hasBalancedClose(str, from, openTok, closeTok) {
+  let depth = 1;
+  for (let j = from; j < str.length; j++) {
+    if (str.startsWith(openTok, j)) { depth++; j += openTok.length - 1; }
+    else if (str.startsWith(closeTok, j)) { depth--; if (depth === 0) return true; j += closeTok.length - 1; }
+  }
+  return false;
+}
 function splitTableCellsRaw(line) {
   const parts = [];
   let cur = '';
@@ -585,11 +593,14 @@ function splitTableCellsRaw(line) {
   for (let i = 0; i < line.length; i++) {
     const ch = line[i];
     if (ch === '\\' && line[i + 1] === '|') { cur += '\\|'; i++; continue; }
-    if (ch === '`') { inCode = !inCode; cur += ch; continue; }
+    if (ch === '`') {
+      if (inCode) { inCode = false; cur += ch; continue; }
+      if (line.indexOf('`', i + 1) >= 0) { inCode = true; cur += ch; continue; }
+    }
     if (!inCode) {
-      if (line.startsWith('{{', i)) { braceDepth++; cur += '{{'; i++; continue; }
+      if (line.startsWith('{{', i) && hasBalancedClose(line, i + 2, '{{', '}}')) { braceDepth++; cur += '{{'; i++; continue; }
       if (braceDepth > 0 && line.startsWith('}}', i)) { braceDepth--; cur += '}}'; i++; continue; }
-      if (line.startsWith('[[', i)) { bracketDepth++; cur += '[['; i++; continue; }
+      if (line.startsWith('[[', i) && hasBalancedClose(line, i + 2, '[[', ']]')) { bracketDepth++; cur += '[['; i++; continue; }
       if (bracketDepth > 0 && line.startsWith(']]', i)) { bracketDepth--; cur += ']]'; i++; continue; }
       if (ch === '|' && braceDepth === 0 && bracketDepth === 0) {
         parts.push(cur);
@@ -715,8 +726,8 @@ function repairMarkdownTables(md) {
         const bt = bl.trim();
         if (bt === '|') { alreadyClean = false; break; }
         const parts = splitTableCellsRaw(bt);
-        if (bt.startsWith('|')) parts.shift();
-        if (bt.endsWith('|')) parts.pop();
+        if (parts.length > 1 && parts[0].trim() === '') parts.shift();
+        if (parts.length > 1 && parts[parts.length - 1].trim() === '') parts.pop();
         if (parts.length !== cols) { alreadyClean = false; break; }
       }
     }
@@ -1198,8 +1209,18 @@ function normalizePastedMarkdown(clipboardData) {
   return fixed !== plain ? fixed : null;
 }
 
+function normalizeSectionMd(md) {
+  let cur = String(md || '');
+  for (let pass = 0; pass < 3; pass++) {
+    const next = cleanSimpleTex(repairMarkdownTables(repairAsciiDiagrams(repairClozes(cur))));
+    if (next === cur) break;
+    cur = next;
+  }
+  return cur;
+}
+
 async function saveSection(sec) {
-  if (typeof sec.md === 'string') sec.md = repairClozes(cleanSimpleTex(repairMarkdownTables(repairAsciiDiagrams(sec.md))));
+  if (typeof sec.md === 'string') sec.md = normalizeSectionMd(sec.md);
   // v4.87: il motivo di una modifica (per la cronologia) non si salva nella sezione
   const why = sec._why;
   delete sec._why;
