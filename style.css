@@ -8,7 +8,7 @@
 
 :root {
   /* v5.13: la versione di questo file (l’app controlla che tutti i file siano della stessa) */
-  --nb-css-ver: '5.15';
+  --nb-css-ver: '5.24';
   --ui-font: "Bricolage Grotesque", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono-font: ui-monospace, "Cascadia Code", Consolas, monospace;
   --r-sm: 8px;
@@ -8258,3 +8258,209 @@ mark.kw { background: none; color: inherit; font-weight: 650; border-bottom: 2px
 .tr-qres li.r-ok, .tr-qres li.r-typo { border-left-color: var(--good); }
 .tr-qres li.r-no, .tr-qres li.r-idk, .tr-qres li.r-empty { border-left-color: var(--danger); }
 .tr-qres small { color: var(--muted); }
+
+/* =====================================================================
+   v5.24: menu rapido su evidenziazioni/sottolineature + scroll indipendente in Affianca
+   ===================================================================== */
+.notes mark.hl, .notes u.ul {
+  cursor: pointer;
+}
+.notes mark.hl.mark-editing, .notes u.ul.mark-editing {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 3px;
+}
+.mark-pop {
+  position: fixed;
+  z-index: 82;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  max-width: calc(100vw - 16px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+  font-family: var(--ui-font);
+}
+.mark-pop[hidden] { display: none !important; }
+.mark-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mark-pop-head .rt-mbtn {
+  padding: 0 9px;
+  font-size: 0.84rem;
+}
+.mark-pop-del {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 0.84rem;
+  color: var(--danger, #dc2626);
+}
+.mark-pop-colors {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  max-width: 310px;
+}
+.mark-pop-colors .rt-dot {
+  width: 26px;
+  height: 26px;
+}
+.mark-pop-colors .rt-dot.on {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+  transform: scale(1.08);
+}
+
+/* v5.24: in modalità Affianca il pannello principale (.app) ha il proprio contenitore scrollabile
+   indipendente, così la barra di scorrimento è sempre visibile e utilizzabile con mouse, penna e dita */
+html:has(body.split-open:not(.print-page)),
+body.split-open:not(.print-page) {
+  overflow: hidden;
+  height: 100dvh;
+}
+body.split-open:not(.print-page) .app {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  min-height: 0;
+  height: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-gutter: stable;
+}
+html.pdf-open body.split-open .app {
+  overflow: hidden;
+}
+body.split-open:not(.print-page) .view {
+  margin-left: auto !important;
+  margin-right: auto !important;
+  max-width: var(--view-max) !important;
+  width: 100%;
+}
+body.split-open.split-top {
+  --top-off: 0px;
+}
+/* Telefono (< 700px): una sopra l'altra */
+@media (max-width: 699px) {
+  body.split-open:not(.split-top):not(.print-page) .app {
+    top: 0;
+    bottom: calc(var(--split-h, 50vh) + 84px + env(safe-area-inset-bottom, 0px));
+  }
+  body.split-open:not(.split-top):not(.print-page) .view {
+    padding-bottom: 32px;
+  }
+  body.split-open.split-top:not(.print-page) .app {
+    top: calc(var(--split-h, 50vh) + 12px + env(safe-area-inset-top, 0px));
+    bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  }
+  body.split-open.split-top:not(.print-page) .view {
+    padding-top: 16px;
+    padding-bottom: 32px;
+  }
+  html.kb-open body.split-open:not(.print-page) .app {
+    top: 0;
+    bottom: 0;
+  }
+}
+/* Tablet medio (700px–899px): di fianco o impilate, con barra in basso */
+@media (min-width: 700px) and (max-width: 899px) {
+  body.split-open:not(.split-stack):not(.split-swap):not(.print-page) .app {
+    top: 0;
+    left: 0;
+    right: var(--split-w, 50vw);
+    bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  }
+  body.split-open.split-swap:not(.split-stack):not(.print-page) .app {
+    top: 0;
+    left: var(--split-w, 50vw);
+    right: 0;
+    bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  }
+  body.split-open.split-stack:not(.split-top):not(.print-page) .app {
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: calc(var(--split-h, 50vh) + 80px + env(safe-area-inset-bottom, 0px));
+  }
+  body.split-open.split-stack.split-top:not(.print-page) .app {
+    top: var(--split-h, 50vh);
+    left: 0;
+    right: 0;
+    bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  }
+  body.split-open:not(.print-page) .view {
+    padding-top: 22px;
+    padding-bottom: 36px;
+  }
+}
+/* Computer e tablet largo (>= 900px): barra laterale a sinistra */
+@media (min-width: 900px) {
+  body.split-open:not(.nav-hidden):not(.split-stack):not(.split-swap):not(.print-page) .app {
+    top: 0;
+    left: 232px;
+    right: var(--split-w, 50vw);
+    bottom: 0;
+  }
+  body.split-open.nav-hidden:not(.split-stack):not(.split-swap):not(.print-page) .app {
+    top: 0;
+    left: 0;
+    right: var(--split-w, 50vw);
+    bottom: 0;
+  }
+  body.split-open:not(.nav-hidden).split-swap:not(.split-stack):not(.print-page) .app {
+    top: 0;
+    left: calc(232px + var(--split-w, 50vw));
+    right: 0;
+    bottom: 0;
+  }
+  body.split-open.nav-hidden.split-swap:not(.split-stack):not(.print-page) .app {
+    top: 0;
+    left: var(--split-w, 50vw);
+    right: 0;
+    bottom: 0;
+  }
+  body.split-open:not(.nav-hidden).split-stack:not(.split-top):not(.print-page) .app {
+    top: 0;
+    left: 232px;
+    right: 0;
+    bottom: var(--split-h, 50vh);
+  }
+  body.split-open.nav-hidden.split-stack:not(.split-top):not(.print-page) .app {
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: var(--split-h, 50vh);
+  }
+  body.split-open:not(.nav-hidden).split-stack.split-top:not(.print-page) .app {
+    top: var(--split-h, 50vh);
+    left: 232px;
+    right: 0;
+    bottom: 0;
+  }
+  body.split-open.nav-hidden.split-stack.split-top:not(.print-page) .app {
+    top: var(--split-h, 50vh);
+    left: 0;
+    right: 0;
+    bottom: 0;
+  }
+  body.split-open.nav-hidden:not(.split-swap):not(.print-page) .view {
+    padding-left: 56px;
+  }
+  body.split-open.split-stack:not(.print-page) .view {
+    padding-top: 24px;
+    padding-bottom: 40px;
+  }
+}

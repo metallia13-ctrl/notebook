@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['04-pdf.js'] = '5.13';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['04-pdf.js'] = '5.24';
 /* StudyHub Notebook — 04-pdf.js
    Lettore e libreria dei PDF.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -1101,7 +1101,14 @@ function viewPdf(id, pageParam, modeParam = '') {
       const b = e.target.closest('[data-aa]');
       if (!b) return;
       const act = b.dataset.aa;
-      if (act === 'type') { a.type = a.type === 'hl' ? 'ul' : 'hl'; saveSoon(); drawAnnots(a.page); refreshPanel('notes'); b.textContent = a.type === 'hl' ? 'Trasforma in sottolineatura' : 'Trasforma in evidenziazione'; return; }
+      if (act === 'type') {
+        a.type = a.type === 'hl' ? 'ul' : 'hl';
+        saveSoon(); drawAnnots(a.page); refreshPanel('notes');
+        b.textContent = a.type === 'hl' ? 'Trasforma in sottolineatura' : 'Trasforma in evidenziazione';
+        const h2 = $('h2', sh.el);
+        if (h2) h2.textContent = `${a.type === 'hl' ? 'Evidenziazione' : 'Sottolineatura'}, ${isSheetPage(a.page) ? pgLabel(a.page) : `pagina ${a.page}`}`;
+        return;
+      }
       if (act === 'del') { sh.close(); removeAnnots([a.id]); toast('Annotazione eliminata', '', { label: 'Annulla', fn: undo }); return; }
       keepNote();
       sh.close();
@@ -1135,7 +1142,8 @@ function viewPdf(id, pageParam, modeParam = '') {
     const tol = hitTol();
     const anns = meta.annots.filter(a => a.page === n && a.rects);
     for (let i = anns.length - 1; i >= 0; i--) {
-      if (anns[i].rects.some(r => x >= r[0] - tol / 2 && x <= r[0] + r[2] + tol / 2 && y >= r[1] - tol / 2 && y <= r[1] + r[3] + tol)) return anns[i];
+      const padY = (anns[i].type === 'ul' || anns[i].type === 'st') ? Math.max(tol, 10 / (R.scale || 1)) : tol;
+      if (anns[i].rects.some(r => x >= r[0] - tol / 2 && x <= r[0] + r[2] + tol / 2 && y >= r[1] - padY && y <= r[1] + r[3] + padY)) return anns[i];
     }
     return null;
   };
@@ -1390,12 +1398,15 @@ function viewPdf(id, pageParam, modeParam = '') {
     const t = annTap;
     if (!t || e.pointerId !== t.id) return;
     annTap = null;
-    if (Math.hypot(e.clientX - t.x, e.clientY - t.y) > 8) return;
-    const sel = document.getSelection();
-    if (sel && !sel.isCollapsed && R.tool !== 'select') return;
+    if (Math.hypot(e.clientX - t.x, e.clientY - t.y) > 12) return;
     annTapDone = e.pointerId;
     // lascio passare il clic normale; se non arriva (penna o tocco “presi” dal sistema) apro io
-    setTimeout(() => { if (!R.destroyed) { if (sel && !sel.isCollapsed) sel.removeAllRanges(); openAnnFromTap(t.a); } }, 30);
+    setTimeout(() => {
+      if (R.destroyed) return;
+      const sel = document.getSelection();
+      if (sel && !sel.isCollapsed) sel.removeAllRanges();
+      openAnnFromTap(t.a);
+    }, 30);
   };
   window.addEventListener('pointerup', onAnnTapUp, true);
   addCleanup(() => window.removeEventListener('pointerup', onAnnTapUp, true));

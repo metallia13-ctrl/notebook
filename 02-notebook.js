@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.23';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.24';
 /* StudyHub Notebook — 02-notebook.js
    Notebook e sezioni: elenchi, modalità di studio (Cloze, Leggi, Orale, Pagina bianca, Domande, Mappe, Video, Audio, Modifica), importazione, scrittura a mano, etichette.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -99,7 +99,7 @@ function viewNotebooks() {
     const nb = await createNotebookFlow();
     if (nb) go(`#/nb/${nb.id}`);
   });
-  on('[data-act="now-next"]', 'click', () => { nowSkip++; const y = window.scrollY; viewNotebooks(); window.scrollTo(0, y); });
+  on('[data-act="now-next"]', 'click', () => { nowSkip++; const y = pageScrollY(); viewNotebooks(); pageScrollTo(y); });
   if (care.html) bindCareHome(care);
   const gs = $('#globalSearch');
   if (gs && $('#searchOut')) bindUnifiedSearch(gs, $('#searchOut'), $('#nbList'));
@@ -1822,7 +1822,7 @@ function viewSection(id, mode) {
   on('[data-act="lite"]', 'click', () => Lite.sheet(sec));
   on('[data-act="labels"]', 'click', () => startLabels(sec));
   on('[data-act="focus"]', 'click', () => Focus.start(sec.id));
-  if (mode !== 'edit') { Resume.save(location.hash || `#/sec/${sec.id}/${mode}`, window.scrollY); Resume.refresh(); }
+  if (mode !== 'edit') { Resume.save(location.hash || `#/sec/${sec.id}/${mode}`, pageScrollY()); Resume.refresh(); }
   on('[data-act="inc"]', 'click', async () => { if (await toggleIncomplete(sec, () => saveSection(sec), caseSec ? 'caso' : 'sezione')) route(); });
   on('[data-act="case-meta"]', 'click', async () => { if (await caseSheet(sec)) { toast('Dati del caso salvati'); route(); } });
   on('[data-act="semei-meta"]', 'click', async () => { if (await semeiSheet(sec)) { toast('Dati della scheda salvati'); route(); } });
@@ -1832,7 +1832,8 @@ function viewSection(id, mode) {
   on('[data-act="sec-atlas"]', 'click', async () => { if (await addAtlasImagesToSection(sec)) route(); });
   on('[data-act="case-pdf"]', 'click', async () => { if (await addPdfTo(sec)) route(); });
   // Cambiare scheda non riempie la cronologia: il tasto Indietro torna al notebook.
-  on('.tabs a', 'click', e => { e.preventDefault(); Nav.replace(e.currentTarget.getAttribute('href')); });
+  // v5.24: escludo .tab-split (Affianca) così non sostituisce la sezione aperta con #/split → home
+  on('.tabs a:not(.tab-split)', 'click', e => { e.preventDefault(); Nav.replace(e.currentTarget.getAttribute('href')); });
   on('[data-act="tab-cfg"]', 'click', () => { sessionStorage.setItem('nb-set-tab', 'tabs'); go('#/settings'); });
   on('[data-act="tab-more"]', 'click', async () => {
     const ord = typeof TabCfg !== 'undefined' ? TabCfg.ordered(modes) : modes;
@@ -2482,12 +2483,12 @@ function modeRead(sec, body) {
     if (!mds.length) { toast('Nessuna immagine valida trovata', 'err'); return; }
     const prevMd = sec.md;
     const placedIn = await insertImagesAtParagraph(sec, target || { mode: 'bottom' }, mds);
-    const y = window.scrollY;
+    const y = pageScrollY();
     route();
-    window.scrollTo(0, y);
+    pageScrollTo(y);
     toast(placedIn && placedIn !== 'in fondo' ? `Immagine aggiunta in “${placedIn}”` : (mds.length === 1 ? 'Immagine aggiunta alla sezione' : `${mds.length} immagini aggiunte`), '', {
       label: 'Annulla',
-      fn: async () => { sec.md = prevMd; await saveSection(sec); const yy = window.scrollY; route(); window.scrollTo(0, yy); }
+      fn: async () => { sec.md = prevMd; await saveSection(sec); const yy = pageScrollY(); route(); pageScrollTo(yy); }
     });
   };
   let dropFold = null;
@@ -2633,9 +2634,9 @@ function modeRead(sec, body) {
       if (Object.keys(curSt).length) sec.paraStates = curSt;
       else delete sec.paraStates;
       await saveSection(sec);
-      const y = window.scrollY;
+      const y = pageScrollY();
       route();
-      window.scrollTo(0, y);
+      pageScrollTo(y);
     });
     $('[data-act="para-diff"]', body)?.addEventListener('click', () => {
       if (hasParaDiff(sec)) {
@@ -2924,9 +2925,9 @@ function modeCloze(sec, body) {
     const clean = cleanHint(v);
     sec.md = sec.md.slice(0, r.start) + `==${term}${clean ? `::${clean}` : ''}==` + sec.md.slice(r.end);
     await saveSection(sec);
-    const y = window.scrollY;
+    const y = pageScrollY();
     route();
-    window.scrollTo(0, y);
+    pageScrollTo(y);
     toast(clean ? 'Suggerimento salvato' : 'Suggerimento tolto');
   };
   body.addEventListener('click', e => {
@@ -7281,12 +7282,12 @@ async function xrefFromSelection(sec, c) {
   const prevMd = sec.md;
   sec.md = `${sec.md.slice(0, r.start)}[[${title}${tgt.h ? `#${tgt.h}` : ''}|${label}]]${sec.md.slice(r.end)}`;
   await saveSection(sec);
-  const y = window.scrollY;
+  const y = pageScrollY();
   route();
-  window.scrollTo(0, y);
+  pageScrollTo(y);
   toast(`Collegato a “${tgt.s.title}${tgt.h ? ` › ${tgt.h}` : ''}”: toccalo per aprirlo in Affianca`, '', {
     label: 'Annulla',
-    fn: async () => { if (sec.md.includes(`|${label}]]`)) { sec.md = prevMd; await saveSection(sec); const yy = window.scrollY; route(); window.scrollTo(0, yy); } }
+    fn: async () => { if (sec.md.includes(`|${label}]]`)) { sec.md = prevMd; await saveSection(sec); const yy = pageScrollY(); route(); pageScrollTo(yy); } }
   });
 }
 // v5.07: immagini dell’Atlante dalla lettura di una sezione, sotto il paragrafo che scegli
@@ -7369,7 +7370,7 @@ const SelGesture = {
     document.addEventListener('selectionchange', e => { if (this.reapplying) e.stopImmediatePropagation(); }, true);
     document.addEventListener('pointerdown', e => {
       this.lastType = e.pointerType || 'mouse';
-      if (e.target.closest && e.target.closest('.rt-bar, .rt-menu')) return;
+      if (e.target.closest && e.target.closest('.rt-bar, .rt-menu, .mark-pop')) return;
       this.down = true;
     }, true);
     const up = () => { if (!this.down) return; this.down = false; this.subs.forEach(f => f()); };
@@ -7641,8 +7642,8 @@ function setupReadingTools(container, sec) {
   // scorrendo, la barra segue la selezione
   let rafPlace = 0;
   const onScrollPlace = () => { if (bar.hidden || rafPlace) return; rafPlace = requestAnimationFrame(() => { rafPlace = 0; if (!bar.hidden) placeSelBar(bar, container); }); };
-  window.addEventListener('scroll', onScrollPlace, { passive: true });
-  addCleanup(() => window.removeEventListener('scroll', onScrollPlace));
+  const offScrollPlace = onPageScroll(onScrollPlace);
+  addCleanup(offScrollPlace);
   const onSel = () => {
     const c = capture();
     if (c) { clearTimeout(hideTimer); last = c; try { lastRange = document.getSelection().getRangeAt(0).cloneRange(); } catch { lastRange = null; } stable.changed(); }
@@ -7710,18 +7711,18 @@ function setupReadingTools(container, sec) {
       if (md === prevMd) return;
       sec.md = md;
       await saveSection(sec);
-      const y = window.scrollY;
+      const y = pageScrollY();
       route();
-      window.scrollTo(0, y);
+      pageScrollTo(y);
       toast(`${kind === 'cloze' ? 'Cloze' : kind === 'k' ? '🔑 Parole chiave' : kind === 'none' ? 'Formattazione tolta' : 'Fatto'} su ${keep.length} parti${lost ? ` (${lost} non trovate)` : ''}`, '', {
         label: 'Annulla',
         fn: async () => {
           if (sec.md !== md) { toast('Non posso annullare: gli appunti sono cambiati nel frattempo', 'err'); return; }
           sec.md = prevMd;
           await saveSection(sec);
-          const yy = window.scrollY;
+          const yy = pageScrollY();
           route();
-          window.scrollTo(0, yy);
+          pageScrollTo(yy);
         }
       });
       return;
@@ -7755,7 +7756,7 @@ function setupReadingTools(container, sec) {
       return;
     }
     if (kind === 'gloss') {
-      if (await glossarySheet(null, { term: c.text.slice(0, 80), nbId: sec.notebookId })) { const y = window.scrollY; route(); window.scrollTo(0, y); }
+      if (await glossarySheet(null, { term: c.text.slice(0, 80), nbId: sec.notebookId })) { const y = pageScrollY(); route(); pageScrollTo(y); }
       return;
     }
     if (kind === 'clin') {
@@ -7771,9 +7772,9 @@ function setupReadingTools(container, sec) {
       if (!note) return;
       sec.md = `${sec.md.slice(0, r.end)}^[${note}]${sec.md.slice(r.end)}`;
       await saveSection(sec);
-      const y = window.scrollY;
+      const y = pageScrollY();
       route();
-      window.scrollTo(0, y);
+      pageScrollTo(y);
       toast('Nota aggiunta: tocca la ⓘ per aprirla');
       return;
     }
@@ -7797,18 +7798,18 @@ function setupReadingTools(container, sec) {
     if (next === prevMd) return;
     sec.md = next;
     await saveSection(sec);
-    const y = window.scrollY;
+    const y = pageScrollY();
     route();
-    window.scrollTo(0, y);
+    pageScrollTo(y);
     toast(kind === 'cloze' ? 'Cloze aggiornato' : kind === 'k' ? (next.length > prevMd.length ? '🔑 Parola chiave segnata' : 'Parola chiave tolta') : kind === 'none' ? 'Formattazione tolta' : 'Fatto', '', {
       label: 'Annulla',
       fn: async () => {
         if (sec.md !== next) { toast('Non posso annullare: gli appunti sono cambiati nel frattempo', 'err'); return; }
         sec.md = prevMd;
         await saveSection(sec);
-        const yy = window.scrollY;
+        const yy = pageScrollY();
         route();
-        window.scrollTo(0, yy);
+        pageScrollTo(yy);
       }
     });
   };
@@ -7867,23 +7868,182 @@ function setupReadingTools(container, sec) {
     const h = menu.offsetHeight || 60;
     clampFixed(menu, { left: e.clientX, top: e.clientY });
   };
-  const onDocDown = e => { if (!menu.hidden && !menu.contains(e.target)) closeMenu(); };
-  const onKey = e => { if (e.key === 'Escape') { closeMenu(); if (pending.length) { clearPending(); if (!capture()) bar.hidden = true; } } };
-  document.addEventListener('selectionchange', onSel);
+  // v5.24: clic/tocco su una parte evidenziata o sottolineata → cambia colore, converti evidenziatura↔sottolineatura o togli
+  const markPop = document.createElement('div');
+  markPop.className = 'mark-pop';
+  markPop.hidden = true;
+  markPop.setAttribute('role', 'dialog');
+  markPop.setAttribute('aria-label', 'Modifica evidenziazione o sottolineatura');
+  document.body.appendChild(markPop);
+  let activeMark = null; // { el, key, isUl, color, text, occurrence }
+  const closeMarkPop = () => {
+    markPop.hidden = true;
+    if (activeMark?.el) activeMark.el.classList.remove('mark-editing');
+    activeMark = null;
+  };
+  const parseMarkEl = el => {
+    if (!el) return null;
+    if (el.tagName === 'MARK' && el.classList.contains('hl')) {
+      const m = el.className.match(/\bhl-([cafismygbpovrtlk])\b/);
+      if (!m) return null;
+      return { key: m[1], isUl: false, color: m[1] };
+    }
+    if (el.tagName === 'U' && el.classList.contains('ul')) {
+      const m = el.className.match(/\bul-([cafismygbpovrtlk])\b/);
+      return { key: m ? `u${m[1]}` : 'u', isUl: true, color: m ? m[1] : '' };
+    }
+    return null;
+  };
+  const markOccurrence = el => {
+    const text = (el.textContent || '').replace(/[\s\u00a0]+/g, ' ').trim();
+    if (!text) return { text: '', occurrence: 0 };
+    try {
+      const pre = document.createRange();
+      pre.setStart(container, 0);
+      pre.setEndBefore(el);
+      const norm = s => s.replace(/[\s\u00a0]+/g, ' ');
+      return { text, occurrence: countOccurrences(norm(pre.toString()), text) };
+    } catch { return { text, occurrence: 0 }; }
+  };
+  const placeMarkPop = el => {
+    if (!el || !el.isConnected || markPop.hidden) return;
+    const r = el.getBoundingClientRect();
+    const h = markPop.offsetHeight || 96;
+    const above = r.top - h - 10;
+    const top = above >= 8 ? above : Math.min(window.innerHeight - h - 8, r.bottom + 10);
+    clampFixed(markPop, { centerX: r.left + r.width / 2, top });
+  };
+  const renderMarkPop = () => {
+    if (!activeMark) return;
+    const { isUl, color } = activeMark;
+    markPop.innerHTML = `
+      <div class="mark-pop-head">
+        <span class="rt-mode" role="group" aria-label="Tipo">
+          <button type="button" class="rt-btn rt-mbtn${!isUl ? ' on' : ''}" data-mp-mode="hl" aria-pressed="${!isUl}" title="Trasforma in evidenziazione">🖍 Evidenzia</button>
+          <button type="button" class="rt-btn rt-mbtn rt-u${isUl ? ' on' : ''}" data-mp-mode="ul" aria-pressed="${isUl}" title="Trasforma in sottolineatura">S Sottolinea</button>
+        </span>
+        <button type="button" class="rt-btn mark-pop-del" data-mp="none" title="Togli questa formattazione">✕ Togli</button>
+      </div>
+      <div class="mark-pop-colors" role="group" aria-label="Colore">
+        ${isUl ? `<button type="button" class="rt-dot ul-dot ul-def${color === '' ? ' on' : ''}" data-mp-col="" aria-label="Colore tema" aria-pressed="${color === ''}" title="Sottolinea (colore tema)"></button>` : ''}
+        ${HL_COLORS.map(c => `<button type="button" class="rt-dot hl-${c.key} ul-${c.key}${isUl ? ' ul-dot' : ''}${color === c.key ? ' on' : ''}" data-mp-col="${c.key}" aria-label="${esc(c.name)}" aria-pressed="${color === c.key}" title="${esc(hlColTip(c, isUl ? 'Sottolinea' : 'Evidenzia'))}"></button>`).join('')}
+      </div>`;
+    markPop.hidden = false;
+    placeMarkPop(activeMark.el);
+  };
+  const applyMarkEdit = async nextKey => {
+    if (!activeMark || !activeMark.el?.isConnected) { closeMarkPop(); return; }
+    const cur = activeMark;
+    if (nextKey === cur.key) return;
+    const prevMd = sec.md;
+    const nextMd = replaceMarkInMd(prevMd, cur.text, cur.occurrence, cur.key, nextKey);
+    if (!nextMd || nextMd === prevMd) {
+      closeMarkPop();
+      toast('Non riesco a modificare questo tratto direttamente: selezionalo o aprilo in Modifica', 'err');
+      return;
+    }
+    sec.md = nextMd;
+    await saveSection(sec);
+    if (nextKey === 'none') {
+      const el = cur.el;
+      closeMarkPop();
+      const frag = document.createDocumentFragment();
+      while (el.firstChild) frag.appendChild(el.firstChild);
+      el.replaceWith(frag);
+      toast('Formattazione tolta', '', {
+        label: 'Annulla',
+        fn: async () => {
+          if (sec.md !== nextMd) { toast('Non posso annullare: gli appunti sono cambiati nel frattempo', 'err'); return; }
+          sec.md = prevMd;
+          await saveSection(sec);
+          const yy = pageScrollY();
+          route();
+          pageScrollTo(yy);
+        }
+      });
+      return;
+    }
+    const newIsUl = isUlMark(nextKey);
+    const newColor = newIsUl ? (nextKey === 'u' ? '' : nextKey.slice(1)) : nextKey;
+    const newClass = newIsUl ? (newColor ? `ul ul-${newColor}` : 'ul') : `hl hl-${newColor}`;
+    let el = cur.el;
+    const wantTag = newIsUl ? 'U' : 'MARK';
+    if (el.tagName !== wantTag) {
+      const repl = document.createElement(wantTag.toLowerCase());
+      repl.className = `${newClass} mark-editing`;
+      while (el.firstChild) repl.appendChild(el.firstChild);
+      el.replaceWith(repl);
+      el = repl;
+    } else {
+      el.className = `${newClass} mark-editing`;
+    }
+    activeMark = { ...cur, el, key: nextKey, isUl: newIsUl, color: newColor };
+    renderMarkPop();
+  };
+  markPop.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); });
+  markPop.addEventListener('click', e => {
+    e.stopPropagation();
+    if (!activeMark) return;
+    const del = e.target.closest('[data-mp="none"]');
+    if (del) { applyMarkEdit('none'); return; }
+    const mb = e.target.closest('[data-mp-mode]');
+    if (mb) {
+      const toUl = mb.dataset.mpMode === 'ul';
+      if (toUl === activeMark.isUl) return;
+      const col = activeMark.color || 'c';
+      applyMarkEdit(toUl ? `u${col}` : col);
+      return;
+    }
+    const cb = e.target.closest('[data-mp-col]');
+    if (cb) {
+      const col = cb.dataset.mpCol;
+      const nextKey = activeMark.isUl ? (col ? `u${col}` : 'u') : (col || 'c');
+      applyMarkEdit(nextKey);
+    }
+  });
+  const onMarkClick = e => {
+    if (burst || container.classList.contains('inking')) return;
+    if (e.target.closest('a, button, input, textarea, select, img, .pnote, .gl, mark.cz, .cz-io')) return;
+    const sel = document.getSelection();
+    if (sel && !sel.isCollapsed && sel.toString().trim()) return;
+    const mkEl = e.target.closest('mark.hl, u.ul');
+    if (!mkEl || !container.contains(mkEl)) return;
+    if (activeMark && activeMark.el === mkEl && !markPop.hidden) { closeMarkPop(); return; }
+    const info = parseMarkEl(mkEl);
+    if (!info) return;
+    const occ = markOccurrence(mkEl);
+    if (!occ.text) return;
+    closeMenu();
+    closeMarkPop();
+    bar.hidden = true;
+    mkEl.classList.add('mark-editing');
+    activeMark = { el: mkEl, ...info, ...occ };
+    renderMarkPop();
+  };
+  container.addEventListener('click', onMarkClick);
+  const onDocDown = e => {
+    if (!menu.hidden && !menu.contains(e.target)) closeMenu();
+    if (!markPop.hidden && !markPop.contains(e.target) && (!activeMark || !activeMark.el?.contains(e.target))) closeMarkPop();
+  };
+  const onKey = e => { if (e.key === 'Escape') { closeMenu(); closeMarkPop(); if (pending.length) { clearPending(); if (!capture()) bar.hidden = true; } } };
+  const onSelWrap = () => { if (!markPop.hidden && capture()) closeMarkPop(); onSel(); };
+  document.addEventListener('selectionchange', onSelWrap);
   container.addEventListener('contextmenu', onContext);
   document.addEventListener('pointerdown', onDocDown, true);
   document.addEventListener('keydown', onKey);
-  window.addEventListener('scroll', closeMenu, { passive: true });
+  const offScrollClose = onPageScroll(() => { closeMenu(); closeMarkPop(); });
   addCleanup(() => {
     clearTimeout(hideTimer);
     stable.done();
     if (hlOk) CSS.highlights.delete('nb-pending');
-    document.removeEventListener('selectionchange', onSel);
+    container.removeEventListener('click', onMarkClick);
+    document.removeEventListener('selectionchange', onSelWrap);
     document.removeEventListener('pointerdown', onDocDown, true);
     document.removeEventListener('keydown', onKey);
-    window.removeEventListener('scroll', closeMenu);
+    offScrollClose();
     bar.remove();
     menu.remove();
+    markPop.remove();
   });
 }
 
@@ -13889,7 +14049,7 @@ const AudioRec = {
 };
 
 /* ---------- Scheda Audio della sezione ---------- */
-const AudioMode = { refresh() { const h = location.hash; if ((/^#\/sec\/[^/]+\/audio/.test(h) || /^#\/lezioni\//.test(h)) && !$('#modalRoot').children.length && !document.activeElement?.matches('input, textarea')) { const y = window.scrollY; route(); window.scrollTo(0, y); } } };
+const AudioMode = { refresh() { const h = location.hash; if ((/^#\/sec\/[^/]+\/audio/.test(h) || /^#\/lezioni\//.test(h)) && !$('#modalRoot').children.length && !document.activeElement?.matches('input, textarea')) { const y = pageScrollY(); route(); pageScrollTo(y); } } };
 function modeAudio(sec, body) {
   const list = audiosOf(sec);
   body.innerHTML = `
@@ -14518,12 +14678,12 @@ async function moveImageToTarget(sec, imgId, occ, target) {
   const res = insertMdAtParagraph(ext.restMd, target, [ext.token]);
   sec.md = res.md;
   await saveSection(sec);
-  const y = window.scrollY;
+  const y = pageScrollY();
   route();
-  window.scrollTo(0, y);
+  pageScrollTo(y);
   toast(`Immagine spostata in “${res.label}”`, '', {
     label: 'Annulla',
-    fn: async () => { sec.md = prevMd; await saveSection(sec); const yy = window.scrollY; route(); window.scrollTo(0, yy); }
+    fn: async () => { sec.md = prevMd; await saveSection(sec); const yy = pageScrollY(); route(); pageScrollTo(yy); }
   });
   return true;
 }
@@ -14545,9 +14705,9 @@ async function moveImageElsewhereFlow(sec, imgId, occ = 0) {
     sec.md = ext.restMd;
     await saveSection(sec);
     const place = await insertImagesAtParagraph(dest, destTarget, [ext.token]);
-    const y = window.scrollY;
+    const y = pageScrollY();
     route();
-    window.scrollTo(0, y);
+    pageScrollTo(y);
     toast(`Immagine spostata in “${dest.title}”${place ? ` › ${place}` : ''}`, '', {
       label: 'Annulla',
       fn: async () => {
@@ -14555,9 +14715,9 @@ async function moveImageElsewhereFlow(sec, imgId, occ = 0) {
         dest.md = prevDest;
         await saveSection(sec);
         await saveSection(dest);
-        const yy = window.scrollY;
+        const yy = pageScrollY();
         route();
-        window.scrollTo(0, yy);
+        pageScrollTo(yy);
       }
     });
     return true;
@@ -14805,7 +14965,7 @@ async function moveImageFlow(sec, imgId, occ = 0) {
       document.removeEventListener('keydown', onKey, true);
       $$('.imv-on').forEach(x => x.classList.remove('imv-on'));
       if (after) { after(); return; }
-      if (changed) toast('Immagine spostata', '', { label: 'Annulla', fn: async () => { sec.md = orig; await saveSection(sec); const y = window.scrollY; route(); window.scrollTo(0, y); } });
+      if (changed) toast('Immagine spostata', '', { label: 'Annulla', fn: async () => { sec.md = orig; await saveSection(sec); const y = pageScrollY(); route(); pageScrollTo(y); } });
     }
   });
   sh.el.closest('.overlay')?.classList.add('imv-ov');
@@ -14827,9 +14987,9 @@ async function moveImageFlow(sec, imgId, occ = 0) {
     sec.md = u.md;
     changed = sec.md !== orig;
     await saveSection(sec);
-    const y = window.scrollY;
+    const y = pageScrollY();
     route();
-    window.scrollTo(0, y);
+    pageScrollTo(y);
     paint();
     imvReveal(imgId, u.occ, sh.el);
     busy = false;
@@ -14853,8 +15013,8 @@ async function moveImageFlow(sec, imgId, occ = 0) {
     if (k === 'bottom') return apply(imvEdge(marked, 1));
     if (k === 'undo') { marked = imvMark(orig, imgId, occ); return apply(marked); }
     if (k === 'done') { sh.close(true); return; }
-    if (k === 'side') { after = async () => { if (await imageSizeSheet(sec, imgId)) { const y = window.scrollY; route(); window.scrollTo(0, y); } }; sh.close(true); return; }
-    if (k === 'row') { after = async () => { if (await imageRowFlow(sec, imgId)) { const y = window.scrollY; route(); window.scrollTo(0, y); } }; sh.close(true); return; }
+    if (k === 'side') { after = async () => { if (await imageSizeSheet(sec, imgId)) { const y = pageScrollY(); route(); pageScrollTo(y); } }; sh.close(true); return; }
+    if (k === 'row') { after = async () => { if (await imageRowFlow(sec, imgId)) { const y = pageScrollY(); route(); pageScrollTo(y); } }; sh.close(true); return; }
     if (k === 'else') { const o = cur(); after = () => moveImageElsewhereFlow(sec, imgId, o); sh.close(true); return; }
     if (k === 'del') {
       const o = cur();
@@ -14865,10 +15025,10 @@ async function moveImageFlow(sec, imgId, occ = 0) {
         if (!t) { toast('Immagine non trovata negli appunti', 'err'); return; }
         sec.md = imvTidy(imvCut(mk, t)).split(IMV_MARK).join('');
         await saveSection(sec);
-        const y = window.scrollY;
+        const y = pageScrollY();
         route();
-        window.scrollTo(0, y);
-        toast('Immagine tolta dagli appunti', '', { label: 'Annulla', fn: async () => { sec.md = before; await saveSection(sec); const yy = window.scrollY; route(); window.scrollTo(0, yy); } });
+        pageScrollTo(y);
+        toast('Immagine tolta dagli appunti', '', { label: 'Annulla', fn: async () => { sec.md = before; await saveSection(sec); const yy = pageScrollY(); route(); pageScrollTo(yy); } });
       };
       sh.close(true);
     }

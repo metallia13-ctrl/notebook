@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.21';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.24';
 /* StudyHub Notebook — 06-app.js
    L’app intorno: impostazioni, StudyHub, link, guida, aiuto e tutorial, pagina Altro, Affianca, blocco note, Riprendi, protezione dei dati, avvio.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -1577,9 +1577,9 @@ async function init() {
     if (e.detail?.store === 'sections' && !isTyping() && !document.activeElement?.isContentEditable && !$('#modalRoot').children.length) {
       const m = location.hash.match(/^#\/sec\/([^/]+)(?:\/([^/]+))?/);
       if (m && (e.detail.ids || []).includes(m[1]) && m[2] !== 'edit') {
-        const y = window.scrollY;
+        const y = pageScrollY();
         route();
-        window.scrollTo(0, y);
+        pageScrollTo(y);
       }
     }
   });
@@ -1732,7 +1732,7 @@ const PullSync = {
     onRoute();
     document.addEventListener('touchstart', e => {
       this.on = false;
-      if (this.busy || e.touches.length !== 1 || window.scrollY > 0 || !this.here() || this.blocked(e.target)) return;
+      if (this.busy || e.touches.length !== 1 || Split.isOpen() || pageScrollY() > 0 || !this.here() || this.blocked(e.target)) return;
       this.on = true;
       this.y0 = e.touches[0].clientY;
       this.x0 = e.touches[0].clientX;
@@ -1743,7 +1743,7 @@ const PullSync = {
       const t = e.touches[0];
       const dy = t.clientY - this.y0, dx = Math.abs(t.clientX - this.x0);
       // uno scorrimento in orizzontale o verso l’alto non è il gesto
-      if (window.scrollY > 0 || (this.dy < 10 && dx > dy)) { this.on = false; this.dy = 0; this.hide(); return; }
+      if (Split.isOpen() || pageScrollY() > 0 || (this.dy < 10 && dx > dy)) { this.on = false; this.dy = 0; this.hide(); return; }
       this.dy = Math.max(0, dy * 0.6);
       if (this.dy > 4) this.paint();
     }, { passive: true });
@@ -1819,6 +1819,12 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.24", title: "Affianca sistemato (niente ritorno alla home, scroll indipendente) e modifica al tocco su evidenziazioni e sottolineature", html: `      <ul>
+        <li><strong>Clic su evidenziazioni e sottolineature nelle sezioni</strong>: toccando qualsiasi tratto evidenziato o sottolineato in <em>Leggi</em> o <em>Cloze</em> si riapre il menu rapido per cambiare colore (Stabilo Pastello e classici), trasformare un’evidenziazione in sottolineatura e viceversa con un tocco, oppure toglierla.</li>
+        <li><strong>PDF</strong>: migliorata l’apertura della scheda al tocco sulle sottolineature e sulle evidenziazioni anche con gli strumenti <em>Evidenzia</em> / <em>Sottolinea</em> attivi.</li>
+        <li><strong>Affianca senza reset alla home</strong>: cliccando <em>⇆ Affianca</em> dalla barra delle schede di una sezione, la sezione aperta resta al suo posto invece di riportarti alla pagina iniziale.</li>
+        <li><strong>Scorrimento indipendente in Affianca</strong>: la finestra principale ha ora la propria barra di scorrimento e scorre liberamente con barra, mouse, touchpad, dita e penna sia di fianco sia sopra/sotto. Inoltre il pannello affiancato non ricarica più l’intera app a ogni cambio pagina.</li>
+      </ul>` },
   { v: "5.21", title: "I quiz in HTML ricordano i risultati su tutti i dispositivi", html: `      <ul>
         <li>Quello che una <strong>mappa HTML</strong> salva (nei quiz: le risposte giuste, quelle da rivedere, la grandezza del testo) prima restava solo nel browser del dispositivo dove l’avevi usata. Ora si <strong>sincronizza con Drive</strong> ed entra nei <strong>backup</strong>, quindi lo ritrovi sul telefono, sul tablet e nell’app Android.</li>
         <li>Se fai lo stesso quiz su due dispositivi prima che si sincronizzino, le risposte si uniscono domanda per domanda invece di sovrascriversi.</li>
@@ -2959,9 +2965,14 @@ const Split = {
     if (ShDock.isOpen()) ShDock.close();
     this.el.hidden = false;
     const was = this.isOpen();
+    const prevY = !was ? window.scrollY : null;
     document.body.classList.add('split-open');
     this.applyMode();
     this.apply();
+    if (prevY !== null) {
+      const appEl = $('.app');
+      if (appEl) appEl.scrollTop = prevY;
+    }
     if (!was) setTimeout(() => window.dispatchEvent(new Event('resize')), 30);
     this.item = item;
     const { h: jumpH = '', ...lastItem } = item;
@@ -3079,7 +3090,7 @@ const Split = {
     const p = this.pdf;
     this.pdf = null;
     this.waitQ = [];
-    if (this.item && this.item.kind !== 'pdf') { this.frame = null; this.framePdfId = ''; }
+    if (this.item && this.item.kind !== 'pdf') { this.framePdfId = ''; }
     if (p && !p.shared) { try { p.doc.destroy(); } catch { /* già chiuso */ } }
   },
   layoutPdf() {
@@ -3228,6 +3239,7 @@ const Split = {
   },
   close() {
     if (!this.el) return;
+    const prevY = pageScrollY();
     this.el.hidden = true;
     document.body.classList.remove('split-open');
     if (this.io) { this.io.disconnect(); this.io = null; }
@@ -3239,6 +3251,7 @@ const Split = {
     this.frameHash = '';
     this.framePdfId = '';
     this.applyMode();
+    window.scrollTo(0, prevY);
     setTimeout(() => window.dispatchEvent(new Event('resize')), 30);
   },
   // scegli cosa mettere di fianco: prima quello che è vicino alla pagina aperta
@@ -3346,6 +3359,7 @@ const Split = {
         const m = (pl.getAttribute('href') || '').match(/^#\/pdf\/([^/]+)(?:\/(\d+))?/);
         if (m && pdfById(m[1])) {
           e.preventDefault();
+          e.stopPropagation();
           this.show({ kind: 'pdf', id: m[1], page: +(m[2] || 1) });
           return;
         }
@@ -3353,10 +3367,11 @@ const Split = {
       const a = e.target.closest('a[href="#/split"], [data-split-open]');
       if (!a || e.ctrlKey || e.metaKey) return;
       e.preventDefault();
+      e.stopPropagation();
       if (a.dataset.splitOpen) { const [kind, id, pg] = a.dataset.splitOpen.split(':'); this.show({ kind, id, page: +pg || 0 }); return; }
       if (this.isOpen() && a.closest('.nav')) { this.close(); return; }
       this.pick();
-    });
+    }, true);
     window.addEventListener('resize', () => { if (this.isOpen()) this.apply(); });
   }
 };
@@ -3989,10 +4004,11 @@ const Resume = {
     this.pendingY = null;
     let tries = 0;
     const step = () => {
-      const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      const scEl = pageScrollEl();
+      const maxY = scEl ? Math.max(0, scEl.scrollHeight - scEl.clientHeight) : Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
       const y = p.ry !== null && maxY > 40 ? Math.round(p.ry * maxY) : p.y;
-      window.scrollTo(0, y);
-      if (Math.abs(window.scrollY - y) > 4 && ++tries < 15) setTimeout(step, 80);
+      pageScrollTo(y);
+      if (Math.abs(pageScrollY() - y) > 4 && ++tries < 15) setTimeout(step, 80);
     };
     requestAnimationFrame(step);
   },
@@ -4027,11 +4043,11 @@ const Resume = {
       this.go();
     });
     // la posizione si salva anche quando l’app va in secondo piano o si chiude
-    const flush = () => { if (/^#\/sec\//.test(location.hash)) this.save(location.hash, window.scrollY); };
+    const flush = () => { if (/^#\/sec\//.test(location.hash)) this.save(location.hash, pageScrollY()); };
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
     window.addEventListener('pagehide', () => { flush(); this.flushSync(true); });
     let t = 0;
-    window.addEventListener('scroll', () => { clearTimeout(t); t = setTimeout(flush, 600); }, { passive: true });
+    onPageScroll(() => { clearTimeout(t); t = setTimeout(flush, 600); });
     this.refresh();
   }
 };

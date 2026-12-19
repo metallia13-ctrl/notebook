@@ -10,14 +10,14 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '5.23';
+const APP_VERSION = '5.24';
 /* v5.13: ogni file dice la sua versione (la riga in cima a ogni file e, per lo stile e la pagina,
    --nb-css-ver e <meta name="nb-ver">). Qui c’è quella che serve: se su GitHub resta un file
    vecchio, l’app se ne accorge e lo dice, invece di funzionare a metà. */
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.23';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.24';
 const NB_FILE_WANT = {
-  '01-base.js': '5.23', '02-notebook.js': '5.23', '03-flashcard.js': '5.15', '04-pdf.js': '5.13', '05-clinica.js': '5.14',
-  '06-app.js': '5.21', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.15', 'style.css': '5.15', 'index.html': '5.13'
+  '01-base.js': '5.24', '02-notebook.js': '5.24', '03-flashcard.js': '5.15', '04-pdf.js': '5.24', '05-clinica.js': '5.14',
+  '06-app.js': '5.24', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.15', 'style.css': '5.24', 'index.html': '5.13'
 };
 const verNo = v => { const m = String(v || '').match(/(\d+)\.(\d+)/); return m ? +m[1] * 1000 + +m[2] : 0; };
 function fileVersions() {
@@ -1518,9 +1518,9 @@ const PNote = {
         sec.md = replaceNth(() => '');
       }
       await saveSection(sec);
-      const y = window.scrollY;
+      const y = pageScrollY();
       route();
-      window.scrollTo(0, y);
+      pageScrollTo(y);
     });
   },
   init() {
@@ -1535,7 +1535,7 @@ const PNote = {
       if (el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); this.open(el); }
     }, true);
     window.addEventListener('hashchange', () => this.close());
-    window.addEventListener('scroll', () => this.close(), { passive: true });
+    onPageScroll(() => this.close());
   }
 };
 // testo della nota da chiedere e pulire (una riga, senza parentesi quadre)
@@ -2182,6 +2182,32 @@ async function openPdf(file) {
    Interfaccia: componenti comuni
    --------------------------------------------------------------------- */
 function setView(html) { const v = $('#view'); v.onclick = null; v.innerHTML = html; }
+// v5.24: in modalità Affianca il pannello principale (.app) scorre in modo indipendente
+function pageScrollEl() {
+  if (document.body.classList.contains('split-open') && !document.documentElement.classList.contains('pdf-open')) {
+    const app = document.querySelector('.app');
+    if (app && getComputedStyle(app).overflowY !== 'visible') return app;
+  }
+  return null;
+}
+function pageScrollY() {
+  const el = pageScrollEl();
+  return el ? el.scrollTop : window.scrollY;
+}
+function pageScrollTo(y) {
+  const el = pageScrollEl();
+  if (el) el.scrollTop = y;
+  else window.scrollTo(0, y);
+}
+function onPageScroll(fn, opts = { passive: true }) {
+  window.addEventListener('scroll', fn, opts);
+  const app = document.querySelector('.app');
+  if (app) app.addEventListener('scroll', fn, opts);
+  return () => {
+    window.removeEventListener('scroll', fn, opts);
+    if (app) app.removeEventListener('scroll', fn, opts);
+  };
+}
 // v3.56: con una tastiera collegata al tablet, Cancella in un campo già vuoto (o con il
 // cursore all’inizio) non ha niente da cancellare; Android allora lo passa al sistema,
 // che lo tratta come “Indietro” e chiudeva la finestra aperta. Qui lo trattengo.
@@ -2469,7 +2495,7 @@ function route() {
     a.classList.toggle('on', onIt);
     if (onIt) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
-  window.scrollTo(0, 0);
+  pageScrollTo(0);
   if (back) Nav.restore();
   if (EMBED && typeof window._embedNotify === 'function') setTimeout(window._embedNotify, 0);
   switch (p0) {
@@ -2523,7 +2549,12 @@ function route() {
     case 'versioni': return viewVersions(p1 || '');
     case 'suoni': return viewSounds();
     case 'pausa': return viewPause();
-    case 'split': location.replace('#/notebooks'); setTimeout(() => Split.pick(), 0); return;
+    case 'split': {
+      const prev = Nav.from() && !/^#\/split(?:\/|$)/.test(Nav.from()) ? Nav.from() : '#/notebooks';
+      location.replace(prev);
+      setTimeout(() => Split.pick(), 0);
+      return;
+    }
     case 'incomplete': return viewIncomplete();
     case 'vie': return viewVie(p1, p2);
     case 'ascolta': return viewListen(p1, p2);
@@ -3366,6 +3397,59 @@ function applyMarkToMd(md, r0, kind) {
 }
 function stripMarksInRange(md, r) {
   return md.slice(0, r.start) + stripMarks(md.slice(r.start, r.end)) + md.slice(r.end);
+}
+// v5.24: modifica o converte un singolo marcatore {{k|...}} cliccato in Leggi/Cloze (colore, hl↔ul, o rimozione)
+function findMarkWraps(md) {
+  const wraps = [];
+  let off = 0;
+  for (const line of String(md || '').split('\n')) {
+    const stack = [];
+    for (let i = 0; i < line.length; i++) {
+      if (line[i] === '`') { const k = line.indexOf('`', i + 1); if (k > i) { i = k; continue; } }
+      const mw = /^\{\{(u[cafismygbpovrtlk]?|[cafismygbpovrtlk])\|/.exec(line.slice(i, i + 5));
+      if (mw) { stack.push({ key: mw[1], openStart: off + i, innerStart: off + i + mw[0].length }); i += mw[0].length - 1; continue; }
+      if (line.startsWith('}}', i) && stack.length) {
+        const top = stack.pop();
+        wraps.push({ key: top.key, openStart: top.openStart, innerStart: top.innerStart, innerEnd: off + i, closeEnd: off + i + 2 });
+        i++;
+      }
+    }
+    off += line.length + 1;
+  }
+  return wraps;
+}
+function markPlainText(raw) {
+  return stripMarks(String(raw || ''))
+    .replace(/==([^=\n]*?)(?:::(?:(?!==)[^\n])*)?==/g, '$1')
+    .replace(/\[\[([^\]|\n]*\|)?([^\]\n]*)\]\]/g, '$2')
+    .replace(/\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
+    .replace(/\^\[[^\]\n]*\]/g, '')
+    .replace(/<[^>\n]{1,80}>/g, '')
+    .replace(/(\*\*|__|~~|`|\*|_)/g, '')
+    .replace(/[\s\u00a0]+/g, ' ')
+    .trim();
+}
+function replaceMarkInMd(md, text, occurrence, curKey, nextKey) {
+  const normText = String(text || '').replace(/[\s\u00a0]+/g, ' ').trim();
+  if (!normText || !curKey) return null;
+  const wraps = findMarkWraps(md).filter(w => w.key === curKey);
+  if (!wraps.length) return null;
+  let target = null;
+  const r = findSourceRange(md, normText, occurrence);
+  if (r) {
+    const enclosing = wraps
+      .filter(w => w.openStart <= r.start && r.end <= w.closeEnd)
+      .sort((a, b) => (a.closeEnd - a.openStart) - (b.closeEnd - b.openStart));
+    if (enclosing.length) target = enclosing[0];
+  }
+  if (!target) {
+    const exact = wraps.filter(w => markPlainText(md.slice(w.innerStart, w.innerEnd)) === normText);
+    if (exact.length) target = exact[Math.min(occurrence, exact.length - 1)];
+  }
+  if (!target) return null;
+  const inner = md.slice(target.innerStart, target.innerEnd);
+  if (nextKey === 'none') return md.slice(0, target.openStart) + inner + md.slice(target.closeEnd);
+  return `${md.slice(0, target.openStart)}{{${nextKey}|${inner}}}${md.slice(target.closeEnd)}`;
 }
 function wrapSelectionInTextarea(ta, open, close) {
   const { selectionStart: s, selectionEnd: en, value: v } = ta;
@@ -6225,8 +6309,8 @@ const Nav = {
   },
   // da chiamare all’inizio di route(): dice se è un ritorno su una pagina già vista
   enter() {
-    if (this.cur) this.ys.set(this.cur.k, window.scrollY);
-    if (this.cur && /^#\/sec\//.test(this.cur.hash)) Resume.save(this.cur.hash, window.scrollY);
+    if (this.cur) this.ys.set(this.cur.k, pageScrollY());
+    if (this.cur && /^#\/sec\//.test(this.cur.hash)) Resume.save(this.cur.hash, pageScrollY());
     const st = history.state;
     let back = true;
     if (!st || !st.nbk) {
@@ -6245,8 +6329,8 @@ const Nav = {
     // le pagine si completano in un attimo: riprovo finché c’è abbastanza altezza
     let tries = 0;
     const go = () => {
-      window.scrollTo(0, y);
-      if (Math.abs(window.scrollY - y) > 4 && ++tries < 12) setTimeout(go, 60);
+      pageScrollTo(y);
+      if (Math.abs(pageScrollY() - y) > 4 && ++tries < 12) setTimeout(go, 60);
     };
     requestAnimationFrame(go);
   },
