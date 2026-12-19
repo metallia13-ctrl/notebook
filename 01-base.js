@@ -10,14 +10,14 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '5.24';
+const APP_VERSION = '5.25';
 /* v5.13: ogni file dice la sua versione (la riga in cima a ogni file e, per lo stile e la pagina,
    --nb-css-ver e <meta name="nb-ver">). Qui c’è quella che serve: se su GitHub resta un file
    vecchio, l’app se ne accorge e lo dice, invece di funzionare a metà. */
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.24';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.25';
 const NB_FILE_WANT = {
-  '01-base.js': '5.24', '02-notebook.js': '5.24', '03-flashcard.js': '5.15', '04-pdf.js': '5.24', '05-clinica.js': '5.14',
-  '06-app.js': '5.24', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.15', 'style.css': '5.24', 'index.html': '5.13'
+  '01-base.js': '5.25', '02-notebook.js': '5.25', '03-flashcard.js': '5.15', '04-pdf.js': '5.24', '05-clinica.js': '5.14',
+  '06-app.js': '5.25', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.15', 'style.css': '5.25', 'index.html': '5.13'
 };
 const verNo = v => { const m = String(v || '').match(/(\d+)\.(\d+)/); return m ? +m[1] * 1000 + +m[2] : 0; };
 function fileVersions() {
@@ -3450,6 +3450,159 @@ function replaceMarkInMd(md, text, occurrence, curKey, nextKey) {
   const inner = md.slice(target.innerStart, target.innerEnd);
   if (nextKey === 'none') return md.slice(0, target.openStart) + inner + md.slice(target.closeEnd);
   return `${md.slice(0, target.openStart)}{{${nextKey}|${inner}}}${md.slice(target.closeEnd)}`;
+}
+// v5.25: inserisce {{k|...}} al livello più interno (così KW_RE lo legge sempre), senza duplicarlo
+function isFullMarkWrap(s) {
+  const m = String(s || '').match(/^\{\{(u[cafismygbpovrtlk]?|[cafismygbpovrtlk])\|([\s\S]*)\}\}$/);
+  if (!m) return null;
+  const ws = findMarkWraps(s);
+  return ws.some(w => w.openStart === 0 && w.closeEnd === s.length) ? { key: m[1], inner: m[2] } : null;
+}
+function ensureKwInside(str) {
+  const s = String(str || '');
+  if (!s.trim()) return s;
+  const w = isFullMarkWrap(s);
+  if (w) {
+    if (w.key === 'k') return s;
+    return `{{${w.key}|${ensureKwInside(w.inner)}}}`;
+  }
+  if (/\{\{k\|/.test(s)) return s;
+  if (s.includes('{{') || s.includes('}}')) {
+    // Se ci sono marcatori parziali interni, avvolge solo se non li spezza; altrimenti mette {{k|...}} su ogni testo interno pulito
+    return s.replace(/\{\{(u[cafismygbpovrtlk]?|[cafismygbpovrtlk])\|((?:(?!\{\{|\}\})[^\n])*)\}\}/g, (m, k, t) => (k === 'k' ? m : `{{${k}|{{k|${t}}}}}`));
+  }
+  return `{{k|${s}}}`;
+}
+function stripKwInText(str) {
+  return String(str || '').replace(/\{\{k\|((?:(?!\{\{|\}\})[^\n])*)\}\}/g, '$1');
+}
+// v5.25: applica in un solo colpo evidenziazione/sottolineatura + Cloze e/o Parola chiave (senza selezionare più volte)
+function applyComboToMd(md, r0, kind, { cloze = false, kw = false } = {}) {
+  if (!cloze && !kw) return applyMarkToMd(md, r0, kind);
+  // Selezione su più celle di una tabella: applica cella per cella
+  const lineStart = md.lastIndexOf('\n', r0.start - 1) + 1;
+  if (/^\s*\|/.test(md.slice(lineStart, lineStart + 8)) && md.slice(r0.start, r0.end).indexOf('\n') < 0) {
+    const segs = [];
+    let s0 = r0.start;
+    for (let i = r0.start; i < r0.end; i++) {
+      if (md[i] === '|' && !/\{\{(?:u[cafismygbpovrtlk]?|[cafismygbpovrtlk])$/.test(md.slice(Math.max(0, i - 4), i))) { segs.push([s0, i]); s0 = i + 1; }
+    }
+    if (segs.length) {
+      segs.push([s0, r0.end]);
+      let out = md;
+      for (const [a, b] of segs.reverse()) {
+        let x = a, y = b;
+        while (x < y && /\s/.test(out[x])) x++;
+        while (y > x && /\s/.test(out[y - 1])) y--;
+        if (y > x) out = applyComboToMd(out, { start: x, end: y }, kind, { cloze, kw });
+      }
+      return out;
+    }
+  }
+  // Pulsante Cloze con +Chiave attivo
+  if (kind === 'cloze') {
+    const cz = clozeMatches(md);
+    const host = cz.find(m => m.start <= r0.start && r0.end <= m.end);
+    if (host) return applyMarkToMd(md, r0, 'cloze');
+    const r = expandToBalanced(md, r0);
+    let inner = md.slice(r.start, r.end);
+    cz.filter(m => m.start >= r.start && m.end <= r.end).sort((a, b) => b.start - a.start).forEach(m => {
+      inner = inner.slice(0, m.start - r.start) + splitHint(m.inner)[0] + inner.slice(m.end - r.start);
+    });
+    if (kw) inner = ensureKwInside(inner);
+    return `${md.slice(0, r.start)}==${inner}==${md.slice(r.end)}`;
+  }
+  // Colore (evidenziazione o sottolineatura) con +Cloze e/o +Chiave
+  let r = expandToBalanced(md, r0);
+  // Se subito fuori da r c'è un marcatore {{x|...}}, lo includo così non si duplicano colori
+  const preWrap = md.slice(0, r.start).match(/\{\{(u[cafismygbpovrtlk]?|[cafismygbpovrtlk])\|$/);
+  if (preWrap && md.slice(r.end).startsWith('}}')) {
+    r = { start: r.start - preWrap[0].length, end: r.end + 2 };
+  }
+  const cz = clozeMatches(md);
+  const hostCz = cloze ? cz.find(m => m.start <= r.start && r.end <= m.end) : null;
+  let outerBefore, outerAfter, core, hintSuffix = '', wrapCloze = false;
+  if (hostCz) {
+    const [term, hint] = splitHint(hostCz.inner);
+    outerBefore = md.slice(0, hostCz.start);
+    outerAfter = md.slice(hostCz.end);
+    core = term;
+    hintSuffix = hint ? `::${hint}` : '';
+    wrapCloze = true;
+  } else {
+    outerBefore = md.slice(0, r.start);
+    outerAfter = md.slice(r.end);
+    core = md.slice(r.start, r.end);
+    if (cloze) {
+      const innerCz = clozeMatches(core);
+      innerCz.sort((a, b) => b.start - a.start).forEach(m => {
+        core = core.slice(0, m.start) + splitHint(m.inner)[0] + core.slice(m.end);
+      });
+      wrapCloze = true;
+    }
+  }
+  const wOuter = isFullMarkWrap(core);
+  if (wOuter && wOuter.key !== 'k' && isUlMark(wOuter.key) === isUlMark(kind)) {
+    const inside = kw ? ensureKwInside(wOuter.inner) : wOuter.inner;
+    core = `{{${kind}|${inside}}}`;
+  } else {
+    if (kw) core = ensureKwInside(core);
+    core = `{{${kind}|${core}}}`;
+  }
+  if (wrapCloze) core = `==${core}${hintSuffix}==`;
+  return outerBefore + core + outerAfter;
+}
+// v5.25: dal menu rapido su una parte già evidenziata/sottolineata, attiva o toglie Cloze o 🔑 Chiave
+function toggleMarkAttrInMd(md, text, occurrence, curKey, attr) {
+  const normText = String(text || '').replace(/[\s\u00a0]+/g, ' ').trim();
+  if (!normText || !curKey) return null;
+  const wraps = findMarkWraps(md).filter(w => w.key === curKey);
+  if (!wraps.length) return null;
+  let target = null;
+  const r = findSourceRange(md, normText, occurrence);
+  if (r) {
+    const enclosing = wraps
+      .filter(w => w.openStart <= r.start && r.end <= w.closeEnd)
+      .sort((a, b) => (a.closeEnd - a.openStart) - (b.closeEnd - b.openStart));
+    if (enclosing.length) target = enclosing[0];
+  }
+  if (!target) {
+    const exact = wraps.filter(w => markPlainText(md.slice(w.innerStart, w.innerEnd)) === normText);
+    if (exact.length) target = exact[Math.min(occurrence, exact.length - 1)];
+  }
+  if (!target) return null;
+  if (attr === 'k') {
+    const inner = md.slice(target.innerStart, target.innerEnd);
+    // Controlla se {{k|...}} è subito fuori dal marcatore
+    const preK = md.slice(Math.max(0, target.openStart - 4), target.openStart);
+    if (preK === '{{k|' && md.slice(target.closeEnd, target.closeEnd + 2) === '}}') {
+      return md.slice(0, target.openStart - 4) + md.slice(target.openStart, target.closeEnd) + md.slice(target.closeEnd + 2);
+    }
+    if (/\{\{k\|/.test(inner)) {
+      return md.slice(0, target.innerStart) + stripKwInText(inner) + md.slice(target.innerEnd);
+    }
+    return md.slice(0, target.innerStart) + ensureKwInside(inner) + md.slice(target.innerEnd);
+  }
+  if (attr === 'cloze') {
+    const cz = clozeMatches(md);
+    const outerCz = cz.find(m => m.start <= target.openStart && target.closeEnd <= m.end);
+    if (outerCz) {
+      return md.slice(0, outerCz.start) + splitHint(outerCz.inner)[0] + md.slice(outerCz.end);
+    }
+    const inner = md.slice(target.innerStart, target.innerEnd);
+    const innerCz = clozeMatches(inner);
+    if (innerCz.length === 1 && innerCz[0].start === 0 && innerCz[0].end === inner.length) {
+      return md.slice(0, target.innerStart) + splitHint(innerCz[0].inner)[0] + md.slice(target.innerEnd);
+    }
+    const full = md.slice(target.openStart, target.closeEnd);
+    if (/\n\s*\n/.test(full)) return 'ERR_MULTI_PARA';
+    let cleaned = full;
+    clozeMatches(cleaned).sort((a, b) => b.start - a.start).forEach(m => {
+      cleaned = cleaned.slice(0, m.start) + splitHint(m.inner)[0] + cleaned.slice(m.end);
+    });
+    return `${md.slice(0, target.openStart)}==${cleaned}==${md.slice(target.closeEnd)}`;
+  }
+  return null;
 }
 function wrapSelectionInTextarea(ta, open, close) {
   const { selectionStart: s, selectionEnd: en, value: v } = ta;

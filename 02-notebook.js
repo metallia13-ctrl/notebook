@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.24';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.25';
 /* StudyHub Notebook — 02-notebook.js
    Notebook e sezioni: elenchi, modalità di studio (Cloze, Leggi, Orale, Pagina bianca, Domande, Mappe, Video, Audio, Modifica), importazione, scrittura a mano, etichette.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -7073,6 +7073,10 @@ function readingToolsHtml() {
       <button type="button" class="rt-btn rt-mbtn on" data-rtm="hl" aria-pressed="true" title="Evidenzia con i colori qui accanto">🖍</button>
       <button type="button" class="rt-btn rt-mbtn rt-u" data-rtm="ul" aria-pressed="false" title="Sottolinea con i colori qui accanto">S</button>
     </span>
+    <span class="rt-mode rt-combo" role="group" aria-label="Abbina anche Cloze o Parola chiave ai colori">
+      <button type="button" class="rt-btn rt-cbtn" data-rtc="cz" aria-pressed="false" title="Abbina Cloze: quando tocchi un colore crea anche il Cloze in un solo tocco">＋Cz</button>
+      <button type="button" class="rt-btn rt-cbtn" data-rtc="kw" aria-pressed="false" title="Abbina Parola chiave: quando tocchi un colore (o Cloze) segna anche come 🔑 Parola chiave">＋🔑</button>
+    </span>
     <span class="rt-colors" role="group" aria-label="Colori Stabilo Pastello e classici">
       ${HL_COLORS.map(c => `<button type="button" class="rt-dot hl-${c.key} ul-${c.key}" data-rt-col="${c.key}" data-rt="${c.key}" title="${esc(hlColTip(c, 'Evidenzia'))}" aria-label="${esc(c.name)}"></button>`).join('')}
     </span>
@@ -7696,25 +7700,39 @@ function setupReadingTools(container, sec) {
       await Train.create(sec, pieces.length > 1 ? pieces : [c]);
       return;
     }
+    const isColorKind = /^(?:u[cafismygbpovrtlk]?|[cafismygbpovrtlk])$/.test(kind) && kind !== 'k';
+    const useCz = isColorKind && comboCz;
+    const useKw = (isColorKind || kind === 'cloze') && comboKw;
+    const comboLabel = () => {
+      if (kind === 'cloze') return useKw ? 'Cloze + 🔑 Chiave' : 'Cloze';
+      if (kind === 'k') return '🔑 Parole chiave';
+      if (kind === 'none') return 'Formattazione tolta';
+      const base = isUlMark(kind) ? 'Sottolineato' : 'Evidenziato';
+      const bits = [base];
+      if (useCz) bits.push('Cloze');
+      if (useKw) bits.push('🔑 Chiave');
+      return bits.length > 1 ? bits.join(' + ') : 'Fatto';
+    };
     if (pieces.length > 1 && !['gloss', 'clin', 'move', 'edit', 'card', 'map', 'link'].includes(kind)) {
       // tutte le parti in un colpo, dalla più in fondo, così le posizioni prima non cambiano
       const rs = [];
       let lost = 0;
-      pieces.forEach(pc => { const r = findSourceRange(sec.md, pc.text, pc.occurrence); if (r && !(kind === 'cloze' && /\n\s*\n/.test(sec.md.slice(r.start, r.end)))) rs.push(r); else lost++; });
+      const needOnePara = kind === 'cloze' || useCz;
+      pieces.forEach(pc => { const r = findSourceRange(sec.md, pc.text, pc.occurrence); if (r && !(needOnePara && /\n\s*\n/.test(sec.md.slice(r.start, r.end)))) rs.push(r); else lost++; });
       rs.sort((a, b) => b.start - a.start);
       const keep = rs.filter((r, i) => i === 0 || r.end <= rs[i - 1].start);
       lost += rs.length - keep.length;
       if (!keep.length) { toast('Non riesco a trovare queste parti negli appunti', 'err'); return; }
       const prevMd = sec.md;
       let md = sec.md;
-      keep.forEach(r => { md = applyMarkToMd(md, r, kind); });
+      keep.forEach(r => { md = applyComboToMd(md, r, kind, { cloze: useCz, kw: useKw }); });
       if (md === prevMd) return;
       sec.md = md;
       await saveSection(sec);
       const y = pageScrollY();
       route();
       pageScrollTo(y);
-      toast(`${kind === 'cloze' ? 'Cloze' : kind === 'k' ? '🔑 Parole chiave' : kind === 'none' ? 'Formattazione tolta' : 'Fatto'} su ${keep.length} parti${lost ? ` (${lost} non trovate)` : ''}`, '', {
+      toast(`${comboLabel()} su ${keep.length} parti${lost ? ` (${lost} non trovate)` : ''}`, '', {
         label: 'Annulla',
         fn: async () => {
           if (sec.md !== md) { toast('Non posso annullare: gli appunti sono cambiati nel frattempo', 'err'); return; }
@@ -7792,16 +7810,19 @@ function setupReadingTools(container, sec) {
     }
     const r = findSourceRange(sec.md, c.text, c.occurrence);
     if (!r) { toast('Non riesco a trovare questo testo negli appunti: selezionalo dentro una sola riga o cella', 'err'); return; }
-    if (kind === 'cloze' && /\n\s*\n/.test(sec.md.slice(r.start, r.end))) { toast('Per il cloze seleziona testo di un solo paragrafo', 'err'); return; }
+    if ((kind === 'cloze' || useCz) && /\n\s*\n/.test(sec.md.slice(r.start, r.end))) { toast('Per il cloze seleziona testo di un solo paragrafo', 'err'); return; }
     const prevMd = sec.md;
-    const next = applyMarkToMd(sec.md, r, kind);
+    const next = applyComboToMd(sec.md, r, kind, { cloze: useCz, kw: useKw });
     if (next === prevMd) return;
     sec.md = next;
     await saveSection(sec);
     const y = pageScrollY();
     route();
     pageScrollTo(y);
-    toast(kind === 'cloze' ? 'Cloze aggiornato' : kind === 'k' ? (next.length > prevMd.length ? '🔑 Parola chiave segnata' : 'Parola chiave tolta') : kind === 'none' ? 'Formattazione tolta' : 'Fatto', '', {
+    const msg = kind === 'k'
+      ? (next.length > prevMd.length ? '🔑 Parola chiave segnata' : 'Parola chiave tolta')
+      : (kind === 'cloze' && !useKw ? 'Cloze aggiornato' : comboLabel());
+    toast(msg, '', {
       label: 'Annulla',
       fn: async () => {
         if (sec.md !== next) { toast('Non posso annullare: gli appunti sono cambiati nel frattempo', 'err'); return; }
@@ -7814,33 +7835,62 @@ function setupReadingTools(container, sec) {
     });
   };
   let colorMode = S().rtColorMode === 'ul' ? 'ul' : 'hl';
-  const applyColorMode = mode => {
-    colorMode = mode === 'ul' ? 'ul' : 'hl';
-    S().rtColorMode = colorMode;
-    Settings.save();
+  let comboCz = !!S().rtComboCz;
+  let comboKw = !!S().rtComboKw;
+  const syncColorAndComboUi = () => {
+    const modeLbl = colorMode === 'ul' ? 'Sottolinea' : 'Evidenzia';
+    const extraLbl = [comboCz ? 'Cloze' : '', comboKw ? '🔑 Chiave' : ''].filter(Boolean).join(' + ');
+    const fullLbl = extraLbl ? `${modeLbl} + ${extraLbl}` : modeLbl;
     [bar, menu].forEach(el => {
       $$('[data-rtm]', el).forEach(b => {
         const on = b.dataset.rtm === colorMode;
         b.classList.toggle('on', on);
         b.setAttribute('aria-pressed', String(on));
       });
+      $$('[data-rtc]', el).forEach(b => {
+        const on = b.dataset.rtc === 'cz' ? comboCz : comboKw;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-pressed', String(on));
+      });
       const pal = $('.rt-colors', el);
-      if (pal) pal.classList.toggle('is-ul', colorMode === 'ul');
+      if (pal) {
+        pal.classList.toggle('is-ul', colorMode === 'ul');
+        pal.classList.toggle('has-combo', comboCz || comboKw);
+      }
       $$('[data-rt-col]', el).forEach(b => {
         const k = b.dataset.rtCol;
         const c = HL_COLORS.find(x => x.key === k);
         b.classList.toggle('ul-dot', colorMode === 'ul');
         b.dataset.rt = colorMode === 'ul' ? `u${k}` : k;
-        if (c) b.title = hlColTip(c, colorMode === 'ul' ? 'Sottolinea' : 'Evidenzia');
+        if (c) b.title = hlColTip(c, fullLbl);
       });
+      const czBtn = $('[data-rt="cloze"]', el);
+      if (czBtn) {
+        czBtn.textContent = comboKw ? 'Cloze +🔑' : 'Cloze';
+        czBtn.title = comboKw ? 'Nascondi nel Cloze e segna anche come 🔑 Parola chiave' : 'Nascondi nel Cloze';
+      }
     });
   };
-  applyColorMode(colorMode);
+  const applyColorMode = mode => {
+    colorMode = mode === 'ul' ? 'ul' : 'hl';
+    S().rtColorMode = colorMode;
+    Settings.save();
+    syncColorAndComboUi();
+  };
+  const toggleCombo = which => {
+    if (which === 'cz') { comboCz = !comboCz; S().rtComboCz = comboCz; }
+    else if (which === 'kw') { comboKw = !comboKw; S().rtComboKw = comboKw; }
+    Settings.save();
+    syncColorAndComboUi();
+  };
+  syncColorAndComboUi();
   [bar, menu].forEach(el => {
     el.addEventListener('pointerdown', e => e.preventDefault()); // la selezione resta
     el.addEventListener('click', e => {
       const mb = e.target.closest('[data-rtm]');
       if (mb) { applyColorMode(mb.dataset.rtm); return; }
+      const cb = e.target.closest('[data-rtc]');
+      if (cb) { toggleCombo(cb.dataset.rtc); return; }
       const b = e.target.closest('[data-rt]');
       if (b) act(b.dataset.rt);
     });
@@ -7915,7 +7965,10 @@ function setupReadingTools(container, sec) {
   };
   const renderMarkPop = () => {
     if (!activeMark) return;
-    const { isUl, color } = activeMark;
+    const { isUl, color, el } = activeMark;
+    const inClozeMode = container.classList.contains('cloze-mode');
+    const hasCz = !!(el && (el.closest('mark.cz') || el.querySelector('mark.cz')));
+    const hasKw = !!(el && (el.closest('mark.kw') || el.querySelector('mark.kw')));
     markPop.innerHTML = `
       <div class="mark-pop-head">
         <span class="rt-mode" role="group" aria-label="Tipo">
@@ -7927,7 +7980,12 @@ function setupReadingTools(container, sec) {
       <div class="mark-pop-colors" role="group" aria-label="Colore">
         ${isUl ? `<button type="button" class="rt-dot ul-dot ul-def${color === '' ? ' on' : ''}" data-mp-col="" aria-label="Colore tema" aria-pressed="${color === ''}" title="Sottolinea (colore tema)"></button>` : ''}
         ${HL_COLORS.map(c => `<button type="button" class="rt-dot hl-${c.key} ul-${c.key}${isUl ? ' ul-dot' : ''}${color === c.key ? ' on' : ''}" data-mp-col="${c.key}" aria-label="${esc(c.name)}" aria-pressed="${color === c.key}" title="${esc(hlColTip(c, isUl ? 'Sottolinea' : 'Evidenzia'))}"></button>`).join('')}
-      </div>`;
+      </div>
+      ${!inClozeMode ? `
+      <div class="mark-pop-extras" role="group" aria-label="Abbina Cloze o Parola chiave">
+        <button type="button" class="rt-btn mark-pop-chip${hasCz ? ' on' : ''}" data-mp-attr="cloze" aria-pressed="${hasCz}" title="${hasCz ? 'Togli dal Cloze' : 'Aggiungi anche al Cloze'}">${hasCz ? '✓ Cloze' : '＋ Cloze'}</button>
+        <button type="button" class="rt-btn mark-pop-chip${hasKw ? ' on' : ''}" data-mp-attr="k" aria-pressed="${hasKw}" title="${hasKw ? 'Togli parola chiave' : 'Segna anche come parola chiave'}">${hasKw ? '✓ 🔑 Chiave' : '＋ 🔑 Chiave'}</button>
+      </div>` : ''}`;
     markPop.hidden = false;
     placeMarkPop(activeMark.el);
   };
@@ -7981,11 +8039,39 @@ function setupReadingTools(container, sec) {
     renderMarkPop();
   };
   markPop.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); });
+  const applyMarkAttr = async attr => {
+    if (!activeMark || !activeMark.el?.isConnected) { closeMarkPop(); return; }
+    const cur = activeMark;
+    const prevMd = sec.md;
+    const nextMd = toggleMarkAttrInMd(prevMd, cur.text, cur.occurrence, cur.key, attr);
+    if (nextMd === 'ERR_MULTI_PARA') { toast('Per il cloze serve testo dentro un solo paragrafo', 'err'); return; }
+    if (!nextMd || nextMd === prevMd) { closeMarkPop(); toast('Non riesco a modificare questo tratto direttamente', 'err'); return; }
+    closeMarkPop();
+    sec.md = nextMd;
+    await saveSection(sec);
+    const y = pageScrollY();
+    route();
+    pageScrollTo(y);
+    const added = nextMd.length > prevMd.length;
+    toast(attr === 'cloze' ? (added ? 'Cloze aggiunto' : 'Cloze tolto') : (added ? '🔑 Parola chiave aggiunta' : 'Parola chiave tolta'), '', {
+      label: 'Annulla',
+      fn: async () => {
+        if (sec.md !== nextMd) { toast('Non posso annullare: gli appunti sono cambiati nel frattempo', 'err'); return; }
+        sec.md = prevMd;
+        await saveSection(sec);
+        const yy = pageScrollY();
+        route();
+        pageScrollTo(yy);
+      }
+    });
+  };
   markPop.addEventListener('click', e => {
     e.stopPropagation();
     if (!activeMark) return;
     const del = e.target.closest('[data-mp="none"]');
     if (del) { applyMarkEdit('none'); return; }
+    const ab = e.target.closest('[data-mp-attr]');
+    if (ab) { applyMarkAttr(ab.dataset.mpAttr); return; }
     const mb = e.target.closest('[data-mp-mode]');
     if (mb) {
       const toUl = mb.dataset.mpMode === 'ul';
@@ -8003,7 +8089,8 @@ function setupReadingTools(container, sec) {
   });
   const onMarkClick = e => {
     if (burst || container.classList.contains('inking')) return;
-    if (e.target.closest('a, button, input, textarea, select, img, .pnote, .gl, mark.cz, .cz-io')) return;
+    if (e.target.closest('a, button, input, textarea, select, img, .pnote, .gl, .cz-io, .pk-mask:not(.open)')) return;
+    if (container.classList.contains('cloze-mode') && e.target.closest('mark.cz')) return;
     const sel = document.getSelection();
     if (sel && !sel.isCollapsed && sel.toString().trim()) return;
     const mkEl = e.target.closest('mark.hl, u.ul');

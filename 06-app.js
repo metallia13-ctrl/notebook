@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.24';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.25';
 /* StudyHub Notebook — 06-app.js
    L’app intorno: impostazioni, StudyHub, link, guida, aiuto e tutorial, pagina Altro, Affianca, blocco note, Riprendi, protezione dei dati, avvio.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -1819,6 +1819,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.25", title: "Cloze + Evidenzia/Sottolinea + Parola chiave in un solo tocco", html: `      <ul>
+        <li><strong>Abbinamento rapido nella barra di selezione (Leggi e Cloze)</strong>: accanto a <strong>🖍 / S</strong> trovi i due interruttori <strong>＋Cz</strong> e <strong>＋🔑</strong>. Attivandoli, ogni volta che selezioni del testo e tocchi un colore applichi in un colpo solo <em>Evidenziazione o Sottolineatura + Cloze</em> (e se vuoi anche <em>🔑 Parola chiave</em>), senza dover riselezionare tre volte. Funziona anche sulla selezione multipla e col tasto destro.</li>
+        <li><strong>Cloze + 🔑 Chiave</strong>: se attivi solo <strong>＋🔑</strong> e tocchi <em>Cloze</em>, il termine diventa sia Cloze sia Parola chiave.</li>
+        <li><strong>Anche sulle parti già colorate</strong>: in <em>Leggi</em>, cliccando su un testo già evidenziato o sottolineato (anche se è già un Cloze), dal menu rapido puoi ora aggiungere o togliere al volo <strong>Cloze</strong> e <strong>🔑 Chiave</strong> oltre a cambiare colore o passare da evidenziatura a sottolineatura.</li>
+      </ul>` },
   { v: "5.24", title: "Affianca sistemato (niente ritorno alla home, scroll indipendente) e modifica al tocco su evidenziazioni e sottolineature", html: `      <ul>
         <li><strong>Clic su evidenziazioni e sottolineature nelle sezioni</strong>: toccando qualsiasi tratto evidenziato o sottolineato in <em>Leggi</em> o <em>Cloze</em> si riapre il menu rapido per cambiare colore (Stabilo Pastello e classici), trasformare un’evidenziazione in sottolineatura e viceversa con un tocco, oppure toglierla.</li>
         <li><strong>PDF</strong>: migliorata l’apertura della scheda al tocco sulle sottolineature e sulle evidenziazioni anche con gli strumenti <em>Evidenzia</em> / <em>Sottolinea</em> attivi.</li>
