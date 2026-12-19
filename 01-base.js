@@ -10,14 +10,14 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '5.26';
+const APP_VERSION = '5.27';
 /* v5.13: ogni file dice la sua versione (la riga in cima a ogni file e, per lo stile e la pagina,
    --nb-css-ver e <meta name="nb-ver">). Qui c’è quella che serve: se su GitHub resta un file
    vecchio, l’app se ne accorge e lo dice, invece di funzionare a metà. */
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.26';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.27';
 const NB_FILE_WANT = {
-  '01-base.js': '5.26', '02-notebook.js': '5.26', '03-flashcard.js': '5.26', '04-pdf.js': '5.24', '05-clinica.js': '5.14',
-  '06-app.js': '5.26', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.15', 'style.css': '5.26', 'index.html': '5.13'
+  '01-base.js': '5.27', '02-notebook.js': '5.27', '03-flashcard.js': '5.26', '04-pdf.js': '5.24', '05-clinica.js': '5.14',
+  '06-app.js': '5.27', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.15', 'style.css': '5.27', 'index.html': '5.13'
 };
 const verNo = v => { const m = String(v || '').match(/(\d+)\.(\d+)/); return m ? +m[1] * 1000 + +m[2] : 0; };
 function fileVersions() {
@@ -1232,6 +1232,7 @@ async function saveSection(sec) {
   await DB.put('sections', sec);
   const i = state.sections.findIndex(s => s.id === sec.id);
   if (i < 0) state.sections.push(sec); else state.sections[i] = sec;
+  if (typeof RecentSecs !== 'undefined') RecentSecs.edit(sec.id, sec.updated);
   updateBadge();
   scheduleSync();
 }
@@ -2517,11 +2518,207 @@ function defaultMode(s) {
   return 'blank';
 }
 
-function sectionRow(s, { showNb = false, review = false } = {}) {
+/* =====================================================================
+   v5.27: Cronologia delle sezioni recenti e riconoscimento immediato dei doppioni
+   Registra ogni apertura e modifica di una sezione (anche in Affianca e tra
+   dispositivi tramite Drive) e mostra data/ora chiara su elenchi e doppioni.
+   ===================================================================== */
+function fmtRelTime(ts, now = Date.now()) {
+  const t = +ts || 0;
+  if (!t) return '';
+  const diff = Math.max(0, now - t);
+  const min = Math.floor(diff / 60000);
+  if (min < 1) return 'adesso';
+  if (min < 60) return `${min} min fa`;
+  const d = new Date(t);
+  const hhmm = d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+  const ds = localDateStr(d);
+  const td = localDateStr(new Date(now));
+  if (ds === td) {
+    const h = Math.floor(min / 60);
+    return h <= 3 ? `${h} ${h === 1 ? 'ora' : 'ore'} fa` : `oggi ${hhmm}`;
+  }
+  if (ds === addDays(td, -1)) return `ieri ${hhmm}`;
+  const sameYear = d.getFullYear() === new Date(now).getFullYear();
+  const datePart = d.toLocaleDateString('it-IT', sameYear ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' });
+  return `${datePart} · ${hhmm}`;
+}
+function secWordCount(md) {
+  const s = stripMarks(stripCloze(String(md || ''))).replace(/!\[[^\]]*\]\([^)]*\)/g, ' ');
+  return (s.match(/[A-Za-zÀ-ÿ0-9]+/g) || []).length;
+}
+function secMarkCount(md) {
+  let n = 0;
+  for (const m of String(md || '').matchAll(/\{\{(u[cafismygbpovrtlk]?|[cafismygbpovrtlk])\|/g)) {
+    if (m[1] !== 'k') n++;
+  }
+  return n;
+}
+const normSecTitle = t => foldAccents(String(t || '')).toLowerCase().replace(/\s+/g, ' ').trim();
+function dupTitlePeers(sec) {
+  if (!sec) return [];
+  const nt = normSecTitle(sec.title);
+  if (!nt) return [];
+  return liveSecs()
+    .filter(x => x.id !== sec.id && normSecTitle(x.title) === nt)
+    .sort((a, b) => (b.notebookId === sec.notebookId) - (a.notebookId === sec.notebookId) || (b.updated || 0) - (a.updated || 0));
+}
+
+const RecentSecs = {
+  KEY: 'nb-recent-secs',
+  MAX: 50,
+  syncT: 0,
+  dirty: false,
+  rec() { return state.links.find(l => l.id === '_recent' || l.kind === 'recent') || null; },
+  getLocal() {
+    try {
+      const a = JSON.parse(localStorage.getItem(this.KEY) || '[]');
+      return Array.isArray(a) ? a.filter(x => x && x.id) : [];
+    } catch { return []; }
+  },
+  saveLocal(list) {
+    try { localStorage.setItem(this.KEY, JSON.stringify(list.slice(0, this.MAX))); } catch { /* spazio pieno */ }
+  },
+  mergeLists(a, b) {
+    const map = new Map();
+    const put = x => {
+      if (!x || !x.id) return;
+      const cur = map.get(x.id);
+      if (!cur) {
+        map.set(x.id, { id: x.id, mode: x.mode || '', openedAt: +x.openedAt || 0, editedAt: +x.editedAt || 0 });
+      } else {
+        const op = Math.max(cur.openedAt, +x.openedAt || 0);
+        const ed = Math.max(cur.editedAt, +x.editedAt || 0);
+        const mode = (+x.openedAt || 0) >= cur.openedAt && x.mode ? x.mode : cur.mode;
+        map.set(x.id, { id: x.id, mode, openedAt: op, editedAt: ed });
+      }
+    };
+    (a || []).forEach(put);
+    (b || []).forEach(put);
+    return [...map.values()]
+      .sort((x, y) => Math.max(y.openedAt, y.editedAt) - Math.max(x.openedAt, x.editedAt))
+      .slice(0, this.MAX);
+  },
+  record(secId, { mode = '', openedAt = 0, editedAt = 0 } = {}) {
+    if (!secId) return;
+    const list = this.getLocal();
+    const cur = list.find(x => x.id === secId);
+    const next = cur
+      ? {
+          id: secId,
+          mode: mode || cur.mode || '',
+          openedAt: Math.max(cur.openedAt || 0, openedAt || 0),
+          editedAt: Math.max(cur.editedAt || 0, editedAt || 0)
+        }
+      : { id: secId, mode: mode || '', openedAt: openedAt || 0, editedAt: editedAt || 0 };
+    const merged = [next, ...list.filter(x => x.id !== secId)].slice(0, this.MAX);
+    this.saveLocal(merged);
+    if (!EMBED) this.scheduleSync(4000);
+  },
+  visit(secId, mode = '') {
+    this.record(secId, { mode, openedAt: Date.now() });
+  },
+  edit(secId, ts = Date.now()) {
+    this.record(secId, { editedAt: ts });
+  },
+  clearLocal() {
+    this.saveLocal([]);
+    if (!EMBED) this.scheduleSync(1500);
+  },
+  scheduleSync(delay = 4000) {
+    this.dirty = true;
+    clearTimeout(this.syncT);
+    this.syncT = setTimeout(() => this.flushSync(false), delay);
+  },
+  async flushSync(force = false) {
+    clearTimeout(this.syncT);
+    this.syncT = 0;
+    if (EMBED || (!force && !this.dirty)) return;
+    this.dirty = false;
+    const local = this.getLocal();
+    const existing = this.rec();
+    const merged = this.mergeLists(local, existing?.items || []).filter(x => secById(x.id));
+    this.saveLocal(merged);
+    const rec = existing || { id: '_recent', kind: 'recent', notebookId: '_recent', created: Date.now() };
+    rec.items = merged.slice(0, 35);
+    await saveLink(rec);
+  },
+  syncFromState() {
+    const existing = this.rec();
+    if (!existing || !Array.isArray(existing.items)) return;
+    const merged = this.mergeLists(this.getLocal(), existing.items);
+    this.saveLocal(merged);
+  },
+  // Restituisce l'elenco unificato di sezioni recenti (combinando aperture/modifiche registrate + sec.updated)
+  entries({ nbId = '', folderIds = null, onlyEdited = false, onlyDups = false, limit = 60 } = {}) {
+    const log = this.mergeLists(this.getLocal(), this.rec()?.items || []);
+    const byId = new Map(log.map(x => [x.id, x]));
+    const pool = liveSecs().filter(s => {
+      if (nbId && s.notebookId !== nbId) return false;
+      if (folderIds && !folderIds.has(s.groupId)) return false;
+      return true;
+    });
+    // Mappa titoli duplicati in O(n)
+    const titleCounts = new Map();
+    liveSecs().forEach(s => {
+      const nt = normSecTitle(s.title);
+      if (nt) titleCounts.set(nt, (titleCounts.get(nt) || 0) + 1);
+    });
+    const out = [];
+    for (const s of pool) {
+      const rec = byId.get(s.id);
+      const openedAt = rec ? rec.openedAt : 0;
+      const editedAt = Math.max(rec ? rec.editedAt : 0, +s.updated || 0);
+      const lastAt = onlyEdited ? editedAt : Math.max(openedAt, editedAt);
+      const nt = normSecTitle(s.title);
+      const dupCount = nt ? (titleCounts.get(nt) || 1) : 1;
+      if (onlyDups && dupCount < 2) continue;
+      if (!lastAt) continue;
+      out.push({
+        sec: s,
+        mode: (rec && rec.mode) || '',
+        openedAt,
+        editedAt,
+        lastAt,
+        dupCount
+      });
+    }
+    out.sort((a, b) => b.lastAt - a.lastAt || (b.editedAt - a.editedAt));
+    return limit > 0 ? out.slice(0, limit) : out;
+  },
+  lastTs(sec) {
+    const log = this.getLocal();
+    const rec = log.find(x => x.id === sec.id);
+    return Math.max(rec ? Math.max(rec.openedAt || 0, rec.editedAt || 0) : 0, +sec.updated || 0);
+  },
+  init() {
+    this.syncFromState();
+    const firstLink = $('.nav a[data-nav="notebooks"]');
+    if (firstLink && !$('#navRecent')) {
+      firstLink.insertAdjacentHTML('afterend', `<a href="#/recenti" id="navRecent" data-nav="recenti" class="nav-extra" title="Cronologia delle sezioni più recenti (aperte e modificate)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
+        <span>Recenti</span></a>`);
+      if (typeof NavVis !== 'undefined') NavVis.apply();
+    }
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') this.flushSync(true); });
+    window.addEventListener('pagehide', () => this.flushSync(true));
+  }
+};
+
+function sectionRow(s, { showNb = false, review = false, showUpdated = false } = {}) {
   const bits = [];
   if (showNb) {
     const gp = groupPathText(s);
     bits.push(esc(nbById(s.notebookId)?.name || '') + (gp ? ` › ${esc(gp)}` : ''));
+  }
+  const peers = dupTitlePeers(s);
+  const isDup = peers.length > 0;
+  const isNewestDup = isDup && peers.every(p => (+s.updated || 0) >= (+p.updated || 0));
+  if (showUpdated || isDup) {
+    const rel = fmtRelTime(s.updated || s.created);
+    if (rel) bits.push(`mod. ${rel}`);
+    const wc = secWordCount(s.md);
+    if (wc) bits.push(`${wc} parole`);
   }
   const cz = clozeOf(s);
   const q = (s.questions || []).length;
@@ -2536,12 +2733,15 @@ function sectionRow(s, { showNb = false, review = false } = {}) {
     if (stN) bits.push(`📖 ${stN} da studiare`);
   }
   const href = review ? `#/sec/${s.id}/${defaultMode(s)}` : `#/sec/${s.id}/${openMode(s)}`;
+  const dupTags = isDup
+    ? `<span class="dup-dot-tag" title="Ci sono ${peers.length + 1} sezioni con questo titolo">${peers.length + 1} copie</span>${isNewestDup ? '<span class="rec-newest-tag" title="La copia modificata più di recente">★ più recente</span>' : ''}`
+    : '';
   return `
     <li data-id="${s.id}">
       <a class="row" href="${href}" ${review ? 'data-review="1"' : ''}>
         <span class="row-main">
-          <span class="row-title">${esc(s.title)}</span>
-          <span class="row-sub">${bits.filter(Boolean).join(', ') || 'Solo lettura'}</span>
+          <span class="row-title">${esc(s.title)}${dupTags}</span>
+          <span class="row-sub">${bits.filter(Boolean).join(' · ') || 'Solo lettura'}</span>
           ${tagChips(tagsOf(s), { link: false })}
         </span>
         ${statusPill(s)}
@@ -2569,7 +2769,7 @@ async function createNotebookFlow() {
 /* ---------------------------------------------------------------------
    Router
    --------------------------------------------------------------------- */
-const MORE_KEYS = ['misto', 'scioltezza', 'suoni', 'pausa', 'doppioni', 'versioni', 'search', 'more', 'settings', 'links', 'guide', 'calendar', 'clinic', 'glossary', 'cases', 'incomplete', 'lab', 'semei', 'examq', 'micro', 'atlas', 'anat', 'pharma', 'diary', 'scores', 'viva', 'papers', 'graph', 'formato', 'ask', 'inbox', 'raccolta', 'pad', 'quiz'];
+const MORE_KEYS = ['recenti', 'misto', 'scioltezza', 'suoni', 'pausa', 'doppioni', 'versioni', 'search', 'more', 'settings', 'links', 'guide', 'calendar', 'clinic', 'glossary', 'cases', 'incomplete', 'lab', 'semei', 'examq', 'micro', 'atlas', 'anat', 'pharma', 'diary', 'scores', 'viva', 'papers', 'graph', 'formato', 'ask', 'inbox', 'raccolta', 'pad', 'quiz'];
 function route() {
   cleanups.forEach(fn => { try { fn(); } catch { /* ignora */ } });
   cleanups = [];
@@ -2664,6 +2864,7 @@ function route() {
     case 'scioltezza': return viewFluency();
     case 'allena': return viewTrain(p1, p2, p3);
     case 'misto': return viewInterleave(p1);
+    case 'recenti': return viewRecentSections(p1);
     default: return viewNotebooks();
   }
 }
@@ -3159,6 +3360,18 @@ async function applyRemote(records, m = Sync.meta(), merged = []) {
         baseDels.push(bkey);
         changed++;
       }
+      continue;
+    }
+    // v5.27: cronologia sezioni recenti: unisce le due liste tenendo il timestamp più recente per ogni sezione
+    if (r.store === 'links' && (r.id === '_recent' || r.data?.kind === 'recent') && local) {
+      const remote = normalizeRecord('links', r.data);
+      const mergedItems = RecentSecs.mergeLists(local.items || [], remote.items || []).slice(0, 35);
+      local.items = mergedItems;
+      local.updated = Math.max(local.updated || 0, r.updated || 0);
+      local._sv = r.updated;
+      puts.links.push(local);
+      baseDels.push(bkey);
+      changed++;
       continue;
     }
     const canMerge = MERGE_STORES.includes(r.store);
@@ -5160,6 +5373,7 @@ function searchResultsHtml(q, filter = 'all', nbId = '') {
    ===================================================================== */
 
 const ICONS = {
+  recenti: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>',
   misto: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>',
   scioltezza: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></svg>',
   suoni: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></svg>',
@@ -6625,7 +6839,7 @@ const Nav = {
     const p = String(h || '').replace(/^#\/?/, '').split('/');
     if (p[0] === 'sec') { const s = secById(p[1]); return s ? `Torna a “${s.title}”` : 'Indietro'; }
     if (p[0] === 'nb') { const n = nbById(p[1]); const g = n && p[2] ? groupsOf(n).find(x => x.id === p[2]) : null; return g ? `Torna a ${g.name}` : n ? `Torna a ${n.name}` : 'Indietro'; }
-    const names = { misto: 'Sessione mista', ascolta: 'Ascolto a occhi chiusi', vie: 'Vie nervose', presenta: 'Presentazione', scaletta: 'Scaletta', quiz: 'Allenamento', pad: 'Blocco note', scores: 'Score clinici', viva: 'Interrogazione', papers: 'Articoli', raccolta: 'Raccolta', micro: 'Microbiologia', pharma: 'Farmacologia', anat: 'Atlante di anatomia', atlas: 'Atlante diagnostico', diary: 'Diario di tirocinio', examq: 'Domande d’esame', semei: 'Semeiotica', lab: 'Medicina di laboratorio', cases: 'Casi clinici', incomplete: 'Da completare', review: 'Ripasso', search: 'Cerca', calendar: 'Calendario', clinic: 'Note cliniche', glossary: 'Glossario', cards: 'Flashcard', pdfs: 'PDF', pdf: 'PDF', notebooks: 'Notebook', tag: p[1] ? `#${p[1]}` : 'Tag', exam: 'Simulazione' };
+    const names = { recenti: 'Sezioni recenti', misto: 'Sessione mista', ascolta: 'Ascolto a occhi chiusi', vie: 'Vie nervose', presenta: 'Presentazione', scaletta: 'Scaletta', quiz: 'Allenamento', pad: 'Blocco note', scores: 'Score clinici', viva: 'Interrogazione', papers: 'Articoli', raccolta: 'Raccolta', micro: 'Microbiologia', pharma: 'Farmacologia', anat: 'Atlante di anatomia', atlas: 'Atlante diagnostico', diary: 'Diario di tirocinio', examq: 'Domande d’esame', semei: 'Semeiotica', lab: 'Medicina di laboratorio', cases: 'Casi clinici', incomplete: 'Da completare', review: 'Ripasso', search: 'Cerca', calendar: 'Calendario', clinic: 'Note cliniche', glossary: 'Glossario', cards: 'Flashcard', pdfs: 'PDF', pdf: 'PDF', notebooks: 'Notebook', tag: p[1] ? `#${p[1]}` : 'Tag', exam: 'Simulazione' };
     return names[p[0]] ? `Torna a ${names[p[0]]}` : 'Indietro';
   },
   init() {

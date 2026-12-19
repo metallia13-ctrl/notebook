@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.26';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.27';
 /* StudyHub Notebook — 06-app.js
    L’app intorno: impostazioni, StudyHub, link, guida, aiuto e tutorial, pagina Altro, Affianca, blocco note, Riprendi, protezione dei dati, avvio.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -1277,6 +1277,7 @@ function takeSharedText() {
 /* ---------- Pagina "Altro" ---------- */
 const MORE_ITEMS = [
   ['resume', 'Riprendi', 'Torna all’ultima sezione che stavi studiando, nella stessa scheda e allo stesso punto'],
+  ['recenti', 'Cronologia sezioni', 'Le sezioni aperte e modificate più di recente, con orario, cartella e riconoscimento doppioni'],
   ['misto', 'Sessione mista (Interleaving)', 'Mescola Cloze, Flashcard e Parole chiave di argomenti diversi per allenare la discriminazione'],
   ['quiz', 'Allenamento', 'Tutti i quiz, Occludi, Etichette, Cloze, Mappe e simulazioni in un unico posto'],
   ['scioltezza', 'Scioltezza all’orale', 'Rispondi a voce: partenza, pause lunghe, intercalari e velocità, con il riascolto e i progressi'],
@@ -1418,7 +1419,7 @@ function initEmbed() {
       return { kind: g ? n.name : 'Notebook', title: g ? g.name : (n ? n.name : 'Notebook') };
     }
     const labels = {
-      notebooks: 'Notebook', misto: 'Sessione mista', quiz: 'Allenamento', vie: 'Vie nervose', cards: 'Flashcard', deck: 'Flashcard', study: 'Studio flashcard', card: 'Flashcard',
+      notebooks: 'Notebook', recenti: 'Sezioni recenti', misto: 'Sessione mista', quiz: 'Allenamento', vie: 'Vie nervose', cards: 'Flashcard', deck: 'Flashcard', study: 'Studio flashcard', card: 'Flashcard',
       review: 'Ripasso', pdfs: 'Libreria PDF', anat: 'Atlante di anatomia', atlas: 'Atlante diagnostico',
       clinic: 'Note cliniche', examq: 'Domande d’esame', cases: 'Casi clinici', lab: 'Laboratorio',
       semei: 'Semeiotica', pharma: 'Farmacologia', micro: 'Microbiologia', diary: 'Diario di tirocinio',
@@ -1605,6 +1606,7 @@ async function init() {
     if (e.detail?.store === 'links') {
       NavPins.syncFromState();
       Resume.syncFromState();
+      if (typeof RecentSecs !== 'undefined') RecentSecs.syncFromState();
     }
     // Se modifichi o evidenzi una sezione dentro Affianca mentre è aperta anche qui, aggiorna al volo
     if (e.detail?.store === 'sections' && !isTyping() && !document.activeElement?.isContentEditable && !$('#modalRoot').children.length) {
@@ -1633,6 +1635,7 @@ async function init() {
   FullScreen.init();
   setupFileLaunch();
   Resume.init();
+  RecentSecs.init();
   Pad.init();
   Split.init();
   CardReminder.init();
@@ -1853,6 +1856,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.27", title: "Cronologia delle sezioni recenti e riconoscimento immediato dei doppioni", html: `      <ul>
+        <li><strong>🕘 Cronologia sezioni (<code>#/recenti</code>)</strong>: raggiungibile dal menu laterale, dalla Home (<em>Ultime sezioni</em>), da ogni notebook e da <em>Altro</em>. Mostra le sezioni aperte e modificate di recente raggruppate per <em>Oggi / Ieri / Ultimi 7 giorni</em>, con filtri <em>Tutte recenti</em>, <em>Solo modificate</em> e <em>⚠ Solo doppioni</em>, e si sincronizza tra dispositivi con Drive.</li>
+        <li><strong>Ordina per più recenti dentro notebook e cartelle</strong>: interruttore rapido <em>Ordine / 🕘 Più recenti</em> sopra ogni elenco di sezioni, più un riquadro richiudibile con le ultime sezioni della materia anche se sparse in sottocartelle diverse.</li>
+        <li><strong>Riconoscimento immediato dei doppioni</strong>: negli elenchi, dentro la sezione aperta e in <em>Trova doppioni</em> vedi subito orario di ultima modifica, numero di parole/evidenziazioni, il badge <strong>★ più recente</strong> sulla copia su cui stavi lavorando e i tasti rapidi <strong>⇆ Confronta</strong> e <strong>🔀 Unisci</strong>.</li>
+      </ul>` },
   { v: "5.26", title: "Algoritmo FSRS, Sessione mista (interleaving), Annulla multi-step in Leggi, Modalità essenziale e gestione RAM immagini", html: `      <ul>
         <li><strong>Algoritmo FSRS (Free Spaced Repetition Scheduler)</strong>: attivo per sezioni e flashcard (configurabile in <em>Impostazioni → Studio</em> insieme alla ritenzione obiettivo 85–95%, con possibilità di tornare a SM-2 in qualsiasi momento). Migra in automatico gli intervalli già esistenti ed evita l’“ease hell”.</li>
         <li><strong>🔀 Sessione mista (Interleaving)</strong>: dal <em>Ripasso</em> (o da <em>Altro</em>) mescola Cloze, Flashcard e 🔑 Parole chiave di argomenti diversi, con l’opzione per nascondere materia e argomento finché non rispondi e allenare la discriminazione.</li>
@@ -3332,6 +3340,7 @@ const Split = {
       // la sezione nuova si apre nel pannello: da scrivere, o con le mappe se eri su Mappa
       bindNewSecForm(sh.el, s => { const it = { kind: tab === 'map' ? 'map' : 'edit', id: s.id }; sh.close(it); this.show(it); });
       const appTools = [
+        ['#/recenti', '🕘 Cronologia sezioni', 'Ultime sezioni aperte e modificate, con riconoscimento doppioni'],
         ['#/misto', '🔀 Sessione mista (Interleaving)', 'Mescola Cloze, Flashcard e Parole chiave di argomenti diversi'],
         ['#/quiz', '🎯 Allenamento (Quiz & Occludi)', 'Tutti i quiz, Etichette, Occludi, Cloze e simulazioni'],
         ['#/cards', 'Flashcard', 'Mazzi e studio Anki (anche solo occlusioni)'],
@@ -3506,8 +3515,15 @@ const CmdPalette = {
     if (!q) {
       const r = Resume.target();
       if (r) out.push({ kind: 'Riprendi', title: r.sec.title, sub: nbById(r.sec.notebookId)?.name || '', fn: () => Resume.go() });
-      [...liveSecs()].sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 6).forEach(s => {
-        out.push({ kind: 'Recente', title: s.title, sub: [nbById(s.notebookId)?.name, groupPathText(s)].filter(Boolean).join(' › '), href: `#/sec/${s.id}/${openMode(s)}` });
+      RecentSecs.entries({ limit: 7 }).forEach(it => {
+        const s = it.sec;
+        const when = it.editedAt && it.editedAt >= it.openedAt ? `mod. ${fmtRelTime(it.editedAt)}` : `aperta ${fmtRelTime(it.lastAt)}`;
+        out.push({
+          kind: it.dupCount > 1 ? `Recente (${it.dupCount} copie)` : 'Recente',
+          title: s.title,
+          sub: [nbById(s.notebookId)?.name, groupPathText(s), when].filter(Boolean).join(' · '),
+          href: `#/sec/${s.id}/${it.mode || openMode(s)}`
+        });
       });
       ['quiz', 'pad', 'split', 'examq', 'clinic', 'lab', 'viva'].forEach(k => {
         const t = navTools.find(x => x[0] === k);
@@ -3720,11 +3736,11 @@ const NavPins = {
 /* ---------- v4.14: Voci attivabili/disattivabili e Tema rapido nella barra laterale ---------- */
 const NavVis = {
   GROUPS: [
-    ['Strumenti', [['search', 'Cerca fonti'], ['quiz', 'Allenamento'], ['studyhub', 'StudyHub'], ['pad', 'Blocco note'], ['split', 'Affianca'], ['doppioni', 'Trova doppioni'], ['suoni', 'Suoni'], ['pausa', 'Pausa'], ['calendar', 'Calendario']]],
+    ['Strumenti', [['recenti', 'Recenti'], ['search', 'Cerca fonti'], ['quiz', 'Allenamento'], ['studyhub', 'StudyHub'], ['pad', 'Blocco note'], ['split', 'Affianca'], ['doppioni', 'Trova doppioni'], ['suoni', 'Suoni'], ['pausa', 'Pausa'], ['calendar', 'Calendario']]],
     ['Clinica', [['clinic', 'Note cliniche'], ['examq', 'Domande d’esame'], ['cases', 'Casi clinici'], ['lab', 'Laboratorio'], ['semei', 'Semeiotica'], ['papers', 'Articoli'], ['raccolta', 'Raccolta'], ['viva', 'Interrogazione'], ['scores', 'Score clinici'], ['micro', 'Microbiologia'], ['pharma', 'Farmacologia'], ['anat', 'Atlante di anatomia'], ['atlas', 'Atlante diagnostico'], ['diary', 'Diario di tirocinio']]],
     ['Altro', [['glossary', 'Glossario'], ['incomplete', 'Da completare'], ['links', 'Link utili'], ['guide', 'Guida']]]
   ],
-  ESSENTIAL: new Set(['search', 'quiz', 'studyhub', 'pad', 'split', 'calendar', 'examq', 'viva', 'incomplete']),
+  ESSENTIAL: new Set(['recenti', 'search', 'quiz', 'studyhub', 'pad', 'split', 'calendar', 'examq', 'viva', 'incomplete']),
   hiddenSet() { return new Set(Array.isArray(S().navHidden) ? S().navHidden : []); },
   setHidden(key, hide) {
     const set = this.hiddenSet();

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="nb-ver" content="5.13">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Notebook – Test automatici (v5.26)</title>
+  <title>Notebook – Test automatici (v5.27)</title>
   <style>
     :root { font-family: system-ui, -apple-system, sans-serif; color-scheme: dark light; }
     body { max-width: 900px; margin: 24px auto; padding: 0 16px 60px; line-height: 1.5; background: #0f172a; color: #e2e8f0; }
@@ -172,6 +172,42 @@
       ReadHist.push('__test__', 'v2'); // duplicato ignorato
       eq(ReadHist.counts('__test__').u, 2);
       ReadHist.map.delete('__test__');
+    });
+
+    suite('5. Cronologia sezioni recenti e riconoscimento doppioni (v5.27)');
+    test('fmtRelTime formatta correttamente secondi, minuti e ieri', () => {
+      const now = new Date(2026, 11, 19, 16, 40, 0).getTime();
+      eq(fmtRelTime(now - 15000, now), 'adesso');
+      eq(fmtRelTime(now - 5 * 60000, now), '5 min fa');
+      eq(fmtRelTime(now - 2 * 3600000, now), '2 ore fa');
+      assert(fmtRelTime(now - 26 * 3600000, now).startsWith('ieri '), 'Ieri deve iniziare con "ieri "');
+    });
+    test('secMarkCount conta evidenziazioni e sottolineature escludendo parole chiave', () => {
+      eq(secMarkCount('{{c|alfa}} {{ur|beta}} {{k|gamma}} =={{m|{{k|delta}}}}=='), 3);
+    });
+    test('RecentSecs.mergeLists unisce cronologia locale e remota mantenendo i timestamp più recenti', () => {
+      const merged = RecentSecs.mergeLists(
+        [{ id: 'a', mode: 'read', openedAt: 1000, editedAt: 500 }, { id: 'b', mode: 'cloze', openedAt: 2000, editedAt: 0 }],
+        [{ id: 'a', mode: 'edit', openedAt: 3000, editedAt: 2500 }, { id: 'c', mode: 'read', openedAt: 1500, editedAt: 0 }]
+      );
+      eq(merged.length, 3);
+      eq(merged[0].id, 'a');
+      eq(merged[0].mode, 'edit');
+      eq(merged[0].openedAt, 3000);
+      eq(merged[0].editedAt, 2500);
+      eq(merged[1].id, 'b');
+    });
+    test('dupTitlePeers riconosce doppioni ignorando maiuscole, accenti e spazi doppi', () => {
+      const prevSecs = state.sections;
+      state.sections = [
+        { id: 's1', notebookId: 'n1', title: 'Nervo  Vago', md: 'abc', updated: 1000 },
+        { id: 's2', notebookId: 'n1', title: 'nervo vago', md: 'abcdef', updated: 5000 },
+        { id: 's3', notebookId: 'n2', title: 'Altro', md: 'x', updated: 9000 }
+      ];
+      const peers = dupTitlePeers(state.sections[0]);
+      state.sections = prevSecs;
+      eq(peers.length, 1);
+      eq(peers[0].id, 's2');
     });
 
     // Render risultati

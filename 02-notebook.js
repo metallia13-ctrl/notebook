@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.26';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.27';
 /* StudyHub Notebook — 02-notebook.js
    Notebook e sezioni: elenchi, modalità di studio (Cloze, Leggi, Orale, Pagina bianca, Domande, Mappe, Video, Audio, Modifica), importazione, scrittura a mano, etichette.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -50,6 +50,37 @@ function nowCardHtml() {
     <span class="now-acts">${list.length > 1 ? '<button class="btn sm ghost" type="button" data-act="now-next" title="Proponimi un’altra cosa">Altro</button>' : ''}<a class="btn primary" href="${a.href}">${a.go}</a></span>
   </div>`;
 }
+function recentHomeHtml() {
+  const items = RecentSecs.entries({ limit: 5 });
+  if (!items.length) return '';
+  const where = s => [nbById(s.notebookId)?.name, groupPathText(s)].filter(Boolean).join(' › ');
+  return `
+    <details class="rec-home" ${items.length <= 5 ? 'open' : ''}>
+      <summary class="rec-home-head">
+        <span>🕘 Ultime sezioni</span>
+        <a class="rec-home-all" href="#/recenti" onclick="event.stopPropagation()">Cronologia completa ›</a>
+      </summary>
+      <ul class="list rec-mini-list">
+        ${items.map(it => {
+          const s = it.sec;
+          const href = `#/sec/${s.id}/${it.mode || openMode(s)}`;
+          const when = it.editedAt && it.editedAt >= it.openedAt
+            ? `mod. ${fmtRelTime(it.editedAt)}`
+            : `aperta ${fmtRelTime(it.lastAt)}`;
+          return `<li>
+            <a class="row rec-mini-row" href="${href}">
+              <span class="row-main">
+                <span class="row-title">${esc(s.title)}${it.dupCount > 1 ? `<span class="dup-dot-tag">${it.dupCount} copie</span>` : ''}</span>
+                <span class="row-sub">${esc(where(s))} · ${esc(when)}</span>
+              </span>
+              <span class="rec-mini-go" aria-hidden="true">›</span>
+            </a>
+          </li>`;
+        }).join('')}
+      </ul>
+    </details>`;
+}
+
 function viewNotebooks() {
   const nbs = [...state.notebooks].sort((a, b) => a.created - b.created);
   const dueSecs = state.sections.filter(isDue).length;
@@ -68,6 +99,7 @@ function viewNotebooks() {
     </header>
     ${DataGuard.bannerHtml()}
     ${Resume.target() ? `<a class="resume-card" href="#/resume"><span class="resume-ic" aria-hidden="true">↺</span><span class="row-main"><span class="row-sub">Riprendi da dove eri</span><span class="row-title">${esc(Resume.target().sec.title)}</span></span></a>` : ''}
+    ${recentHomeHtml()}
     ${care.html}
     ${nbs.length && !care.hideNow ? nowCardHtml() : ''}
     ${nbs.length ? '<input type="search" class="input search" id="globalSearch" placeholder="Cerca in appunti, flashcard, PDF, glossario…" aria-label="Cerca in appunti, flashcard, PDF, glossario e note cliniche"><div id="searchOut" hidden></div>' : ''}
@@ -121,6 +153,15 @@ function viewNotebook(id, folderId = '') {
   if (SPECIALS[nb.kind]) { location.replace(`#/${SPECIALS[nb.kind].route}`); return; }
   if (nb.kind === 'papers') { location.replace('#/papers'); return; }
   const secs = secsOf(id);
+  const secSort = S().nbSecSort === 'recent' ? 'recent' : 'order';
+  const sortSecs = list => (secSort === 'recent'
+    ? [...list].sort((a, b) => RecentSecs.lastTs(b) - RecentSecs.lastTs(a))
+    : list);
+  const sortBarHtml = count => (count > 1 ? `
+    <span class="nb-sort-bar" role="group" aria-label="Ordina sezioni">
+      <button type="button" class="btn sm ghost${secSort === 'order' ? ' on' : ''}" data-nbsort="order" aria-pressed="${secSort === 'order'}">Ordine</button>
+      <button type="button" class="btn sm ghost${secSort === 'recent' ? ' on' : ''}" data-nbsort="recent" aria-pressed="${secSort === 'recent'}">🕘 Più recenti</button>
+    </span>` : '');
   const due = secs.filter(isDue).length;
   const nbCards = cardsOf(id);
   const groups = groupsOf(nb);
@@ -182,7 +223,7 @@ function viewNotebook(id, folderId = '') {
             ${fsecs.length ? '<button class="btn" type="button" data-act="sec-select" title="Scegli più sezioni per spostarle in un’altra cartella, dar loro un tag o eliminarle (anche: tieni premuta una sezione)">☑ Seleziona</button>' : ''}
           </div>
           <div class="nb-actgrp is-study">
-            ${fsecs.length ? `<a class="btn" href="#/viva/grp/${folder.id}">Interrogami</a><a class="btn" href="#/dquiz/grp/${folder.id}" title="Quiz di discriminazione su tutte le sezioni della cartella">Quiz</a>` : ''}
+            ${fsecs.length ? `<a class="btn" href="#/recenti/${nb.id}" title="Cronologia delle sezioni più recenti in questa materia">🕘 Recenti</a><a class="btn" href="#/viva/grp/${folder.id}">Interrogami</a><a class="btn" href="#/dquiz/grp/${folder.id}" title="Quiz di discriminazione su tutte le sezioni della cartella">Quiz</a>` : ''}
             ${clipsForGroup(folder).length ? `<a class="btn" href="#/raccolta/g/${folder.id}">📌 Raccolta (${clipsForGroup(folder).length})</a>` : ''}
             <button class="btn ghost" type="button" data-gmenu="${folder.id}">Opzioni ⋯</button>
           </div>
@@ -192,7 +233,7 @@ function viewNotebook(id, folderId = '') {
       <div id="nbFound" hidden></div>
       <div id="nbBody">
         ${subs.length ? `<section class="nb-blk"><h2 class="sub nb-sub">Cartelle <span class="muted-inline">(${subs.length})</span></h2><div class="folder-grid">${subs.map(folderCard).join('')}</div></section>` : ''}
-        ${own.length ? `<section class="grp-loose nb-blk">${subs.length ? `<h2 class="sub nb-sub">Sezioni <span class="muted-inline">(${own.length})</span></h2>` : ''}<ul class="list sec-list">${own.map(s => sectionRow(s)).join('')}</ul></section>` : ''}
+        ${own.length ? `<section class="grp-loose nb-blk"><div class="nb-sec-bar">${subs.length ? `<h2 class="sub nb-sub">Sezioni <span class="muted-inline">(${own.length})</span></h2>` : '<span class="muted-inline">Sezioni</span>'}${sortBarHtml(own.length)}</div><ul class="list sec-list">${sortSecs(own).map(s => sectionRow(s, { showUpdated: secSort === 'recent' })).join('')}</ul></section>` : ''}
         ${own.length || subs.length ? '' : `
           <div class="empty">
             <p>Cartella vuota. Scrivi una sezione, carica una mappa HTML, importa qui un testo o un PDF, crea un’altra cartella dentro, oppure sposta qui sezioni che hai già.</p>
@@ -221,7 +262,7 @@ function viewNotebook(id, folderId = '') {
           <a class="btn" href="#/pdfs/nb/${nb.id}">PDF${state.pdfs.some(p => p.notebookId === nb.id) ? ` (${state.pdfs.filter(p => p.notebookId === nb.id).length})` : ''}</a>
           <a class="btn" href="#/lezioni/${nb.id}">Lezioni${(nb.audios || []).length ? ` (${nb.audios.length})` : ''}</a>
           ${clipsForNb(nb).length ? `<a class="btn" href="#/raccolta/nb/${nb.id}">📌 Raccolta (${clipsForNb(nb).length})</a>` : ''}
-          ${secs.length ? `<a class="btn" href="#/dquiz/nb/${nb.id}" title="Quiz di discriminazione scegliendo sezioni e paragrafi">Quiz</a><a class="btn" href="#/exam/${nb.id}">Simulazione</a>` : ''}
+          ${secs.length ? `<a class="btn" href="#/recenti/${nb.id}" title="Cronologia delle sezioni più recenti in questo notebook">🕘 Recenti</a><a class="btn" href="#/dquiz/nb/${nb.id}" title="Quiz di discriminazione scegliendo sezioni e paragrafi">Quiz</a><a class="btn" href="#/exam/${nb.id}">Simulazione</a>` : ''}
           <button class="btn ghost" data-act="nb-more">Altro ⋯</button>
         </div>
       </div>
@@ -230,11 +271,36 @@ function viewNotebook(id, folderId = '') {
     ${secs.length > 0 || state.pdfs.some(p => p.notebookId === nb.id) ? '<input type="search" class="input search" id="secSearch" placeholder="Cerca in tutte le sezioni e nel testo dei PDF di questo notebook…" aria-label="Cerca nel notebook e nei PDF">' : ''}
     <div id="nbFound" hidden></div>
     <div id="nbBody">
+      ${groups.length && secs.length ? (() => {
+        const rec = RecentSecs.entries({ nbId: nb.id, limit: 5 });
+        if (!rec.length) return '';
+        return `<details class="nb-recent-box">
+          <summary class="rec-home-head">
+            <span>🕘 Ultime sezioni in ${esc(nb.name)}</span>
+            <a class="rec-home-all" href="#/recenti/${nb.id}" onclick="event.stopPropagation()">Vedi tutte ›</a>
+          </summary>
+          <ul class="list rec-mini-list">${rec.map(it => {
+            const s = it.sec;
+            const gp = groupPathText(s);
+            const when = it.editedAt && it.editedAt >= it.openedAt ? `mod. ${fmtRelTime(it.editedAt)}` : `aperta ${fmtRelTime(it.lastAt)}`;
+            return `<li><a class="row rec-mini-row" href="#/sec/${s.id}/${it.mode || openMode(s)}">
+              <span class="row-main">
+                <span class="row-title">${esc(s.title)}${it.dupCount > 1 ? `<span class="dup-dot-tag">${it.dupCount} copie</span>` : ''}</span>
+                <span class="row-sub">${gp ? `${esc(gp)} · ` : ''}${esc(when)} · ${secWordCount(s.md)} parole</span>
+              </span>
+              <span class="rec-mini-go" aria-hidden="true">›</span>
+            </a></li>`;
+          }).join('')}</ul>
+        </details>`;
+      })() : ''}
       ${topGroups(nb).length ? `<section class="nb-blk"><h2 class="sub nb-sub">Cartelle <span class="muted-inline">(${topGroups(nb).length})</span></h2><div class="folder-grid">${topGroups(nb).map(folderCard).join('')}</div></section>` : ''}
       ${loose.length ? `
         <section class="grp-loose nb-blk">
-          ${groups.length ? `<h2 class="sub nb-sub">Sezioni <span class="muted-inline">(${loose.length})</span></h2>` : ''}
-          <ul class="list sec-list">${loose.map(s => sectionRow(s)).join('')}</ul>
+          <div class="nb-sec-bar">
+            ${groups.length ? `<h2 class="sub nb-sub">Sezioni <span class="muted-inline">(${loose.length})</span></h2>` : '<span class="muted-inline">Sezioni</span>'}
+            ${sortBarHtml(loose.length)}
+          </div>
+          <ul class="list sec-list">${sortSecs(loose).map(s => sectionRow(s, { showUpdated: secSort === 'recent' })).join('')}</ul>
         </section>` : ''}
       ${archivedSecsOf(nb.id).length ? `<a class="arch-row" href="#/archivio/${nb.id}" title="Sezioni messe da parte (per esempio le originali dopo un’unione): non compaiono negli elenchi, nei ripassi e nelle ricerche">🗄 Archivio <span class="muted-inline">· ${archivedSecsOf(nb.id).length} ${archivedSecsOf(nb.id).length === 1 ? 'sezione' : 'sezioni'}</span></a>` : ''}
       ${!secs.length && !groups.length ? `
@@ -273,6 +339,13 @@ function viewNotebook(id, folderId = '') {
     return true;
   };
 
+  on('[data-nbsort]', 'click', e => {
+    S().nbSecSort = e.currentTarget.dataset.nbsort === 'recent' ? 'recent' : 'order';
+    Settings.save();
+    const y = pageScrollY();
+    viewNotebook(id, folderId);
+    pageScrollTo(y);
+  });
   on('[data-act="new-sec"]', 'click', () => newSecIn(null));
   on('[data-act="new-sec-here"]', 'click', () => newSecIn(folder.id));
   on('[data-act="html-here"]', 'click', () => addHtmlSections(nb, folder ? folder.id : null));
@@ -1752,6 +1825,11 @@ function viewSection(id, mode) {
   const crumbHref = state.fromReview ? '#/review' : caseSec ? '#/cases' : semSec ? '#/semei' : spCfg ? `#/${spCfg.route}` : `#/nb/${sec.notebookId}${groupOf(sec) ? `/${groupOf(sec).id}` : ''}`;
   const prevLabel = from && Nav.key(from) !== Nav.key(location.hash) && Nav.key(from) !== Nav.key(crumbHref) ? Nav.label(from) : '';
   const back = `<div class="back-row">${prevLabel ? `<a class="back back-prev" href="${esc(from)}" data-nav-back title="Torna alla pagina di prima">${esc(prevLabel)}</a>` : ''}${crumb}</div>`;
+  RecentSecs.visit(sec.id, mode);
+  const dupPeers = sec.archived ? [] : dupTitlePeers(sec);
+  const newerPeer = dupPeers.find(p => (+p.updated || 0) > (+sec.updated || 0));
+  const topPeer = newerPeer || dupPeers[0] || null;
+  const secModLbl = fmtRelTime(sec.updated || sec.created);
   const order = nb ? nbReadingOrder(nb) : [];
   const at = order.findIndex(x => x.id === sec.id);
   const prevSec = at > 0 ? order[at - 1] : null;
@@ -1765,7 +1843,22 @@ function viewSection(id, mode) {
       ${spCfg && specialMetaBits(sec).length ? `<p class="meta case-meta">${esc(specialMetaBits(sec).join(' · '))}</p>` : ''}
       ${spCfg && (sec.sp?.links || []).map(secById).filter(Boolean).length ? `<p class="meta sp-linked">Collegata a: ${(sec.sp.links || []).map(secById).filter(Boolean).map(x => `<a href="#/sec/${x.id}/read">${esc(x.title)}</a>`).join(', ')}</p>` : ''}
       ${archiveBannerHtml(sec)}
-      ${sec.archived ? '' : `<p class="meta">${esc(srsLabel(sec))}</p>`}
+      ${sec.archived ? '' : `<p class="meta">${esc(srsLabel(sec))}${secModLbl ? ` · Modificata ${esc(secModLbl)}` : ''}</p>`}
+      ${topPeer ? (() => {
+        const peerWhere = [nbById(topPeer.notebookId)?.name, groupPathText(topPeer)].filter(Boolean).join(' › ');
+        const peerMod = fmtRelTime(topPeer.updated || topPeer.created);
+        return `<div class="dup-notice${newerPeer ? ' is-newer' : ''}" role="status">
+          <div class="dup-notice-txt">
+            <strong>${newerPeer ? '⚠ Esiste una copia più recente di questa sezione' : `ℹ Questa è la copia più recente (${dupPeers.length + 1} con questo titolo)`}</strong>
+            <span>Altra copia in <em>${esc(peerWhere || 'Notebook')}</em> · mod. ${esc(peerMod || '?')} · ${secWordCount(topPeer.md)} parole</span>
+          </div>
+          <div class="dup-notice-acts">
+            <a class="btn sm${newerPeer ? ' primary' : ''}" href="#/sec/${topPeer.id}/${openMode(topPeer)}">Apri l’altra</a>
+            ${EMBED ? '' : `<button type="button" class="btn sm" data-split-open="sec:${topPeer.id}">⇆ Confronta</button>`}
+            <button type="button" class="btn sm ghost" data-act="merge-dup-peer">🔀 Unisci</button>
+          </div>
+        </div>`;
+      })() : ''}
       ${typeof Lite !== 'undefined' ? Lite.headHtml(sec) : ''}
       ${sec.incomplete ? `<button class="inc-chip" type="button" data-act="inc" title="Cosa manca">⚠ Incompleta${incompleteNote(sec) ? `: ${esc(incompleteNote(sec).slice(0, 60))}${incompleteNote(sec).length > 60 ? '…' : ''}` : ''}</button>` : ''}
       ${tagChips(tagsOf(sec))}
@@ -1816,6 +1909,10 @@ function viewSection(id, mode) {
       </nav>` : ''}
   `);
   on('[data-act="merge-sec"]', 'click', () => mergeSectionsFlow({ nb, primarySec: sec }));
+  on('[data-act="merge-dup-peer"]', 'click', () => {
+    const all = [sec, ...dupPeers].sort((a, b) => (+b.updated || 0) - (+a.updated || 0));
+    mergeSectionsFlow({ nb: nbById(all[0].notebookId) || nb, primarySec: all[0], preselect: all });
+  });
   if (sec.archived) bindArchiveBanner(sec);
   on('[data-act="sec-tags"]', 'click', async () => { if (await secTagsSheet(sec)) route(); });
   on('[data-act="srs-manage"]', 'click', () => resetSectionReview(sec));
@@ -20253,11 +20350,12 @@ function viewDuplicates(nbParam = '') {
         const main = g.secs.slice().sort((x, y) => words(y.md) - words(x.md))[0];
         const pairWith = s => g.pairs.find(p => (p.a === s && p.b === main) || (p.b === s && p.a === main)) || g.pairs.find(p => p.a === s || p.b === s);
         const why = p => [p.pass >= 0.25 ? `${Math.round(p.pass * 100)}% di testo uguale` : '', p.cos >= 0.35 ? 'stesso argomento' : '', p.tSim >= 0.6 ? 'titolo simile' : ''].filter(Boolean).join(' · ');
+        const newest = g.secs.slice().sort((x, y) => (+y.updated || 0) - (+x.updated || 0))[0];
         return `<li class="dup-g" data-g="${gi}">
           <div class="dup-gh"><span class="dup-lv dup-lv-${cls}">${l}</span><span class="muted-inline">${Math.round(g.best * 100)}%</span>${new Set(g.secs.map(s => s.notebookId)).size > 1 ? '<span class="dup-x">materie diverse</span>' : ''}</div>
-          <ul class="dup-secs">${g.secs.map(s => { const p = s === main ? null : pairWith(s); return `<li>
-            <a href="#/sec/${s.id}/read" class="dup-t">${esc(s.title)}</a>
-            <span class="row-sub">${esc(where(s))} · ${words(s.md)} parole${s === main ? ' · <b>la più lunga</b>' : p ? ` · ${esc(why(p))}` : ''}</span>
+          <ul class="dup-secs">${g.secs.map(s => { const p = s === main ? null : pairWith(s); const mod = fmtRelTime(s.updated || s.created); return `<li>
+            <a href="#/sec/${s.id}/read" class="dup-t">${esc(s.title)}</a>${s === newest ? '<span class="rec-newest-tag">★ più recente</span>' : ''}
+            <span class="row-sub">${esc(where(s))} · mod. ${esc(mod || '?')} · ${words(s.md)} parole${s === main ? ' · <b>la più lunga</b>' : p ? ` · ${esc(why(p))}` : ''}</span>
           </li>`; }).join('')}</ul>
           <details class="dup-pass" data-g="${gi}"><summary>Passaggi in comune</summary><div class="dup-pass-body"></div></details>
           <div class="dup-acts">
@@ -20549,6 +20647,168 @@ async function viewVersionsAll() {
       await DB.run('versions', 'readwrite', tx => tx.objectStore('versions').delete(v.id));
       toast('Sezione ricreata');
       go(`#/sec/${s.id}/read`);
+    }
+  });
+}
+
+/* =====================================================================
+   v5.27: Vista Cronologia sezioni recenti (#/recenti e #/recenti/<nbId>)
+   Mostra in ordine cronologico le sezioni aperte e modificate di recente,
+   evidenzia eventuali doppioni e permette di confrontarli o unirli subito.
+   ===================================================================== */
+const recentUiState = { nb: '', tab: 'all', q: '' };
+
+function viewRecentSections(nbParam = '') {
+  if (nbParam && nbById(nbParam)) recentUiState.nb = nbParam;
+  else if (!nbParam && recentUiState.nb && !nbById(recentUiState.nb)) recentUiState.nb = '';
+
+  const nbs = state.notebooks.filter(n => !n.kind).sort((a, b) => a.name.localeCompare(b.name, 'it'));
+  const where = s => [nbById(s.notebookId)?.name, groupPathText(s)].filter(Boolean).join(' › ');
+  const modeNames = { read: 'Leggi', cloze: 'Cloze', edit: 'Modifica', map: 'Mappe', html: 'Mappe HTML', quiz: 'Domande', dquiz: 'Quiz', blank: 'Pagina bianca', oral: 'Orale', cards: 'Flashcard', video: 'Video', audio: 'Audio', papers: 'Articoli', case: 'Risolvi' };
+
+  setView(`
+    <div class="back-row">
+      ${recentUiState.nb ? `<a class="back" href="#/nb/${recentUiState.nb}">‹ ${esc(nbById(recentUiState.nb)?.name || 'Notebook')}</a>` : '<a class="back" href="#/notebooks">‹ Notebook</a>'}
+    </div>
+    <header class="page-head">
+      <div>
+        <h1>🕘 Cronologia sezioni</h1>
+        <p class="lede">Le sezioni su cui hai lavorato di recente, con orario di apertura e ultima modifica, cartella, statistiche e avviso sui doppioni.</p>
+      </div>
+      <div class="actions">
+        <a class="btn sm ghost" href="#/doppioni${recentUiState.nb ? `/${recentUiState.nb}` : ''}">Trova doppioni</a>
+        <button type="button" class="btn sm ghost" data-rec="clear" title="Azzera solo la cronologia delle aperture (non tocca le sezioni né le date di modifica)">Pulisci visite</button>
+      </div>
+    </header>
+    <div class="rec-controls">
+      <div class="seg" role="tablist" aria-label="Filtra cronologia">
+        <button type="button" role="tab" data-rectab="all" aria-selected="${recentUiState.tab === 'all'}">Tutte recenti</button>
+        <button type="button" role="tab" data-rectab="edited" aria-selected="${recentUiState.tab === 'edited'}">Solo modificate</button>
+        <button type="button" role="tab" data-rectab="dups" aria-selected="${recentUiState.tab === 'dups'}">⚠ Solo doppioni</button>
+      </div>
+      <div class="rec-filters">
+        <select class="input" id="recNb" aria-label="Filtra per notebook">
+          <option value="">Tutte le materie</option>
+          ${nbs.map(n => `<option value="${n.id}" ${recentUiState.nb === n.id ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}
+        </select>
+        <input type="search" class="input" id="recQ" placeholder="Filtra per titolo o cartella…" value="${esc(recentUiState.q)}" aria-label="Cerca nella cronologia">
+      </div>
+    </div>
+    <div id="recOut"></div>
+  `);
+
+  const out = $('#recOut');
+  const dayBucket = ts => {
+    const td = todayStr();
+    const d = localDateStr(new Date(ts));
+    if (d === td) return 'Oggi';
+    if (d === addDays(td, -1)) return 'Ieri';
+    if (d >= addDays(td, -7)) return 'Ultimi 7 giorni';
+    return 'Più vecchie';
+  };
+
+  const draw = () => {
+    const list = RecentSecs.entries({
+      nbId: recentUiState.nb,
+      onlyEdited: recentUiState.tab === 'edited',
+      onlyDups: recentUiState.tab === 'dups',
+      limit: 120
+    }).filter(it => !recentUiState.q || matchTokens(`${it.sec.title} ${where(it.sec)}`, recentUiState.q));
+
+    if (!list.length) {
+      out.innerHTML = `<div class="empty"><p>${recentUiState.tab === 'dups'
+        ? 'Nessuna sezione con titolo duplicato trovata in questa selezione.'
+        : 'Nessuna sezione trovata.'}</p></div>`;
+      return;
+    }
+
+    const buckets = new Map();
+    list.forEach(it => {
+      const b = dayBucket(it.lastAt);
+      if (!buckets.has(b)) buckets.set(b, []);
+      buckets.get(b).push(it);
+    });
+
+    out.innerHTML = [...buckets.entries()].map(([label, items]) => `
+      <section class="rec-grp">
+        <h2 class="sub">${esc(label)} <span class="muted-inline">(${items.length})</span></h2>
+        <ul class="list rec-list">
+          ${items.map(it => {
+            const s = it.sec;
+            const peers = it.dupCount > 1 ? dupTitlePeers(s) : [];
+            const isNewest = peers.length > 0 && peers.every(p => (+s.updated || 0) >= (+p.updated || 0));
+            const topPeer = peers[0] || null;
+            const href = `#/sec/${s.id}/${it.mode || openMode(s)}`;
+            const wc = secWordCount(s.md);
+            const cz = clozeOf(s);
+            const mk = secMarkCount(s.md);
+            const kw = typeof keywordsOf === 'function' ? keywordsOf(s.md).length : 0;
+            const timeBits = [];
+            if (it.editedAt) timeBits.push(`<span class="rec-t-ed">✎ mod. ${esc(fmtRelTime(it.editedAt))}</span>`);
+            if (it.openedAt && Math.abs(it.openedAt - it.editedAt) > 120000) {
+              timeBits.push(`<span class="rec-t-op">👁 aperta ${esc(fmtRelTime(it.openedAt))}${it.mode && modeNames[it.mode] ? ` (${esc(modeNames[it.mode])})` : ''}</span>`);
+            }
+            const statBits = [
+              `${wc} parole`,
+              cz ? `${cz} cloze` : '',
+              mk ? `${mk} evidenz.` : '',
+              kw ? `${kw} 🔑` : ''
+            ].filter(Boolean).join(' · ');
+            return `
+              <li class="rec-item" data-sid="${s.id}">
+                <a class="row rec-row" href="${href}">
+                  <span class="row-main">
+                    <span class="row-title">
+                      ${esc(s.title)}
+                      ${peers.length ? `<span class="dup-dot-tag">${peers.length + 1} copie</span>` : ''}
+                      ${isNewest ? '<span class="rec-newest-tag">★ più recente</span>' : ''}
+                    </span>
+                    <span class="row-sub rec-where">${esc(where(s) || 'Notebook')}</span>
+                    <span class="row-sub rec-times">${timeBits.join(' · ')}</span>
+                    <span class="row-sub rec-stats">${esc(statBits)}</span>
+                  </span>
+                </a>
+                <div class="rec-item-acts">
+                  ${EMBED ? '' : `<button type="button" class="btn sm ghost" data-split-open="sec:${s.id}" title="Apri di fianco in Affianca">⇆</button>`}
+                  ${topPeer && !EMBED ? `<button type="button" class="btn sm ghost" data-rec-cmp="${s.id}:${topPeer.id}" title="Confronta questa copia con l’altra affiancandole">⇆ Confronta</button>` : ''}
+                  ${topPeer ? `<button type="button" class="btn sm ghost" data-rec-mrg="${s.id}" title="Unisci le copie di questa sezione">🔀 Unisci</button>` : ''}
+                </div>
+              </li>`;
+          }).join('')}
+        </ul>
+      </section>`).join('');
+  };
+
+  draw();
+
+  $$('[data-rectab]').forEach(b => b.addEventListener('click', () => {
+    recentUiState.tab = b.dataset.rectab;
+    $$('[data-rectab]').forEach(x => x.setAttribute('aria-selected', String(x === b)));
+    draw();
+  }));
+  $('#recNb')?.addEventListener('change', e => { recentUiState.nb = e.target.value; draw(); });
+  $('#recQ')?.addEventListener('input', e => { recentUiState.q = e.target.value; draw(); });
+  on('[data-rec="clear"]', 'click', async () => {
+    const ok = await modal({ title: 'Pulire la cronologia delle aperture?', text: 'Vengono azzerate solo le aperture registrate su questo dispositivo. Le tue sezioni e le date di ultima modifica restano intatte.', confirm: 'Pulisci' });
+    if (!ok) return;
+    RecentSecs.clearLocal();
+    toast('Cronologia visite azzerata');
+    draw();
+  });
+  out.addEventListener('click', e => {
+    const cmp = e.target.closest('[data-rec-cmp]');
+    if (cmp) {
+      const [id1, id2] = cmp.dataset.recCmp.split(':');
+      go(`#/sec/${id1}/read`);
+      setTimeout(() => { try { Split.show({ kind: 'sec', id: id2 }); } catch { /* niente */ } }, 250);
+      return;
+    }
+    const mrg = e.target.closest('[data-rec-mrg]');
+    if (mrg) {
+      const s = secById(mrg.dataset.recMrg);
+      if (!s) return;
+      const all = [s, ...dupTitlePeers(s)].sort((a, b) => (+b.updated || 0) - (+a.updated || 0));
+      mergeSectionsFlow({ nb: nbById(all[0].notebookId), primarySec: all[0], preselect: all });
     }
   });
 }
