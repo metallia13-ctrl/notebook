@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.27';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.28';
 /* StudyHub Notebook — 06-app.js
    L’app intorno: impostazioni, StudyHub, link, guida, aiuto e tutorial, pagina Altro, Affianca, blocco note, Riprendi, protezione dei dati, avvio.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -1856,6 +1856,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.28", title: "Scrittura a mano nei margini laterali + generatore “Lavagna”", html: `      <ul>
+        <li><strong>🖍 Lavagna (nuova immagine di appunti visivi)</strong>: in cima a ogni sezione (e nella barra della selezione in <em>Leggi</em>) tocca <strong>🖍 Lavagna</strong> per generare una tavola visiva con schemi, circuiti a frecce (+/−), punti chiave e riquadro d’esame stile gessetti/S Pen o quaderno chiaro. Scegli tra <em>Lavagna illustrata AI (Gemini Immagini)</em> e <em>Lavagna nitida</em> (testo italiano perfetto, funziona con Gemini, Claude e anche offline) e inseriscila direttamente negli appunti.</li>
+        <li><strong>Scrivi a mano nei margini laterali</strong>: attivando <em>Scrivi a mano</em>, l’area di disegno si estende a tutto lo spazio vuoto a sinistra e a destra del testo, ancorata ai paragrafi. Appoggiando la S Pen direttamente nei margini vuoti, la scrittura parte al volo dal primo tratto.</li>
+        <li><strong>↔ Margini regolabili + scrittura a mano anche in Cloze</strong>: nella barra di scrittura scegli <em>Normali</em>, <em>Ampi (2 lati)</em>, <em>Destra</em> o <em>Sinistra</em>; ora <em>Scrivi a mano</em> funziona anche nella scheda <em>Cloze</em>.</li>
+      </ul>` },
   { v: "5.27", title: "Cronologia delle sezioni recenti e riconoscimento immediato dei doppioni", html: `      <ul>
         <li><strong>🕘 Cronologia sezioni (<code>#/recenti</code>)</strong>: raggiungibile dal menu laterale, dalla Home (<em>Ultime sezioni</em>), da ogni notebook e da <em>Altro</em>. Mostra le sezioni aperte e modificate di recente raggruppate per <em>Oggi / Ieri / Ultimi 7 giorni</em>, con filtri <em>Tutte recenti</em>, <em>Solo modificate</em> e <em>⚠ Solo doppioni</em>, e si sincronizza tra dispositivi con Drive.</li>
         <li><strong>Ordina per più recenti dentro notebook e cartelle</strong>: interruttore rapido <em>Ordine / 🕘 Più recenti</em> sopra ogni elenco di sezioni, più un riquadro richiudibile con le ultime sezioni della materia anche se sparse in sottocartelle diverse.</li>

@@ -10,14 +10,14 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '5.27';
+const APP_VERSION = '5.28';
 /* v5.13: ogni file dice la sua versione (la riga in cima a ogni file e, per lo stile e la pagina,
    --nb-css-ver e <meta name="nb-ver">). Qui c’è quella che serve: se su GitHub resta un file
    vecchio, l’app se ne accorge e lo dice, invece di funzionare a metà. */
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.27';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.28';
 const NB_FILE_WANT = {
-  '01-base.js': '5.27', '02-notebook.js': '5.27', '03-flashcard.js': '5.26', '04-pdf.js': '5.24', '05-clinica.js': '5.14',
-  '06-app.js': '5.27', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.15', 'style.css': '5.27', 'index.html': '5.13'
+  '01-base.js': '5.28', '02-notebook.js': '5.28', '03-flashcard.js': '5.26', '04-pdf.js': '5.24', '05-clinica.js': '5.14',
+  '06-app.js': '5.28', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.15', 'style.css': '5.28', 'index.html': '5.13'
 };
 const verNo = v => { const m = String(v || '').match(/(\d+)\.(\d+)/); return m ? +m[1] * 1000 + +m[2] : 0; };
 function fileVersions() {
@@ -348,7 +348,12 @@ const Settings = {
     studyhubUrl: '',
     srsAlgo: 'fsrs',
     fsrsRetention: 0.90,
-    essentialMode: false
+    essentialMode: false,
+    inkMargin: 'auto',
+    lavagnaTheme: 'dark',
+    lavagnaEngine: 'auto',
+    lavagnaRatio: '16:9',
+    lavagnaImgModel: ''
   },
   data: null,
   load() {
@@ -2035,6 +2040,88 @@ async function callGemini({ system, text, pdfBase64, audio, file, images, json, 
       : `Gemini non ha restituito testo${fr ? ` (${fr})` : ''}.`, 0);
   }
   return { text: out, truncated: cand.finishReason === 'MAX_TOKENS' };
+}
+
+// v5.28: generazione immagini nativa via API Gemini (usata da “Lavagna” illustrata)
+const GEMINI_IMG_MODELS = ['gemini-2.5-flash-image', 'gemini-3-pro-image-preview', 'gemini-2.0-flash-exp-image-generation'];
+async function callGeminiImage({ prompt, aspectRatio = '16:9', model = '', signal, timeoutMs = 150000 }) {
+  const key = (S().geminiKey || '').trim();
+  if (!key) throw apiError('Per la Lavagna illustrata serve la chiave Gemini in Impostazioni → Intelligenza artificiale (oppure usa “Lavagna nitida”).', 0);
+  if (navigator.onLine === false) throw apiError('Sei offline: per la Lavagna illustrata serve internet.', 0);
+  const custom = (model || S().lavagnaImgModel || '').trim();
+  const candidates = custom ? [custom, ...GEMINI_IMG_MODELS.filter(m => m !== custom)] : GEMINI_IMG_MODELS;
+  let lastErr = null;
+  for (const mdl of candidates) {
+    const body = {
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      generationConfig: {
+        responseModalities: ['IMAGE', 'TEXT'],
+        ...(aspectRatio ? { imageConfig: { aspectRatio } } : {})
+      }
+    };
+    const tm = aiTimer(signal, timeoutMs, 'Gemini Immagini');
+    let res, data;
+    try {
+      res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mdl)}:generateContent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        body: JSON.stringify(body),
+        signal: tm.signal
+      });
+      data = await res.json().catch(e => { if (e.name === 'AbortError') throw e; return {}; });
+    } catch (e) {
+      tm.done();
+      const t = tm.check(e);
+      if (t !== e) throw t;
+      if (e.name === 'AbortError') throw e;
+      throw apiError('Connessione a Gemini non riuscita. Controlla internet.', 0);
+    }
+    tm.done();
+    if (!res.ok) {
+      const m = data.error?.message || res.statusText || '';
+      // Se il modello non supporta imageConfig o non esiste/non è abilitato, prova il successivo
+      if (res.status === 404 || (res.status === 400 && /imageConfig|aspectRatio|responseModalities|not supported/i.test(m))) {
+        lastErr = apiError(`Modello immagini ${mdl}: ${m}`, res.status);
+        // Riprova lo stesso modello senza imageConfig se era quello il rifiuto
+        if (res.status === 400 && /imageConfig|aspectRatio/i.test(m)) {
+          try {
+            const res2 = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mdl)}:generateContent`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+              body: JSON.stringify({ contents: body.contents, generationConfig: { responseModalities: ['IMAGE', 'TEXT'] } }),
+              signal
+            });
+            const data2 = await res2.json().catch(() => ({}));
+            if (res2.ok) {
+              const parts2 = data2.candidates?.[0]?.content?.parts || [];
+              const imgPart2 = parts2.find(p => (p.inlineData || p.inline_data)?.data);
+              if (imgPart2) {
+                const idata = imgPart2.inlineData || imgPart2.inline_data;
+                return { base64: idata.data, mime: idata.mimeType || idata.mime_type || 'image/png', model: mdl };
+              }
+            }
+          } catch { /* passa al modello successivo */ }
+        }
+        continue;
+      }
+      if (res.status === 429) {
+        lastErr = apiError(`Quota esaurita per ${mdl}. Puoi usare “Lavagna nitida” (funziona anche sul piano gratuito).`, 429);
+        continue;
+      }
+      if (res.status === 400 && /api key/i.test(m)) throw apiError('La chiave Gemini non è valida. Controllala in Impostazioni.', 400);
+      if (res.status === 403) { lastErr = apiError(`La chiave Gemini non ha accesso a ${mdl}.`, 403); continue; }
+      lastErr = apiError(`Gemini Immagini (${mdl}): ${m}`, res.status);
+      continue;
+    }
+    const parts = data.candidates?.[0]?.content?.parts || [];
+    const imgPart = parts.find(p => (p.inlineData || p.inline_data)?.data);
+    if (imgPart) {
+      const idata = imgPart.inlineData || imgPart.inline_data;
+      return { base64: idata.data, mime: idata.mimeType || idata.mime_type || 'image/png', model: mdl };
+    }
+    lastErr = apiError(`Il modello ${mdl} ha risposto senza immagine.`, 0);
+  }
+  throw lastErr || apiError('Nessun modello Gemini per immagini disponibile con questa chiave. Usa “Lavagna nitida” qui sotto!', 0);
 }
 
 /* v3.88: file grandi per Gemini (le lezioni audio). Il file si carica una volta sul

@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.27';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.28';
 /* StudyHub Notebook — 02-notebook.js
    Notebook e sezioni: elenchi, modalità di studio (Cloze, Leggi, Orale, Pagina bianca, Domande, Mappe, Video, Audio, Modifica), importazione, scrittura a mano, etichette.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -1871,6 +1871,7 @@ function viewSection(id, mode) {
         <button class="btn sm" type="button" data-act="sec-tags" title="Aggiungi o togli tag${AI.ready() ? ', anche proposti dall’AI' : ''}"># Tag${tagsOf(sec).length ? ` (${tagsOf(sec).length})` : ''}</button>
         <a class="btn sm" href="#/pdfs/${sec.id}">PDF${pdfsOf(sec.id).length + pdfRefsOf(sec).length ? ` (${pdfsOf(sec.id).length + pdfRefsOf(sec).length})` : ''}</a>
         ${clipsForSec(sec).length ? `<a class="btn sm" href="#/raccolta/sec/${sec.id}" title="Dalla Raccolta: elementi con un tag uguale al titolo o ai tag della sezione">📌 Raccolta (${clipsForSec(sec).length})</a>` : ''}
+        <button class="btn sm" type="button" data-act="lavagna" title="Crea un’immagine “Lavagna” con schemi, frecce e punti chiave stile appunti a mano">🖍 Lavagna</button>
         <a class="btn sm" href="#/split" title="Apri di fianco un’altra sezione o un PDF">⇆ Affianca</a>
         <a class="btn sm" href="#/versioni/${sec.id}" title="Com’era prima delle modifiche importanti: confronta, ripristina tutto o solo un paragrafo">🕘 Versioni</a>
         ${sec.md.trim() ? `<a class="btn sm" href="#/print/sec/${sec.id}" title="Stampa la sezione o salvala in PDF">Stampa</a>` : ''}
@@ -1927,6 +1928,7 @@ function viewSection(id, mode) {
   on('[data-act="case-photo"]', 'click', async () => { if (await addPhotosTo(sec)) route(); });
   on('[data-act="sec-cam"]', 'click', async () => { if (await addCameraPhotosToSection(sec)) route(); });
   on('[data-act="sec-atlas"]', 'click', async () => { if (await addAtlasImagesToSection(sec)) route(); });
+  on('[data-act="lavagna"]', 'click', () => openLavagnaSheet(sec));
   on('[data-act="case-pdf"]', 'click', async () => { if (await addPdfTo(sec)) route(); });
   // Cambiare scheda non riempie la cronologia: il tasto Indietro torna al notebook.
   // v5.24: escludo .tab-split (Affianca) così non sostituisce la sezione aperta con #/split → home
@@ -2970,6 +2972,7 @@ function modeCloze(sec, body) {
       <button class="btn sm" data-act="reveal-all">Rivela tutto</button>
       <button class="btn sm ghost" data-act="hide-all">Nascondi di nuovo</button>
       <button class="btn sm ghost" data-act="hints" aria-pressed="false" title="Tocca un termine per scrivere il suo suggerimento">Suggerimenti</button>
+      <button class="btn sm ghost ink-btn" type="button" data-act="ink" hidden>Scrivi a mano</button>
       <button class="btn sm ghost" data-act="fold-all" hidden></button>
       <button class="btn sm ghost" data-act="imgs" hidden></button>
     </div>
@@ -2982,6 +2985,7 @@ function modeCloze(sec, body) {
   bindImagesToggle($('[data-act="imgs"]', body), prepareImages($('.notes', body), sec, { cloze: true }).count);
   setupClozeMarks($('.notes', body), sec);
   setupReadingTools($('.notes', body), sec);
+  if (!diffOn || lane === 'all') setupNotesInk($('.notes', body), sec, $('[data-act="ink"]', body));
   const weak = czWeakOf(sec);
   if (weak.length) {
     $('.notes', body).insertAdjacentHTML('beforebegin', `
@@ -3076,6 +3080,7 @@ function modeCloze(sec, body) {
     m.after(w);
   });
   article.addEventListener('click', e => {
+    if (article.classList.contains('inking')) return;
     const b = e.target.closest('.cz-hint');
     if (!b) return;
     const t = b.nextElementSibling;
@@ -3110,6 +3115,7 @@ function modeCloze(sec, body) {
     toast(clean ? 'Suggerimento salvato' : 'Suggerimento tolto');
   };
   body.addEventListener('click', e => {
+    if (article.classList.contains('inking')) return;
     const m = e.target.closest('mark.cz, .cz-io');
     if (!m || !marks.includes(m)) return;
     if (hintEdit && m.matches('mark.cz')) { editHint(m); return; }
@@ -7261,6 +7267,7 @@ function readingToolsHtml() {
     </span>
     <button type="button" class="rt-btn" data-rt="none" title="Togli evidenziatura e sottolineatura" aria-label="Togli evidenziatura e sottolineatura">✕</button>
     <button type="button" class="rt-btn" data-rt="link" title="Collega queste parole a un’altra sezione (anche a un suo paragrafo): toccandole si apre in Affianca">🔗 Collega</button>
+    <button type="button" class="rt-btn" data-rt="lavagna" title="Crea un’immagine “Lavagna” con schemi e appunti a mano da questo testo">🖍 Lavagna</button>
     <button type="button" class="rt-btn" data-rt="map" title="Aggiunge questo testo come nodo nella mappa aperta (in Affianca o nella sezione)">Alla mappa</button>
     <button type="button" class="rt-btn" data-rt="gloss" title="Aggiungi al glossario">Glossario</button>
     <button type="button" class="rt-btn" data-rt="clin" title="Crea una nota clinica">Nota clinica</button>
@@ -7892,7 +7899,7 @@ function setupReadingTools(container, sec) {
       if (useKw) bits.push('🔑 Chiave');
       return bits.length > 1 ? bits.join(' + ') : 'Fatto';
     };
-    if (pieces.length > 1 && !['gloss', 'clin', 'move', 'edit', 'card', 'map', 'link'].includes(kind)) {
+    if (pieces.length > 1 && !['gloss', 'clin', 'move', 'edit', 'card', 'map', 'link', 'lavagna'].includes(kind)) {
       // tutte le parti in un colpo, dalla più in fondo, così le posizioni prima non cambiano
       const rs = [];
       let lost = 0;
@@ -7925,7 +7932,11 @@ function setupReadingTools(container, sec) {
       });
       return;
     }
-    if (pieces.length > 1 && (kind === 'card' || kind === 'clin')) c.listText = pieces.map(p => p.listText || `- ${p.text}`).join('\n');
+    if (pieces.length > 1 && (kind === 'card' || kind === 'clin' || kind === 'lavagna')) c.listText = pieces.map(p => p.listText || `- ${p.text}`).join('\n');
+    if (kind === 'lavagna') {
+      await openLavagnaSheet(sec, { initialText: c.listText || c.text });
+      return;
+    }
     if (kind === 'map') {
       const findMap = () => {
         if (EMBED) {
@@ -9106,14 +9117,73 @@ function jumpInTextarea(ta, jmp) {
 }
 
 /* ---------- Scrittura a mano in Leggi ---------- */
-const inkBlocksOf = article => $$(':scope > :not(.fold):not(svg), .fold-body > :not(.fold), .fold > .fold-h', article);
+const inkBlocksOf = article => $$(':scope > :not(.fold):not(svg):not(.ink-pad):not(.ink-selbar), .fold-body > :not(.fold), .fold > .fold-h', article);
 function setupNotesInk(article, sec, btn) {
   if (!article || !btn) return;
   btn.hidden = false;
+  // v5.28: superficie trasparente estesa fino ai margini laterali (sinistra e destra del testo)
+  const inkPad = document.createElement('div');
+  inkPad.className = 'ink-pad';
+  inkPad.setAttribute('aria-hidden', 'true');
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('class', 'notes-ink');
   article.classList.add('ink-host');
-  article.append(svg);
+  article.append(inkPad, svg);
+
+  let padL = 0, padR = 0;
+  const getMarginBounds = () => {
+    if (document.body.classList.contains('split-open')) {
+      const appEl = $('.app');
+      if (appEl) {
+        const cr = appEl.getBoundingClientRect();
+        return { left: cr.left, right: cr.right };
+      }
+    }
+    let left = (!document.body.classList.contains('nav-hidden') && window.innerWidth >= 900 && !EMBED) ? 232 : 0;
+    let right = window.innerWidth;
+    ['.pad-dock', '.sh-dock'].forEach(selQ => {
+      const d = document.querySelector(selQ);
+      if (!d || d.hidden) return;
+      const r = d.getBoundingClientRect();
+      if (r.height > window.innerHeight * 0.5) {
+        if (r.left > window.innerWidth * 0.35) right = Math.min(right, r.left);
+        else if (r.right < window.innerWidth * 0.65) left = Math.max(left, r.right);
+      }
+    });
+    return { left, right };
+  };
+  const syncMarginPad = () => {
+    const ar = article.getBoundingClientRect();
+    const b = getMarginBounds();
+    padL = Math.max(0, Math.round(ar.left - b.left));
+    padR = Math.max(0, Math.round(b.right - ar.right));
+    inkPad.style.left = `${-padL}px`;
+    inkPad.style.right = `${-padR}px`;
+    article.style.setProperty('--ink-ml', `${padL}px`);
+    article.style.setProperty('--ink-mr', `${padR}px`);
+  };
+  const MARGIN_MODES = [
+    ['auto', 'Margini: normali', 'Margini normali: usa tutto lo spazio libero ai lati del testo'],
+    ['both', 'Margini: ampi', 'Margini ampi su entrambi i lati (sinistra e destra)'],
+    ['right', 'Margine: destra', 'Ampio margine a destra per schemi e appunti a mano'],
+    ['left', 'Margine: sinistra', 'Ampio margine a sinistra per schemi e appunti a mano']
+  ];
+  let marginMode = MARGIN_MODES.some(x => x[0] === S().inkMargin) ? S().inkMargin : 'auto';
+  const applyMarginMode = (m, persist = true) => {
+    marginMode = MARGIN_MODES.some(x => x[0] === m) ? m : 'auto';
+    document.body.classList.remove('ink-m-both', 'ink-m-right', 'ink-m-left');
+    if (marginMode !== 'auto') document.body.classList.add(`ink-m-${marginMode}`);
+    if (persist) { S().inkMargin = marginMode; Settings.save(); }
+    const mb = $('[data-it="margin"]', bar);
+    if (mb) {
+      const info = MARGIN_MODES.find(x => x[0] === marginMode) || MARGIN_MODES[0];
+      mb.textContent = marginMode === 'auto' ? '↔ Margini' : marginMode === 'both' ? '↔ Ampi' : marginMode === 'right' ? '↔ Destra' : '↔ Sinistra';
+      mb.title = `${info[2]} (tocca per cambiare)`;
+      mb.classList.toggle('on', marginMode !== 'auto');
+      mb.setAttribute('aria-pressed', String(marginMode !== 'auto'));
+    }
+    requestAnimationFrame(() => { syncMarginPad(); draw(); });
+  };
 
   const data = () => (sec.ink && Array.isArray(sec.ink.strokes) ? sec.ink : (sec.ink = { w: 0, strokes: [] }));
   const SHAPES = [
@@ -9271,7 +9341,7 @@ function setupNotesInk(article, sec, btn) {
     selBar.hidden = false;
     const [bx, by, bw, bh] = selBox;
     const w = selBar.offsetWidth || 140;
-    const x = Math.max(4, Math.min(article.clientWidth - w - 4, bx + bw / 2 - w / 2));
+    const x = Math.max(-padL + 4, Math.min(article.clientWidth + padR - w - 4, bx + bw / 2 - w / 2));
     const y = by - 40 >= 4 ? by - 40 : by + bh + 8;
     selBar.style.left = `${Math.round(x)}px`;
     selBar.style.top = `${Math.round(y)}px`;
@@ -9281,6 +9351,7 @@ function setupNotesInk(article, sec, btn) {
     const ar = article.getBoundingClientRect();
     const W = article.clientWidth;
     if (!W) return;
+    syncMarginPad();
     svg.setAttribute('viewBox', `0 0 ${W} ${article.scrollHeight}`);
     svg.style.height = `${article.scrollHeight}px`;
     const d = data();
@@ -9327,6 +9398,10 @@ function setupNotesInk(article, sec, btn) {
   ro.observe(article);
   const mo = new MutationObserver(() => draw());
   mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-look'] });
+  const bodyMo = new MutationObserver(() => { syncMarginPad(); draw(); });
+  bodyMo.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  const onWinResize = () => { syncMarginPad(); draw(); };
+  window.addEventListener('resize', onWinResize);
 
   const bar = document.createElement('div');
   bar.className = 'ink-bar ink-bar-full';
@@ -9352,6 +9427,7 @@ function setupNotesInk(article, sec, btn) {
       <button type="button" class="pad-b" data-it="dup" hidden aria-label="Duplica selezione" title="Duplica selezione"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg></button>
       <button type="button" class="pad-b" data-it="clear" aria-label="Svuota appunti a mano" title="Svuota la selezione o tutti i tratti a mano"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
       <button type="button" class="pad-b pad-pen" data-it="penonly" aria-pressed="false" title="Solo penna: il dito e il palmo scorrono la pagina">✍︎</button>
+      <button type="button" class="btn sm ghost ink-mbtn" data-it="margin" aria-pressed="false" title="Scegli quanto spazio lasciare ai lati per scrivere a mano">↔ Margini</button>
       <button type="button" class="btn sm primary" data-it="done">Fine</button>
     </div>
     <div class="pad-shapes ink-shapes" role="toolbar" aria-label="Forme" hidden>
@@ -9385,6 +9461,7 @@ function setupNotesInk(article, sec, btn) {
     savePrefs();
   };
   paintTools();
+  applyMarginMode(marginMode, false);
 
   const setSizeVal = v => {
     size = Math.max(1, Math.min(20, Math.round(v * 2) / 2));
@@ -9478,7 +9555,12 @@ function setupNotesInk(article, sec, btn) {
     if (!t) return;
     const act = t.dataset.it;
     if (act === 'done') setOn(false);
-    else if (act === 'undo') doUndo();
+    else if (act === 'margin') {
+      const idx = MARGIN_MODES.findIndex(x => x[0] === marginMode);
+      const next = MARGIN_MODES[(idx + 1) % MARGIN_MODES.length];
+      applyMarginMode(next[0], true);
+      toast(next[1]);
+    } else if (act === 'undo') doUndo();
     else if (act === 'redo') doRedo();
     else if (act === 'dup') duplicateSel();
     else if (act === 'fill') { shapeFill = !shapeFill; paintTools(); }
@@ -9507,7 +9589,12 @@ function setupNotesInk(article, sec, btn) {
   addCleanup(() => {
     ro.disconnect();
     mo.disconnect();
+    bodyMo.disconnect();
+    window.removeEventListener('resize', onWinResize);
     document.removeEventListener('keydown', onKey);
+    document.removeEventListener('pointerdown', onMarginPenDown, true);
+    document.removeEventListener('touchstart', onPenTouchGuard, { capture: true });
+    document.body.classList.remove('ink-m-both', 'ink-m-right', 'ink-m-left');
     clearTimeout(saveT);
     if (saveT) saveSection(sec);
     bar.remove();
@@ -9589,7 +9676,7 @@ function setupNotesInk(article, sec, btn) {
     return null;
   };
 
-  article.addEventListener('pointerdown', e => {
+  const handleInkDown = e => {
     if (!on) return;
     if (e.target.closest && e.target.closest('.ink-selbar')) return;
     if (e.pointerType === 'pen') penSeen = true;
@@ -9667,10 +9754,40 @@ function setupNotesInk(article, sec, btn) {
     svg.append(path);
     cur = { id: e.pointerId, path, isHl, strokeCol, strokeW, pts: [[x, y]], bi, top, hx: e.clientX, hy: e.clientY, hold: 0, line: false };
     path.setAttribute('d', inkPath(cur.pts));
-  });
+  };
+  article.addEventListener('pointerdown', handleInkDown);
+
+  // v5.28: toccando con la S Pen direttamente nello spazio vuoto ai lati del testo, la scrittura a mano parte subito dal primo tratto
+  const onMarginPenDown = e => {
+    if (on || e.pointerType !== 'pen') return;
+    if (e.button > 0 && !penErases(e)) return;
+    if ($('#modalRoot').children.length || document.querySelector('.overlay')) return;
+    if (e.target.closest && e.target.closest('button, a, input, textarea, select, .nav, .tabs, .split-dock, .pad-dock, .sh-dock, .ink-bar, .rt-bar, .rt-menu, .mark-pop, .pad-fab, .cap-fab, .nav-show, .amb-pill')) return;
+    const ar = article.getBoundingClientRect();
+    if (e.clientY < ar.top || e.clientY > ar.bottom) return;
+    const b = getMarginBounds();
+    const inLeft = e.clientX >= b.left && e.clientX < ar.left - 4;
+    const inRight = e.clientX > ar.right + 4 && e.clientX <= b.right;
+    if (!inLeft && !inRight) return;
+    penSeen = true;
+    setOn(true);
+    syncMarginPad();
+    handleInkDown(e);
+  };
+  const onPenTouchGuard = e => {
+    if (cur && e.touches.length === 1 && e.cancelable) e.preventDefault();
+  };
+  document.addEventListener('pointerdown', onMarginPenDown, true);
+  document.addEventListener('touchstart', onPenTouchGuard, { passive: false, capture: true });
 
   article.addEventListener('pointermove', e => {
-    if (pan && e.pointerId === pan.id) { window.scrollBy(0, pan.y - e.clientY); pan.y = e.clientY; return; }
+    if (pan && e.pointerId === pan.id) {
+      const sc = pageScrollEl();
+      if (sc) sc.scrollTop += pan.y - e.clientY;
+      else window.scrollBy(0, pan.y - e.clientY);
+      pan.y = e.clientY;
+      return;
+    }
     if (!cur || e.pointerId !== cur.id) return;
     const [x, y] = toLocal(e);
     if (cur.eraser) { eraseAt(x, y); return; }
@@ -20809,6 +20926,626 @@ function viewRecentSections(nbParam = '') {
       if (!s) return;
       const all = [s, ...dupTitlePeers(s)].sort((a, b) => (+b.updated || 0) - (+a.updated || 0));
       mergeSectionsFlow({ nb: nbById(all[0].notebookId), primarySec: all[0], preselect: all });
+    }
+  });
+}
+
+/* =====================================================================
+   v5.28: “Lavagna” — crea un’immagine di appunti visivi a mano/gessetti
+   Due motori:
+   1) Lavagna illustrata AI (Gemini Immagini): genera una vera tavola illustrata
+      stile lavagna scura a gessetti / S Pen (o quaderno chiaro) con mini-disegni e frecce.
+   2) Lavagna nitida (AI → Canvas HD o offline): trasforma gli appunti in uno schema
+      disegnato a mano su lavagna con testo italiano perfetto al 100% (funziona con
+      Gemini testo, Claude e persino offline).
+   L’immagine viene salvata nella sezione come “Lavagna · ...” (zoomabile, annotabile
+   con Scrivi sull’immagine, usabile per Image Occlusion e sincronizzata su Drive).
+   ===================================================================== */
+function extractHeadingSliceMd(md, headingIdx) {
+  const { list, lines } = parseMdHeadings(String(md || ''));
+  const h = list[headingIdx];
+  if (!h) return String(md || '');
+  let end = lines.length;
+  for (let i = h.line + 1; i < lines.length; i++) {
+    const m = lines[i].match(/^(#{1,6})\s/);
+    if (m && m[1].length <= h.level) { end = i; break; }
+  }
+  return lines.slice(h.line, end).join('\n').trim();
+}
+
+function parseLavagnaFallback(title, rawMd) {
+  const clean = s => stripMarks(stripCloze(String(s || '')))
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, '$2')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\^\[[^\]]*\]/g, '')
+    .replace(/\*\*|__|`/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const lines = String(rawMd || '').split('\n');
+  const cards = [];
+  let cur = null;
+  const flow = [];
+  const palette = ['yellow', 'cyan', 'mint', 'peach', 'lilac', 'pink'];
+  for (const l of lines) {
+    const hm = l.match(/^#{1,4}\s+(.+)/);
+    if (hm) {
+      if (cur && cur.points.length) cards.push(cur);
+      cur = { head: clean(hm[1]).slice(0, 48), color: palette[cards.length % palette.length], points: [] };
+      continue;
+    }
+    const t = clean(l.replace(/^\s*([-*+•]|\d+[.)])\s+/, ''));
+    if (!t || t.length < 3) continue;
+    // Estrae eventuali catene "A -> B" o "A → B"
+    if (flow.length < 5 && /[→]|->/.test(t) && t.length <= 90) {
+      const parts = t.split(/\s*(?:→|->)\s*/).filter(Boolean);
+      for (let i = 0; i + 1 < parts.length && flow.length < 5; i++) {
+        flow.push({ from: parts[i].slice(0, 24), to: parts[i + 1].slice(0, 24), label: '', sign: '' });
+      }
+    }
+    if (!cur) cur = { head: 'Punti chiave', color: palette[0], points: [] };
+    if (cur.points.length < 5) cur.points.push(t.slice(0, 95));
+  }
+  if (cur && cur.points.length) cards.push(cur);
+  const kws = typeof keywordsOf === 'function' ? keywordsOf(rawMd).map(x => x.text).slice(0, 5) : [];
+  const czs = clozeMatches(rawMd).map(m => clean(splitHint(m.inner)[0])).filter(Boolean).slice(0, 5);
+  const tipList = kws.length ? kws : czs;
+  return {
+    title: clean(title || 'Lavagna').slice(0, 60),
+    subtitle: 'Schema visivo di ripasso',
+    flow,
+    cards: cards.slice(0, 6),
+    examTip: tipList.length ? `Da ricordare: ${tipList.join(' · ')}` : 'Ripeti il circuito ad alta voce prima dell’esame!'
+  };
+}
+
+async function buildLavagnaSpecWithAI(title, rawText, extraNote = '') {
+  const plain = stripMarks(stripCloze(String(rawText || '')))
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .slice(0, 9000);
+  const system = `Sei un docente di medicina esperto in sketchnoting e lavagne visive sintetiche.
+Trasforma gli appunti forniti in una lavagna visiva chiara, schematica e fedelissima ai contenuti (senza inventare nozioni assenti), in ITALIANO corretto.
+Restituisci ESCLUSIVAMENTE un oggetto JSON valido con questa struttura esatta:
+{
+  "title": "Titolo breve (max 48 caratteri)",
+  "subtitle": "Sottotitolo o sintesi in una riga (max 70 caratteri)",
+  "flow": [
+    { "from": "Struttura A (max 22 car)", "to": "Struttura B (max 22 car)", "label": "meccanismo breve opzionale (max 20 car)", "sign": "+" | "-" | "" }
+  ],
+  "cards": [
+    {
+      "head": "Titolo blocco (max 34 car)",
+      "color": "yellow" | "cyan" | "mint" | "peach" | "lilac" | "pink",
+      "points": ["• Punto sintetico (max 75 car)", "..."]
+    }
+  ],
+  "examTip": "Una frase o promemoria ad alto rendimento da ricordare all’esame (max 110 car)"
+}
+Regole:
+- 3–6 blocchi in "cards", ognuno con 2–5 punti molto brevi e incisivi (usa frecce →, +, −, sigle corrette).
+- In "flow" metti 2–5 collegamenti se c’è un circuito, una cascata, un percorso anatomico/fisiologico o una classificazione (altrimenti array vuoto []).
+- Nessun testo fuori dal JSON.`;
+  const prompt = `Titolo sezione: ${title || 'Appunti'}\n${extraNote ? `Richiesta specifica dello studente: ${extraNote}\n` : ''}\nAppunti:\n${plain}`;
+  const res = await AI.generate({ system, text: prompt, json: true, maxTokens: 4000 });
+  const raw = String(res.text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
+  const obj = JSON.parse(raw);
+  if (!obj || !Array.isArray(obj.cards) || !obj.cards.length) throw new Error('Risposta AI incompleta');
+  return {
+    title: String(obj.title || title || 'Lavagna').slice(0, 64),
+    subtitle: String(obj.subtitle || '').slice(0, 90),
+    flow: Array.isArray(obj.flow) ? obj.flow.slice(0, 6).filter(f => f && f.from && f.to) : [],
+    cards: obj.cards.slice(0, 6).map((c, idx) => ({
+      head: String(c.head || `Punto ${idx + 1}`).slice(0, 44),
+      color: ['yellow', 'cyan', 'mint', 'peach', 'lilac', 'pink'].includes(c.color) ? c.color : ['yellow', 'cyan', 'mint', 'peach', 'lilac', 'pink'][idx % 6],
+      points: (Array.isArray(c.points) ? c.points : []).slice(0, 5).map(p => String(p || '').replace(/^[•\-*]+\s*/, '').trim().slice(0, 96)).filter(Boolean)
+    })).filter(c => c.points.length),
+    examTip: String(obj.examTip || '').slice(0, 140)
+  };
+}
+
+function renderLavagnaCanvas(spec, { theme = 'dark', ratio = '16:9' } = {}) {
+  const dims = ratio === '3:4' ? [1200, 1600] : ratio === '1:1' ? [1360, 1360] : [1600, 960];
+  const [W, H] = dims;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d');
+  const dark = theme !== 'light';
+
+  // RNG deterministico per tratti leggermente mossi “a mano”
+  let seed = 1337;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+  const jit = (v, amp = 1.6) => v + (rnd() - 0.5) * 2 * amp;
+
+  const BG = dark ? '#171b21' : '#f7f3e8';
+  const FG = dark ? '#eef2f6' : '#1f2937';
+  const MUTED = dark ? '#a8b3c2' : '#57606f';
+  const ACC = dark
+    ? { yellow: '#fce883', cyan: '#7dd3fc', mint: '#86efac', peach: '#fdba74', lilac: '#d8b4fe', pink: '#f9a8d4' }
+    : { yellow: '#b45309', cyan: '#0369a1', mint: '#15803d', peach: '#c2410c', lilac: '#7e22ce', pink: '#be185d' };
+  const TINT = dark
+    ? { yellow: 'rgba(252,232,131,0.11)', cyan: 'rgba(125,211,252,0.10)', mint: 'rgba(134,239,172,0.10)', peach: 'rgba(253,186,116,0.10)', lilac: 'rgba(216,180,254,0.10)', pink: 'rgba(249,168,212,0.10)' }
+    : { yellow: 'rgba(252,232,131,0.34)', cyan: 'rgba(163,218,249,0.28)', mint: 'rgba(166,229,200,0.30)', peach: 'rgba(255,190,152,0.30)', lilac: 'rgba(213,185,247,0.28)', pink: 'rgba(249,180,207,0.28)' };
+
+  // 1. Sfondo lavagna o carta
+  ctx.fillStyle = BG;
+  ctx.fillRect(0, 0, W, H);
+  if (dark) {
+    const grd = ctx.createRadialGradient(W * 0.5, H * 0.42, W * 0.08, W * 0.5, H * 0.5, W * 0.72);
+    grd.addColorStop(0, 'rgba(255,255,255,0.035)');
+    grd.addColorStop(1, 'rgba(0,0,0,0.28)');
+    ctx.fillStyle = grd;
+    ctx.fillRect(0, 0, W, H);
+    // Grana sottile di gesso
+    ctx.fillStyle = 'rgba(255,255,255,0.018)';
+    for (let i = 0; i < 420; i++) ctx.fillRect(rnd() * W, rnd() * H, 1.5 + rnd() * 2, 1.5);
+  } else {
+    // Puntini sottili da quaderno
+    ctx.fillStyle = 'rgba(30,41,59,0.08)';
+    for (let y = 32; y < H; y += 28) for (let x = 32; x < W; x += 28) ctx.fillRect(x, y, 1.5, 1.5);
+  }
+
+  const sketchLine = (x1, y1, x2, y2, col, lw = 2.2) => {
+    ctx.save();
+    ctx.strokeStyle = col;
+    ctx.lineWidth = lw;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+    ctx.moveTo(jit(x1, 1.2), jit(y1, 1.2));
+    ctx.quadraticCurveTo(jit(mx, 2), jit(my, 2), jit(x2, 1.2), jit(y2, 1.2));
+    ctx.stroke();
+    ctx.restore();
+  };
+  const sketchRect = (x, y, w, h, strokeCol, fillCol, r = 16) => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+    if (fillCol) { ctx.fillStyle = fillCol; ctx.fill(); }
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = 2.1;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+    // Secondo tratto leggero per effetto disegnato a mano
+    ctx.globalAlpha = 0.35;
+    ctx.translate((rnd() - 0.5) * 2.2, (rnd() - 0.5) * 2.2);
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.restore();
+  };
+  const sketchArrow = (x1, y1, x2, y2, col, label = '', sign = '') => {
+    ctx.save();
+    const ang = Math.atan2(y2 - y1, x2 - x1);
+    ctx.strokeStyle = col;
+    ctx.fillStyle = col;
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    const mx = (x1 + x2) / 2, my = (y1 + y2) / 2 - 6;
+    ctx.moveTo(x1, y1);
+    ctx.quadraticCurveTo(mx, my, x2, y2);
+    ctx.stroke();
+    const L = 12;
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - L * Math.cos(ang - 0.45), y2 - L * Math.sin(ang - 0.45));
+    ctx.lineTo(x2 - L * Math.cos(ang + 0.45), y2 - L * Math.sin(ang + 0.45));
+    ctx.closePath();
+    ctx.fill();
+    const tag = [label, sign === '+' ? '(+)' : sign === '-' ? '(−)' : ''].filter(Boolean).join(' ');
+    if (tag) {
+      ctx.font = '700 15px "Bricolage Grotesque", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = sign === '+' ? (dark ? '#86efac' : '#15803d') : sign === '-' ? (dark ? '#fca5a5' : '#dc2626') : col;
+      ctx.fillText(tag, mx, my - 6);
+    }
+    ctx.restore();
+  };
+  const wrapText = (text, maxW, font) => {
+    ctx.font = font;
+    const words = String(text || '').split(/\s+/);
+    const lines = [];
+    let cur = '';
+    for (const w of words) {
+      const test = cur ? `${cur} ${w}` : w;
+      if (ctx.measureText(test).width > maxW && cur) { lines.push(cur); cur = w; }
+      else cur = test;
+    }
+    if (cur) lines.push(cur);
+    return lines;
+  };
+
+  // Cornice esterna leggera
+  sketchRect(18, 18, W - 36, H - 36, dark ? 'rgba(255,255,255,0.14)' : 'rgba(30,41,59,0.16)', null, 22);
+
+  // 2. Intestazione lavagna
+  const PAD = 48;
+  let yCur = 66;
+  ctx.fillStyle = ACC.yellow;
+  ctx.font = '800 38px "Bricolage Grotesque", system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  const titleStr = String(spec.title || 'Lavagna').toUpperCase();
+  ctx.fillText(titleStr, PAD, yCur);
+  const tw = Math.min(W - PAD * 2, ctx.measureText(titleStr).width);
+  sketchLine(PAD, yCur + 10, PAD + tw + 12, yCur + 10, ACC.yellow, 3.2);
+  sketchLine(PAD + 4, yCur + 16, PAD + tw * 0.72, yCur + 15, ACC.mint, 1.8);
+
+  // Etichetta "LAVAGNA" in alto a destra
+  ctx.save();
+  ctx.font = '700 15px "Bricolage Grotesque", system-ui, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillStyle = MUTED;
+  ctx.fillText('🖍 LAVAGNA DI STUDIO', W - PAD, yCur - 8);
+  ctx.restore();
+
+  yCur += 38;
+  if (spec.subtitle) {
+    ctx.fillStyle = MUTED;
+    ctx.font = 'italic 600 20px "Literata", Georgia, serif';
+    ctx.fillText(spec.subtitle, PAD, yCur);
+    yCur += 26;
+  } else {
+    yCur += 8;
+  }
+
+  // 3. Fascia Circuito / Flusso (se presente)
+  const flow = Array.isArray(spec.flow) ? spec.flow.slice(0, 5) : [];
+  if (flow.length) {
+    const fH = 128;
+    const fW = W - PAD * 2;
+    sketchRect(PAD, yCur, fW, fH, dark ? 'rgba(125,211,252,0.45)' : 'rgba(3,105,161,0.35)', dark ? 'rgba(125,211,252,0.06)' : 'rgba(163,218,249,0.16)', 16);
+    ctx.fillStyle = ACC.cyan;
+    ctx.font = '800 15px "Bricolage Grotesque", system-ui, sans-serif';
+    ctx.fillText('CIRCUITO / PERCORSO CHIAVE', PAD + 18, yCur + 24);
+    // Ricava la catena ordinata dei nodi
+    const nodes = [];
+    flow.forEach(e => {
+      if (!nodes.includes(e.from)) nodes.push(e.from);
+      if (!nodes.includes(e.to)) nodes.push(e.to);
+    });
+    const maxNodes = Math.min(nodes.length, ratio === '3:4' ? 4 : 5);
+    const visNodes = nodes.slice(0, maxNodes);
+    const gap = 58;
+    const boxW = Math.min(240, Math.floor((fW - 36 - gap * Math.max(0, visNodes.length - 1)) / Math.max(1, visNodes.length)));
+    const totalW = boxW * visNodes.length + gap * Math.max(0, visNodes.length - 1);
+    const startX = PAD + Math.round((fW - totalW) / 2);
+    const boxY = yCur + 44;
+    const boxH = 66;
+    visNodes.forEach((nd, i) => {
+      const bx = startX + i * (boxW + gap);
+      const col = ACC[['mint', 'cyan', 'yellow', 'peach', 'lilac'][i % 5]];
+      sketchRect(bx, boxY, boxW, boxH, col, dark ? 'rgba(255,255,255,0.04)' : 'rgba(255,255,255,0.75)', 12);
+      const ls = wrapText(nd, boxW - 18, '700 17px "Bricolage Grotesque", system-ui, sans-serif').slice(0, 2);
+      ctx.fillStyle = FG;
+      ctx.textAlign = 'center';
+      ctx.font = '700 17px "Bricolage Grotesque", system-ui, sans-serif';
+      const baseY = boxY + boxH / 2 - ((ls.length - 1) * 10) + 6;
+      ls.forEach((ln, li) => ctx.fillText(ln, bx + boxW / 2, baseY + li * 21));
+      if (i + 1 < visNodes.length) {
+        const edge = flow.find(e => e.from === nd && e.to === visNodes[i + 1]) || flow[i] || {};
+        const aCol = edge.sign === '+' ? (dark ? '#86efac' : '#15803d') : edge.sign === '-' ? (dark ? '#fca5a5' : '#dc2626') : ACC.yellow;
+        sketchArrow(bx + boxW + 4, boxY + boxH / 2, bx + boxW + gap - 6, boxY + boxH / 2, aCol, edge.label || '', edge.sign || '');
+      }
+    });
+    ctx.textAlign = 'left';
+    yCur += fH + 22;
+  }
+
+  // 4. Griglia dei blocchi (cards)
+  const tipH = spec.examTip ? 74 : 0;
+  const availH = H - PAD - tipH - (tipH ? 16 : 0) - yCur;
+  const cards = (spec.cards || []).slice(0, 6);
+  const cols = ratio === '3:4' ? (cards.length <= 2 ? 1 : 2) : (cards.length <= 2 ? cards.length || 1 : cards.length === 4 ? 2 : 3);
+  const rows = Math.max(1, Math.ceil(cards.length / cols));
+  const gapX = 22, gapY = 20;
+  const cardW = Math.floor((W - PAD * 2 - gapX * (cols - 1)) / cols);
+  const cardH = Math.max(160, Math.floor((availH - gapY * (rows - 1)) / rows));
+
+  cards.forEach((card, idx) => {
+    const r = Math.floor(idx / cols);
+    const colIdx = idx % cols;
+    const isLastRow = r === rows - 1;
+    const inThisRow = isLastRow ? (cards.length - r * cols) : cols;
+    const thisW = inThisRow < cols ? Math.floor((W - PAD * 2 - gapX * (inThisRow - 1)) / inThisRow) : cardW;
+    const x = PAD + colIdx * (thisW + gapX);
+    const y = yCur + r * (cardH + gapY);
+    const cKey = card.color || 'yellow';
+    const stroke = ACC[cKey] || ACC.yellow;
+    const fill = TINT[cKey] || TINT.yellow;
+
+    sketchRect(x, y, thisW, cardH, stroke, fill, 16);
+
+    // Titolo blocco con sottolineatura a mano
+    let cy = y + 34;
+    ctx.fillStyle = stroke;
+    ctx.font = '800 22px "Bricolage Grotesque", system-ui, sans-serif';
+    const hLines = wrapText(card.head || '', thisW - 34, ctx.font).slice(0, 2);
+    hLines.forEach((hl, hi) => {
+      ctx.fillText(hl, x + 18, cy + hi * 25);
+    });
+    const hw = Math.min(thisW - 38, ctx.measureText(hLines[hLines.length - 1] || '').width);
+    const uY = cy + (hLines.length - 1) * 25 + 7;
+    sketchLine(x + 18, uY, x + 22 + hw, uY, stroke, 2.2);
+    cy = uY + 26;
+
+    // Punti del blocco
+    const fontSize = cardH < 210 ? 17 : 19;
+    const lh = Math.round(fontSize * 1.35);
+    const pFont = `500 ${fontSize}px "Literata", Georgia, serif`;
+    ctx.fillStyle = FG;
+    for (const pt of (card.points || [])) {
+      if (cy > y + cardH - 16) break;
+      const pLines = wrapText(pt, thisW - 46, pFont);
+      // Pallino colorato disegnato a mano
+      ctx.fillStyle = stroke;
+      ctx.beginPath();
+      ctx.arc(x + 22, cy - fontSize * 0.32, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = FG;
+      ctx.font = pFont;
+      for (const pl of pLines) {
+        if (cy > y + cardH - 12) break;
+        ctx.fillText(pl, x + 34, cy);
+        cy += lh;
+      }
+      cy += 6;
+    }
+  });
+
+  // 5. Box finale "Da ricordare all'esame"
+  if (spec.examTip) {
+    const ty = H - PAD - tipH;
+    sketchRect(PAD, ty, W - PAD * 2, tipH, ACC.peach, dark ? 'rgba(253,186,116,0.14)' : 'rgba(255,190,152,0.34)', 16);
+    ctx.fillStyle = ACC.peach;
+    ctx.font = '800 18px "Bricolage Grotesque", system-ui, sans-serif';
+    ctx.fillText('★ DA RICORDARE ALL’ESAME', PAD + 20, ty + 28);
+    ctx.fillStyle = FG;
+    ctx.font = '600 19px "Literata", Georgia, serif';
+    const tLines = wrapText(spec.examTip, W - PAD * 2 - 40, ctx.font).slice(0, 2);
+    tLines.forEach((tl, i) => ctx.fillText(tl, PAD + 20, ty + 54 + i * 22));
+  }
+
+  return c;
+}
+
+function buildLavagnaAiImagePrompt(title, rawText, { theme = 'dark', extraNote = '' } = {}) {
+  const clean = stripMarks(stripCloze(String(rawText || '')))
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .slice(0, 3200);
+  const styleDesc = theme === 'light'
+    ? 'Warm cream paper study notebook sheet (#f7f3e8) with neat blue/black ink handwriting, subtle pastel Stabilo Boss highlights, hand-drawn anatomical mini-sketches, clean boxes, and curved arrows with (+) green and (-) red markers.'
+    : 'Dark matte charcoal chalkboard / tablet study board (#171b21) with crisp hand-drawn white, pastel yellow, mint green, sky blue, and soft peach chalk/stylus handwriting, curved directional arrows with (+) and (-) labels, neat hand-drawn anatomical/physiological mini-diagrams, underlined headings, and a starred exam takeaway box.';
+  return `Create a clear, high-resolution, beautifully organized visual study board ("Lavagna") in ITALIAN summarizing the medical/university study notes below.
+Visual style: ${styleDesc}
+Strict rules:
+- ALL text, labels, headings, and annotations MUST be written in accurate, correctly spelled ITALIAN.
+- Organize the board into clean visual sections: a bold underlined main title, a central/top flowchart or mini-diagram with arrows, concise bullet clusters, and a starred "★ Da ricordare all'esame!" box.
+- Keep text short, legible, well-spaced, and high contrast so it is easy to read when studying. Do NOT add fake watermarks or UI chrome.
+${extraNote ? `Extra instructions from student: ${extraNote}\n` : ''}
+Topic title: ${title || 'Appunti di studio'}
+Study notes to turn into the visual Lavagna:
+${clean}`;
+}
+
+async function openLavagnaSheet(sec, { initialText = '', initialTitle = '' } = {}) {
+  if (!sec) return;
+  const { list: headings } = parseMdHeadings(sec.md || '');
+  const hasSel = !!String(initialText || '').trim();
+  const hasGemKey = !!(S().geminiKey || '').trim();
+  const savedEngine = S().lavagnaEngine === 'vector' || S().lavagnaEngine === 'ai-img' ? S().lavagnaEngine : (hasGemKey ? 'ai-img' : 'vector');
+  const savedTheme = S().lavagnaTheme === 'light' ? 'light' : 'dark';
+  const savedRatio = ['16:9', '3:4', '1:1'].includes(S().lavagnaRatio) ? S().lavagnaRatio : '16:9';
+
+  let result = null; // { blob, w, h, url, title, engineLabel }
+  let abortCtl = null;
+
+  const sh = openSheet(`
+    <h2>🖍 Crea Lavagna</h2>
+    <p class="sheet-sub">Trasforma la sezione (o un paragrafo) in un’immagine <strong>Lavagna</strong> con schemi, frecce e punti chiave stile appunti a mano, da inserire nei tuoi appunti.</p>
+    <div class="lav-form">
+      <div class="grid2">
+        <label class="field"><span>Contenuto</span>
+          <select class="input" id="lavScope">
+            ${hasSel ? '<option value="custom" selected>Testo selezionato</option>' : ''}
+            <option value="all" ${!hasSel ? 'selected' : ''}>Tutta la sezione</option>
+            ${headings.map((h, i) => `<option value="h:${i}">${'· '.repeat(Math.max(0, h.level - 1))}${esc(h.title)}</option>`).join('')}
+            ${!hasSel ? '<option value="custom">Testo personalizzato…</option>' : ''}
+          </select></label>
+        <label class="field"><span>Motore</span>
+          <select class="input" id="lavEngine">
+            <option value="ai-img" ${savedEngine === 'ai-img' ? 'selected' : ''}>✨ Lavagna illustrata AI (Gemini Immagini)</option>
+            <option value="vector" ${savedEngine === 'vector' ? 'selected' : ''}>🖍 Lavagna nitida (testo italiano perfetto · ${AI.ready() ? AI.name() : 'offline'})</option>
+          </select></label>
+      </div>
+      <div class="grid2">
+        <label class="field"><span>Stile</span>
+          <select class="input" id="lavTheme">
+            <option value="dark" ${savedTheme === 'dark' ? 'selected' : ''}>Lavagna scura (gessetti / S Pen)</option>
+            <option value="light" ${savedTheme === 'light' ? 'selected' : ''}>Quaderno chiaro (carta e penna)</option>
+          </select></label>
+        <label class="field"><span>Formato</span>
+          <select class="input" id="lavRatio">
+            <option value="16:9" ${savedRatio === '16:9' ? 'selected' : ''}>Orizzontale (16:9 · schemi ampi)</option>
+            <option value="3:4" ${savedRatio === '3:4' ? 'selected' : ''}>Verticale (3:4 · pagina)</option>
+            <option value="1:1" ${savedRatio === '1:1' ? 'selected' : ''}>Quadrata (1:1)</option>
+          </select></label>
+      </div>
+      <label class="field" id="lavCustomBox" ${hasSel ? '' : 'hidden'}><span>Testo da trasformare</span>
+        <textarea class="input" id="lavCustom" rows="4" placeholder="Incolla o modifica qui il testo…">${esc(initialText)}</textarea></label>
+      <label class="field"><span>Indicazioni facoltative <span class="muted-inline">(es. “enfatizza via diretta e indiretta”, “aggiungi schema anatomico”)</span></span>
+        <input class="input" id="lavNote" placeholder="Facoltativo…"></label>
+    </div>
+    <div id="lavStatus" class="lav-status" hidden></div>
+    <div id="lavPrev" class="lav-prev" hidden>
+      <img id="lavImg" alt="Anteprima Lavagna">
+      <p class="hint" id="lavMeta"></p>
+    </div>
+    <div class="modal-actions lav-acts">
+      <button type="button" class="btn ghost" data-lav="close">Chiudi</button>
+      <button type="button" class="btn" data-lav="dl" hidden>⬇ Scarica</button>
+      <button type="button" class="btn" data-lav="gen">🖍 Genera Lavagna</button>
+      <button type="button" class="btn primary" data-lav="save" hidden>💾 Inserisci nella sezione</button>
+    </div>`, {
+    label: 'Crea Lavagna',
+    onClose: () => {
+      if (abortCtl) { try { abortCtl.abort(); } catch { /* niente */ } }
+      if (result?.url) { try { URL.revokeObjectURL(result.url); } catch { /* niente */ } }
+    }
+  });
+
+  const scopeEl = $('#lavScope', sh.el);
+  const engEl = $('#lavEngine', sh.el);
+  const themeEl = $('#lavTheme', sh.el);
+  const ratioEl = $('#lavRatio', sh.el);
+  const customBox = $('#lavCustomBox', sh.el);
+  const customEl = $('#lavCustom', sh.el);
+  const noteEl = $('#lavNote', sh.el);
+  const statusEl = $('#lavStatus', sh.el);
+  const prevEl = $('#lavPrev', sh.el);
+  const imgEl = $('#lavImg', sh.el);
+  const metaEl = $('#lavMeta', sh.el);
+  const genBtn = $('[data-lav="gen"]', sh.el);
+  const saveBtn = $('[data-lav="save"]', sh.el);
+  const dlBtn = $('[data-lav="dl"]', sh.el);
+
+  scopeEl.addEventListener('change', () => { customBox.hidden = scopeEl.value !== 'custom'; });
+
+  const getSource = () => {
+    const v = scopeEl.value;
+    if (v === 'custom') return { title: initialTitle || sec.title, text: customEl.value.trim(), headingIdx: -1 };
+    if (v.startsWith('h:')) {
+      const idx = +v.slice(2);
+      const h = headings[idx];
+      return { title: h ? h.title : sec.title, text: extractHeadingSliceMd(sec.md, idx), headingIdx: idx };
+    }
+    return { title: sec.title, text: sec.md || '', headingIdx: -1 };
+  };
+
+  const setStatus = (msg, isErr = false) => {
+    statusEl.hidden = !msg;
+    statusEl.className = `lav-status${isErr ? ' is-err' : ''}`;
+    statusEl.innerHTML = msg || '';
+  };
+
+  const showResult = (imgObj, title, engineLabel) => {
+    if (result?.url) { try { URL.revokeObjectURL(result.url); } catch { /* niente */ } }
+    const url = URL.createObjectURL(imgObj.blob);
+    result = { ...imgObj, url, title, engineLabel };
+    imgEl.src = url;
+    metaEl.textContent = `${engineLabel} · ${imgObj.w}×${imgObj.h} px · ${fmtSize(imgObj.blob.size)}`;
+    prevEl.hidden = false;
+    saveBtn.hidden = false;
+    dlBtn.hidden = false;
+    genBtn.textContent = '🔄 Rigenera';
+  };
+
+  const generate = async (forceEngine = '') => {
+    const src = getSource();
+    if (!src.text.trim()) { toast('Nessun testo disponibile per creare la Lavagna', 'err'); return; }
+    const engine = forceEngine || engEl.value;
+    if (forceEngine) engEl.value = forceEngine;
+    const theme = themeEl.value;
+    const ratio = ratioEl.value;
+    const extraNote = noteEl.value.trim();
+    Object.assign(S(), { lavagnaEngine: engine, lavagnaTheme: theme, lavagnaRatio: ratio });
+    Settings.save();
+
+    if (abortCtl) { try { abortCtl.abort(); } catch { /* niente */ } }
+    abortCtl = new AbortController();
+    genBtn.disabled = true;
+    saveBtn.disabled = true;
+    setStatus(engine === 'ai-img' ? '⏳ Genero la Lavagna illustrata con Gemini Immagini…' : (AI.ready() ? `⏳ Sintetizzo e disegno la Lavagna nitida con ${AI.name()}…` : '⏳ Disegno la Lavagna dai tuoi appunti…'));
+
+    try {
+      if (engine === 'ai-img') {
+        const prompt = buildLavagnaAiImagePrompt(src.title, src.text, { theme, extraNote });
+        const out = await callGeminiImage({ prompt, aspectRatio: ratio, signal: abortCtl.signal });
+        const bin = atob(out.base64);
+        const arr = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+        const rawBlob = new Blob([arr], { type: out.mime || 'image/png' });
+        const imgObj = await compressImage(rawBlob, { max: 1800, quality: 0.90 });
+        setStatus('');
+        showResult(imgObj, src.title, `Lavagna AI (${out.model})`);
+      } else {
+        let spec;
+        let usedAi = false;
+        if (AI.ready()) {
+          try {
+            spec = await buildLavagnaSpecWithAI(src.title, src.text, extraNote);
+            usedAi = true;
+          } catch (err) {
+            spec = parseLavagnaFallback(src.title, src.text);
+            toast(`AI non disponibile (${err.message || 'errore'}): Lavagna creata direttamente dagli appunti`);
+          }
+        } else {
+          spec = parseLavagnaFallback(src.title, src.text);
+        }
+        const canvas = renderLavagnaCanvas(spec, { theme, ratio });
+        const imgObj = await canvasToImage(canvas, 0.92);
+        setStatus('');
+        showResult(imgObj, spec.title || src.title, usedAi ? `Lavagna nitida (${AI.name()})` : 'Lavagna nitida (offline)');
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      const msg = esc(err?.message || 'Impossibile generare la Lavagna.');
+      const fallbackBtn = engine === 'ai-img' ? ' <button type="button" class="btn sm" data-lav-fb>Prova “Lavagna nitida”</button>' : '';
+      setStatus(`${msg}${fallbackBtn}`, true);
+    } finally {
+      genBtn.disabled = false;
+      saveBtn.disabled = false;
+    }
+  };
+
+  sh.el.addEventListener('click', async e => {
+    if (e.target.closest('[data-lav-fb]')) { generate('vector'); return; }
+    const b = e.target.closest('[data-lav]');
+    if (!b) return;
+    const act = b.dataset.lav;
+    if (act === 'close') { sh.close(); return; }
+    if (act === 'gen') { generate(); return; }
+    if (act === 'dl' && result) {
+      const a = document.createElement('a');
+      a.href = result.url;
+      const ext = result.blob.type.includes('webp') ? 'webp' : result.blob.type.includes('jpeg') ? 'jpg' : 'png';
+      a.download = `lavagna-${foldAccents(result.title || 'appunti').replace(/[^a-z0-9]+/gi, '-').toLowerCase().slice(0, 40)}.${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      return;
+    }
+    if (act === 'save' && result) {
+      const src = getSource();
+      const savedRes = { blob: result.blob, w: result.w, h: result.h, title: result.title };
+      sh.close();
+      let target = null;
+      if (src.headingIdx >= 0 && headings[src.headingIdx]) {
+        target = { mode: 'heading', idx: src.headingIdx, title: headings[src.headingIdx].title, label: headings[src.headingIdx].title };
+      } else {
+        target = await pickParagraphForImage(sec, { defaultHeading: 'Lavagna', title: 'Dove inserire la Lavagna?' });
+        if (!target) return;
+      }
+      const im = await saveImage({ blob: savedRes.blob, w: savedRes.w, h: savedRes.h }, sec.notebookId);
+      const cap = `Lavagna · ${String(savedRes.title || sec.title).replace(/[\[\]\n]/g, ' ').trim().slice(0, 60)}`;
+      const prevMd = sec.md;
+      ReadHist.push(sec.id, prevMd);
+      const placedIn = await insertImagesAtParagraph(sec, target, [imageMd(im.id, cap)]);
+      const y = pageScrollY();
+      route();
+      pageScrollTo(y);
+      toast(placedIn && placedIn !== 'in fondo' ? `Lavagna inserita in “${placedIn}”` : 'Lavagna inserita nella sezione', '', {
+        label: 'Annulla',
+        fn: async () => { sec.md = prevMd; await saveSection(sec); const yy = pageScrollY(); route(); pageScrollTo(yy); }
+      });
     }
   });
 }

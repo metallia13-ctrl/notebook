@@ -8,7 +8,7 @@
 
 :root {
   /* v5.13: la versione di questo file (l’app controlla che tutti i file siano della stessa) */
-  --nb-css-ver: '5.27';
+  --nb-css-ver: '5.28';
   --ui-font: "Bricolage Grotesque", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono-font: ui-monospace, "Cascadia Code", Consolas, monospace;
   --r-sm: 8px;
@@ -8788,3 +8788,137 @@ body.essential-mode .sec-extra [data-act="focus"] {
   .rec-item { flex-direction: column; align-items: stretch; padding-right: 0; }
   .rec-item-acts { padding: 0 12px 10px; justify-content: flex-end; }
 }
+
+/* =====================================================================
+   v5.28: Scrittura a mano estesa ai margini laterali + generatore Lavagna
+   ===================================================================== */
+.app { overflow-x: clip; }
+
+.ink-pad {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+.notes.inking > .ink-pad {
+  pointer-events: auto;
+  touch-action: none;
+  cursor: crosshair;
+  background:
+    linear-gradient(to right,
+      color-mix(in srgb, var(--accent) 4.5%, transparent) 0,
+      color-mix(in srgb, var(--accent) 4.5%, transparent) var(--ink-ml, 0px),
+      transparent var(--ink-ml, 0px),
+      transparent calc(100% - var(--ink-mr, 0px)),
+      color-mix(in srgb, var(--accent) 4.5%, transparent) calc(100% - var(--ink-mr, 0px)),
+      color-mix(in srgb, var(--accent) 4.5%, transparent) 100%);
+}
+.notes.inking > .ink-pad::before,
+.notes.inking > .ink-pad::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  pointer-events: none;
+  border-left: 1px dashed color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.notes.inking > .ink-pad::before { left: var(--ink-ml, 0px); }
+.notes.inking > .ink-pad::after { right: var(--ink-mr, 0px); }
+.notes.inking[data-ink-tool="hand"] > .ink-pad { cursor: grab; touch-action: pan-y; }
+.notes.inking[data-ink-tool="eraser"] > .ink-pad { cursor: cell; }
+.notes.inking[data-ink-tool="lasso"] > .ink-pad { cursor: default; }
+.notes.inking[data-ink-tool="text"] > .ink-pad { cursor: text; }
+
+.ink-mbtn {
+  min-height: 32px;
+  padding: 0 9px;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+.ink-mbtn.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+@media (min-width: 820px) {
+  body.ink-m-both:not(.split-open):not(.pad-open):not(.sh-open):not(.embed):not(.print-page):not(.focus-on) .view {
+    max-width: min(760px, 54vw);
+    margin-left: max(248px, calc((100vw - min(760px, 54vw)) / 2 + 116px));
+  }
+  body.nav-hidden.ink-m-both:not(.split-open):not(.pad-open):not(.sh-open):not(.embed):not(.print-page):not(.focus-on) .view {
+    max-width: min(780px, 56vw);
+    margin-left: calc((100vw - min(780px, 56vw)) / 2);
+  }
+  body.ink-m-right:not(.split-open):not(.pad-open):not(.sh-open):not(.embed):not(.print-page):not(.focus-on) .view {
+    max-width: min(820px, calc((100vw - 248px) * 0.62));
+    margin-left: 248px;
+    margin-right: auto;
+  }
+  body.nav-hidden.ink-m-right:not(.split-open):not(.pad-open):not(.sh-open):not(.embed):not(.print-page):not(.focus-on) .view {
+    max-width: min(860px, 60vw);
+    margin-left: 56px;
+    margin-right: auto;
+  }
+  body.ink-m-left:not(.split-open):not(.pad-open):not(.sh-open):not(.embed):not(.print-page):not(.focus-on) .view {
+    max-width: min(820px, calc((100vw - 248px) * 0.62));
+    margin-left: auto;
+    margin-right: 24px;
+  }
+  body.nav-hidden.ink-m-left:not(.split-open):not(.pad-open):not(.sh-open):not(.embed):not(.print-page):not(.focus-on) .view {
+    max-width: min(860px, 60vw);
+    margin-left: auto;
+    margin-right: 24px;
+  }
+}
+@media (min-width: 820px) and (max-width: 899px) {
+  body.ink-m-both:not(.split-open):not(.pad-open):not(.sh-open):not(.embed):not(.print-page):not(.focus-on) .view {
+    max-width: 60vw;
+    margin-left: 20vw;
+  }
+  body.ink-m-right:not(.split-open):not(.pad-open):not(.sh-open):not(.embed):not(.print-page):not(.focus-on) .view {
+    max-width: 62vw;
+    margin-left: 16px;
+  }
+  body.ink-m-left:not(.split-open):not(.pad-open):not(.sh-open):not(.embed):not(.print-page):not(.focus-on) .view {
+    max-width: 62vw;
+    margin-left: auto;
+    margin-right: 16px;
+  }
+}
+
+/* Generatore Lavagna */
+.lav-form { display: flex; flex-direction: column; gap: 10px; }
+.lav-status {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  font-size: 0.9rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.lav-status.is-err {
+  background: color-mix(in srgb, var(--danger, #dc2626) 14%, var(--surface-2));
+  color: var(--danger, #f87171);
+}
+.lav-prev {
+  margin-top: 12px;
+  text-align: center;
+}
+.lav-prev img {
+  display: block;
+  width: 100%;
+  max-height: 46vh;
+  object-fit: contain;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: #171b21;
+}
+.lav-acts { flex-wrap: wrap; }

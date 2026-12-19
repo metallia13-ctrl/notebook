@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="nb-ver" content="5.13">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Notebook – Test automatici (v5.27)</title>
+  <title>Notebook – Test automatici (v5.28)</title>
   <style>
     :root { font-family: system-ui, -apple-system, sans-serif; color-scheme: dark light; }
     body { max-width: 900px; margin: 24px auto; padding: 0 16px 60px; line-height: 1.5; background: #0f172a; color: #e2e8f0; }
@@ -208,6 +208,26 @@
       state.sections = prevSecs;
       eq(peers.length, 1);
       eq(peers[0].id, 's2');
+    });
+
+    suite('6. Margini a mano e generatore Lavagna (v5.28)');
+    test('inkBlocksOf esclude .ink-pad, svg e .ink-selbar mantenendo stabili gli indici blocco', () => {
+      const art = document.createElement('article');
+      art.innerHTML = '<p>Uno</p><p>Due</p><div class="ink-pad"></div><svg class="notes-ink"></svg><div class="ink-selbar"></div>';
+      eq(inkBlocksOf(art).length, 2);
+    });
+    test('parseLavagnaFallback estrae titoli, frecce e punti chiave puliti dal Markdown', () => {
+      const md = '## Gangli della base\n- Corteccia → Striato → Pallido\n- =={{c|{{k|Via diretta}}}}== disinibisce il talamo';
+      const spec = parseLavagnaFallback('Gangli', md);
+      eq(spec.cards.length, 1);
+      assert(spec.flow.length >= 2, 'Deve estrarre il circuito a frecce');
+      assert(spec.examTip.includes('Via diretta'), 'Deve includere le parole chiave nel promemoria');
+    });
+    test('renderLavagnaCanvas produce un canvas 16:9 valido', () => {
+      const spec = parseLavagnaFallback('Test', '## Titolo\n- Punto 1\n- Punto 2');
+      const cv = renderLavagnaCanvas(spec, { theme: 'dark', ratio: '16:9' });
+      eq(cv.width, 1600);
+      eq(cv.height, 960);
     });
 
     // Render risultati
