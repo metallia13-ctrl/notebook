@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.29';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.30';
 /* StudyHub Notebook — 06-app.js
    L’app intorno: impostazioni, StudyHub, link, guida, aiuto e tutorial, pagina Altro, Affianca, blocco note, Riprendi, protezione dei dati, avvio.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -1856,6 +1856,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.30", title: "Sottoparagrafi in un tocco da Leggi e da Modifica", html: `      <ul>
+        <li><strong>§ Sottopar. nella barra di selezione (Leggi e Cloze)</strong>: seleziona una o più voci puntate (anche trascinando su due voci di fila o usandole con <em>＋ Altra parte</em>) e tocca <strong>§ Sottopar.</strong>: diventano subito sottoparagrafi richiudibili del livello giusto (<code>###</code> o <code>####</code>), pulendo grassetto/due punti e de-rientando da solo tutti i sottopunti, mantenendo intatti cloze, colori e parole chiave.</li>
+        <li><strong>Da un titolo intero</strong>: se selezioni un titolo che contiene sotto un elenco puntato e tocchi <strong>§ Sottopar.</strong>, si apre la checklist rapida di tutte le sue voci per trasformarne quante vuoi in sottoparagrafi in un solo colpo.</li>
+        <li><strong>Anche in Modifica</strong>: pulsante <strong>§ Sottopar.</strong> nella barra dell’editor (funziona sia in Anteprima sia in Codice).</li>
+      </ul>` },
   { v: "5.29", title: "Paragrafi “In più” e Versione ridotta delle sezioni", html: `      <ul>
         <li><strong>⭐ Segna i paragrafi “In più”</strong>: in <em>Leggi</em> tocca <strong>⭐ In più</strong> per contrassegnare con un clic i paragrafi non indispensabili per passare l’esame (dettagli graditi dai professori o approfondimenti per la lode), oppure scegli dall’elenco completo dei titoli. La scelta si sincronizza anche su Drive.</li>
         <li><strong>✂️ Versione ridotta / 📄 Completa</strong>: appena una sezione ha almeno un paragrafo “In più”, in cima compare il selettore rapido per nasconderli al volo (Versione ridotta) o mostrarli con un badge dorato nella versione normale (Completa).</li>

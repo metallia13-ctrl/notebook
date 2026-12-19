@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="nb-ver" content="5.13">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Notebook – Test automatici (v5.29)</title>
+  <title>Notebook – Test automatici (v5.30)</title>
   <style>
     :root { font-family: system-ui, -apple-system, sans-serif; color-scheme: dark light; }
     body { max-width: 900px; margin: 24px auto; padding: 0 16px 60px; line-height: 1.5; background: #0f172a; color: #e2e8f0; }
@@ -255,6 +255,49 @@
       const sec = { id: 'tx3', md, paraStates: { '2:cap 2#1': 'study' }, paraExtra: { '3:dettaglio extra#1': 1 } };
       const out = extractSectionMd(sec, { lane: 'study', reduced: true });
       assert(out.includes('Nuovo 2') && !out.includes('Base 1') && !out.includes('Extra 2'), out);
+    });
+
+    suite('8. Creazione rapida sottoparagrafi (v5.30)');
+    test('cleanSubHeadingLine pulisce grassetto (anche spezzato da cloze) e due punti', () => {
+      const a = cleanSubHeadingLine("**Corno d'Ammone (==Ippocampo Propriamente Detto==):**", true);
+      eq(a.title, "Corno d'Ammone (==Ippocampo Propriamente Detto==)");
+      eq(a.inlineBody, '');
+      const a2 = cleanSubHeadingLine("**Corno d'Ammone (**==Ippocampo Propriamente Detto==**):**", true);
+      eq(a2.title, "Corno d'Ammone (==Ippocampo Propriamente Detto==)");
+      eq(a2.inlineBody, '');
+      const b = cleanSubHeadingLine('**Fimbria:** Benderella di sostanza bianca', false);
+      eq(b.title, 'Fimbria');
+      eq(b.inlineBody, 'Benderella di sostanza bianca');
+    });
+    test('promoteBulletsToSubparagraphs trasforma due voci selezionate in H4 e de-rienta i sottopunti', () => {
+      const md = [
+        '### A) Ippocampo Ventrale',
+        '',
+        "- **Corno d'Ammone (==Ippocampo Propriamente Detto==):**",
+        '  - Formazione ==longitudinale== di circa 5 cm;',
+        '  - Delimita il solco.',
+        '- **Giro Dentato (o ==Fascia Dentata==):**',
+        '  - Striscia dentellata;',
+        '    - Sotto-dettaglio annidato;',
+        '- **Fimbria:**',
+        '  - Benderella bianca.'
+      ].join('\n');
+      const r = findSourceRangeLoose(md, "Corno d'Ammone (Ippocampo Propriamente Detto):\nFormazione longitudinale di circa 5 cm;\nDelimita il solco.\nGiro Dentato (o Fascia Dentata):", 0);
+      assert(!!r, 'Deve trovare la selezione su più voci');
+      const res = promoteBulletsToSubparagraphs(md, [r]);
+      eq(res.count, 2);
+      assert(res.md.includes("#### Corno d'Ammone (==Ippocampo Propriamente Detto==)"), res.md);
+      assert(res.md.includes('#### Giro Dentato (o ==Fascia Dentata==)'), res.md);
+      assert(res.md.includes('\n- Formazione ==longitudinale== di circa 5 cm;'), 'Sottopunti de-rientati a livello 0');
+      assert(res.md.includes('\n  - Sotto-dettaglio annidato;'), 'Sotto-sottopunto mantiene rientro relativo');
+      assert(res.md.includes('- **Fimbria:**'), 'Le voci non selezionate restano intatte');
+    });
+    test('listTopBulletsUnderHeading elenca solo le voci principali sotto un titolo', () => {
+      const md = '### A) Ippocampo Ventrale\n- **Corno:**\n  - Sotto 1\n- **Giro:**\n  - Sotto 2\n### B) Altro\n- Altro 1';
+      const list = listTopBulletsUnderHeading(md, 0);
+      eq(list.length, 2);
+      eq(list[0].title, 'Corno');
+      eq(list[1].title, 'Giro');
     });
 
     // Render risultati

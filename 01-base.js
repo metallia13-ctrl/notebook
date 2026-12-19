@@ -10,14 +10,14 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '5.29';
+const APP_VERSION = '5.30';
 /* v5.13: ogni file dice la sua versione (la riga in cima a ogni file e, per lo stile e la pagina,
    --nb-css-ver e <meta name="nb-ver">). Qui c’è quella che serve: se su GitHub resta un file
    vecchio, l’app se ne accorge e lo dice, invece di funzionare a metà. */
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.29';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.30';
 const NB_FILE_WANT = {
-  '01-base.js': '5.29', '02-notebook.js': '5.29', '03-flashcard.js': '5.26', '04-pdf.js': '5.24', '05-clinica.js': '5.14',
-  '06-app.js': '5.29', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.15', 'style.css': '5.29', 'index.html': '5.13'
+  '01-base.js': '5.30', '02-notebook.js': '5.30', '03-flashcard.js': '5.26', '04-pdf.js': '5.24', '05-clinica.js': '5.14',
+  '06-app.js': '5.30', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.15', 'style.css': '5.29', 'index.html': '5.13'
 };
 const verNo = v => { const m = String(v || '').match(/(\d+)\.(\d+)/); return m ? +m[1] * 1000 + +m[2] : 0; };
 function fileVersions() {
@@ -3661,7 +3661,7 @@ const stripMarks = md => {
 // elenco, titoli e citazioni a inizio riga, separatori delle tabelle
 const MARKUP_GAP = '(?:\\*{1,3}|_{1,2}|==|~~|`|\\{\\{(?:u[cafismygbpovrtlk]?|[cafismygbpovrtlk])\\||\\}\\}|<[^>\\n]{1,80}>|::(?:(?!==)[^\\n])*(?===)|\\]\\([^)\\n]*\\)|\\[\\[(?:[^\\]|\\n]*\\|)?|\\]\\]|\\[|\\\\(?=[!-/:-@\\[-`{-~])|(?:^|(?<=\\n))[ \\t]*(?:[-*+]|\\d{1,3}[.)]|#{1,6}|>)[ \\t]+|[ \\t]*\\|[ \\t]*)*';
 // caratteri che nel Markdown possono essere scritti come entità HTML
-const CHAR_ALT = { '&': '(?:&|&amp;)', '<': '(?:<|&lt;)', '>': '(?:>|&gt;)', '"': '(?:"|&quot;)', '\u00a0': '(?:\u00a0|&nbsp;| )', '’': '(?:’|\')', '‘': '(?:‘|\')', '“': '(?:“|")', '”': '(?:”|")' };
+const CHAR_ALT = { '&': '(?:&|&amp;)', '<': '(?:<|&lt;)', '>': '(?:>|&gt;)', '"': '(?:"|&quot;|“|”)', '\u00a0': '(?:\u00a0|&nbsp;| )', "'": "(?:'|’|‘)", '’': "(?:’|')", '‘': "(?:‘|')", '“': '(?:“|")', '”': '(?:”|")' };
 const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function countOccurrences(hay, needle) {
   if (!needle) return 0;
@@ -3708,6 +3708,23 @@ function findSourceRange(md, selText, occurrence) {
   const preOpen = closes > opens ? md.slice(Math.max(0, r.start - 5), r.start).match(/\{\{(?:u[cafismygbpovrtlk]?|[cafismygbpovrtlk])\|$/) : null;
   if (preOpen) r.start -= preOpen[0].length;
   return r;
+}
+// v5.30: versione tollerante per selezioni lunghe (su più voci/paragrafi o con note ⓘ in mezzo)
+function findSourceRangeLoose(md, selText, occurrence = 0) {
+  const clean = String(selText || '').replace(/[ⓘ⭐🏷️]/g, ' ').replace(/\+\s*(?:In più|Da studiare)/g, ' ');
+  const direct = findSourceRange(md, clean, occurrence);
+  if (direct) return direct;
+  const lines = clean.split(/\n+/).map(l => l.replace(/[\s\u00a0]+/g, ' ').trim()).filter(l => l.length >= 2);
+  if (!lines.length) return null;
+  const head = lines[0].slice(0, 80);
+  const tail = lines[lines.length - 1].slice(-80);
+  const r1 = findSourceRange(md, head, occurrence) || findSourceRange(md, head.slice(0, 36), occurrence);
+  if (!r1) return null;
+  if (lines.length === 1 && clean.length <= 120) return r1;
+  const sub = md.slice(r1.start);
+  const r2 = findSourceRange(sub, tail, 0) || findSourceRange(sub, tail.slice(-36), 0);
+  if (r2) return { start: r1.start, end: r1.start + r2.end };
+  return r1;
 }
 
 // Applica (o toglie) cloze, colore o sottolineatura a un intervallo del Markdown

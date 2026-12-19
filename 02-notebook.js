@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.29';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.30';
 /* StudyHub Notebook — 02-notebook.js
    Notebook e sezioni: elenchi, modalità di studio (Cloze, Leggi, Orale, Pagina bianca, Domande, Mappe, Video, Audio, Modifica), importazione, scrittura a mano, etichette.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -5459,6 +5459,7 @@ function modeEdit(sec, body, opts = {}) {
           <button class="btn sm ghost" type="button" data-ins="olist" title="Elenco numerato">1.</button>
           <button class="btn sm ghost" type="button" data-indent="1" title="Sposta a destra (Tab)">→</button>
           <button class="btn sm ghost" type="button" data-indent="-1" title="Riduci rientro (Maiusc+Tab)">←</button>
+          <button class="btn sm" type="button" data-act="subpar-ed" title="Trasforma le voci o il testo selezionato in sottoparagrafi (de-rienta da solo i sottopunti)">§ Sottopar.</button>
         </span>
       </div>
       <div class="ed-row ed-row-2">
@@ -6048,6 +6049,40 @@ function modeEdit(sec, body, opts = {}) {
     refresh();
   }, body);
   on('[data-indent]', 'click', e => { pushHist(true); ta.focus(); indentLines(ta, +e.currentTarget.dataset.indent); pushHist(true); refresh(); }, body);
+  on('[data-act="subpar-ed"]', 'click', async () => {
+    wy.flush();
+    const md = ta.value;
+    let s0 = ta.selectionStart ?? 0, s1 = ta.selectionEnd ?? s0;
+    const sel = document.getSelection();
+    const wyEl = $('#edWy', body);
+    if (wyEl && sel && sel.rangeCount && wyEl.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+      const selStr = sel.toString().trim();
+      if (selStr) {
+        const pre = document.createRange();
+        pre.setStart(wyEl, 0);
+        pre.setEnd(sel.getRangeAt(0).startContainer, sel.getRangeAt(0).startOffset);
+        const norm = x => x.replace(/\s+/g, ' ');
+        const occ = countOccurrences(norm(pre.toString()), norm(selStr));
+        const r = findSourceRangeLoose(md, selStr, occ);
+        if (r) { s0 = r.start; s1 = r.end; }
+      } else {
+        const node = sel.getRangeAt(0).startContainer;
+        const el = (node.nodeType === 1 ? node : node.parentElement)?.closest('li, p, h1, h2, h3, h4');
+        const txt = el ? el.textContent.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+        if (txt) {
+          const r = findSourceRangeLoose(md, txt, 0);
+          if (r) { s0 = r.start; s1 = r.end; }
+        }
+      }
+    }
+    const res = await promoteRangeInteractive(md, [{ start: s0, end: Math.max(s0, s1) }]);
+    if (!res || res.md === md) return;
+    pushHist(true);
+    ta.value = res.md;
+    pushHist(true);
+    refresh();
+    toast(res.count === 1 ? `Sottoparagrafo creato: “${res.titles[0] || ''}”` : `${res.count} sottoparagrafi creati`, '', { label: 'Annulla', fn: doUndo });
+  }, body);
   on('[data-mark]', 'click', e => {
     const k = e.currentTarget.dataset.mark;
     closePops();
@@ -7573,6 +7608,7 @@ function readingToolsHtml() {
     <button type="button" class="rt-btn rt-pend" data-rt="clearpend" hidden title="Lascia perdere le parti tenute da parte">✕ <span class="rt-pend-n"></span></button>
     <button type="button" class="rt-btn rt-add" data-rt="add" title="Tiene da parte questa selezione: selezionane un’altra e poi scegli Cloze o un colore per tutte. Al computer: tieni premuto Ctrl (⌘ sul Mac) mentre selezioni">＋ Altra parte</button>
     <button type="button" class="rt-btn rt-edit" data-rt="edit" title="Apre Modifica con il cursore su questo testo">✎ Modifica</button>
+    <button type="button" class="rt-btn" data-rt="subpar" title="Trasforma una o più voci (con i loro sottopunti) o un paragrafo selezionato in sottoparagrafi richiudibili">§ Sottopar.</button>
     <button type="button" class="rt-btn" data-rt="move" title="Sposta il paragrafo, il titolo o le voci selezionate in un’altra sezione">↗ Sposta</button>
     <button type="button" class="rt-btn" data-rt="pnote" title="Aggiunge una nota che compare come ⓘ dopo il testo scelto">ⓘ Nota</button>
     <button type="button" class="rt-btn" data-rt="cloze" title="Nascondi nel Cloze">Cloze</button>
@@ -7688,6 +7724,321 @@ function insertInto(md, text, where) {
   const body = shift ? text.split('\n').map(l => { const lv = headingLevel(l); return lv ? `${'#'.repeat(Math.min(6, lv + shift))}${l.slice(lv)}` : l; }).join('\n') : text;
   return joinMd(joinMd(md.slice(0, cut), body), md.slice(cut));
 }
+/* =====================================================================
+   v5.30: Creazione rapida di sottoparagrafi (1 tocco da Leggi o Modifica)
+   Trasforma una o più voci di elenco selezionate (con i loro sottopunti,
+   de-rientati automaticamente) o un blocco di testo in sottoparagrafi
+   richiudibili (### / ####) preservando cloze, colori, note e parole chiave.
+   ===================================================================== */
+function enclosingHeadingLevel(lines, lineIdx) {
+  let fence = false;
+  let lastLv = 0;
+  for (let i = 0; i < Math.min(lineIdx, lines.length); i++) {
+    if (/^\s*```/.test(lines[i])) { fence = !fence; continue; }
+    if (fence) continue;
+    const lv = headingLevel(lines[i]);
+    if (lv >= 1 && lv <= 4) lastLv = lv;
+  }
+  return lastLv ? Math.min(4, lastLv + 1) : 3;
+}
+
+function cleanSubHeadingLine(rawBody, hasChildren = false) {
+  let s = String(rawBody || '').trim();
+  if (!s) return { title: '', inlineBody: '' };
+  const stripHeadingBold = t => t.replace(/\*\*/g, '').replace(/:+\s*$/, '').trim();
+  // 1) Prefisso in grassetto seguito da testo sulla stessa riga: **Titolo:** resto  oppure  **Titolo**: resto
+  const mBoldColon = s.match(/^\*\*([^*\n]+?):\*\*\s+(.+)$/) || s.match(/^\*\*([^*\n]+?)\*\*\s*:\s+(.+)$/);
+  if (mBoldColon) {
+    return { title: stripHeadingBold(mBoldColon[1]), inlineBody: mBoldColon[2].trim() };
+  }
+  // 2) Intera riga in grassetto (anche se spezzato da cloze/evidenziature, es. **Corno (**==Ippocampo==**):**)
+  if (/^\*\*/.test(s) && /(?:\*\*\s*:?|:\s*\*\*)\s*$/.test(s)) {
+    return { title: stripHeadingBold(s), inlineBody: '' };
+  }
+  // 3) Riga che termina con ":" senza testo dopo
+  if (/:\s*$/.test(s) && !/::\s*$/.test(s)) {
+    return { title: s.replace(/:+\s*$/, '').trim(), inlineBody: '' };
+  }
+  // 4) "Etichetta breve: testo" sulla stessa riga (evitando "::" degli indizi cloze e URL http://)
+  const colIdx = (() => {
+    for (let i = 2; i < Math.min(s.length - 2, 72); i++) {
+      if (s[i] === ':' && s[i - 1] !== ':' && s[i + 1] === ' ' && !/https?$/i.test(s.slice(Math.max(0, i - 5), i))) return i;
+    }
+    return -1;
+  })();
+  if (colIdx > 0) {
+    const left = s.slice(0, colIdx).trim();
+    const right = s.slice(colIdx + 1).trim();
+    const unbalCz = (left.match(/==/g) || []).length % 2 !== 0;
+    const unbalMk = (left.match(/\{\{/g) || []).length !== (left.match(/\}\}/g) || []).length;
+    if (!unbalCz && !unbalMk && right) {
+      return { title: stripHeadingBold(left), inlineBody: right };
+    }
+  }
+  // 5) Voce con sottopunti o frase corta: tutta la riga diventa titolo
+  return { title: s.replace(/:+\s*$/, '').trim(), inlineBody: '' };
+}
+
+function listTopBulletsUnderHeading(md, headingLineIdx) {
+  const lines = String(md || '').replace(/\r\n?/g, '\n').split('\n');
+  const hLv = headingLevel(lines[headingLineIdx] || '');
+  if (!hLv) return [];
+  let end = lines.length;
+  let fence = false;
+  for (let i = headingLineIdx + 1; i < lines.length; i++) {
+    if (/^\s*```/.test(lines[i])) { fence = !fence; continue; }
+    if (fence) continue;
+    const lv = headingLevel(lines[i]);
+    if (lv && lv <= hLv) { end = i; break; }
+  }
+  const listLines = [];
+  fence = false;
+  for (let i = headingLineIdx + 1; i < end; i++) {
+    if (/^\s*```/.test(lines[i])) { fence = !fence; continue; }
+    if (fence) continue;
+    if (mvIsList(lines[i])) listLines.push(i);
+  }
+  if (!listLines.length) return [];
+  const minInd = Math.min(...listLines.map(i => indentOf(lines[i])));
+  return listLines
+    .filter(i => indentOf(lines[i]) === minInd)
+    .map(i => {
+      const body = lines[i].replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '');
+      const { title } = cleanSubHeadingLine(body, true);
+      const plain = stripMarks(stripCloze(title)).replace(/\*\*|__|`/g, '').trim() || title;
+      return { line: i, title: plain };
+    })
+    .filter(x => x.title);
+}
+
+function promoteBulletsToSubparagraphs(md, charRanges, { level = 0, exactLines = null } = {}) {
+  const src = String(md || '').replace(/\r\n?/g, '\n');
+  const lines = src.split('\n');
+  const offs = [];
+  let pos = 0;
+  for (const l of lines) { offs.push(pos); pos += l.length + 1; }
+  const lineAt = p => { let i = 0; while (i + 1 < offs.length && offs[i + 1] <= p) i++; return i; };
+
+  const targetLines = new Set();
+  if (Array.isArray(exactLines) && exactLines.length) {
+    exactLines.forEach(idx => { if (idx >= 0 && idx < lines.length && mvIsList(lines[idx])) targetLines.add(idx); });
+  } else {
+    for (const r of (charRanges || [])) {
+      const a = lineAt(Math.max(0, r.start));
+      const b = lineAt(Math.max(r.start, (r.end || r.start) - 1));
+      const inRange = [];
+      for (let i = a; i <= b && i < lines.length; i++) {
+        if (mvIsList(lines[i])) inRange.push(i);
+      }
+      if (!inRange.length) continue;
+      const baseInd = Math.min(...inRange.map(i => indentOf(lines[i])));
+      inRange.forEach(i => { if (indentOf(lines[i]) === baseInd) targetLines.add(i); });
+    }
+  }
+  if (!targetLines.size) return { md: src, count: 0, titles: [] };
+
+  const sortedAsc = [...targetLines].sort((a, b) => a - b);
+  const titles = [];
+  // Elaboro dal basso verso l'alto così gli indici sopra restano validi
+  for (let ti = sortedAsc.length - 1; ti >= 0; ti--) {
+    const idx = sortedAsc[ti];
+    const baseInd = indentOf(lines[idx]);
+    // Trova tutto il sotto-albero della voce (sottovoci con rientro > baseInd e righe di continuazione)
+    let endIdx = idx;
+    for (let k = idx + 1; k < lines.length; k++) {
+      const l = lines[k];
+      if (!l.trim()) {
+        let nxt = k + 1;
+        while (nxt < lines.length && !lines[nxt].trim()) nxt++;
+        if (nxt < lines.length && !headingLevel(lines[nxt]) && indentOf(lines[nxt]) > baseInd) { endIdx = k; continue; }
+        break;
+      }
+      if (headingLevel(l)) break;
+      if (indentOf(l) > baseInd) { endIdx = k; continue; }
+      break;
+    }
+    while (endIdx > idx && !lines[endIdx].trim()) endIdx--;
+
+    const rawBody = lines[idx].replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '');
+    const children = lines.slice(idx + 1, endIdx + 1);
+    const hasChildren = children.some(l => l.trim());
+    const { title, inlineBody } = cleanSubHeadingLine(rawBody, hasChildren);
+    if (!title) continue;
+    const lv = level >= 1 && level <= 4 ? level : enclosingHeadingLevel(lines, idx);
+    const plainTitle = stripMarks(stripCloze(title)).replace(/\*\*|__|`/g, '').trim() || title;
+    titles.unshift(plainTitle);
+
+    // De-rienta i sottopunti portandoli a livello 0 (preservando eventuali sotto-sottopunti)
+    let dedented = [];
+    if (hasChildren) {
+      const childMin = Math.min(...children.filter(l => l.trim()).map(indentOf));
+      dedented = children.map(l => {
+        if (!l.trim()) return '';
+        const expanded = l.replace(/^\t+/, m => '  '.repeat(m.length));
+        return childMin > 0 ? expanded.replace(new RegExp(`^ {0,${childMin}}`), '') : expanded;
+      });
+    }
+
+    const rep = [`${'#'.repeat(lv)} ${title}`];
+    if (inlineBody || dedented.length) rep.push('');
+    if (inlineBody) rep.push(dedented.some(mvIsList) ? `- ${inlineBody}` : inlineBody);
+    if (dedented.length) rep.push(...dedented);
+
+    const needBefore = idx > 0 && lines[idx - 1].trim() !== '';
+    const needAfter = endIdx + 1 < lines.length && lines[endIdx + 1].trim() !== '';
+    const fullRep = [...(needBefore ? [''] : []), ...rep, ...(needAfter ? [''] : [])];
+    lines.splice(idx, endIdx - idx + 1, ...fullRep);
+  }
+
+  return { md: lines.join('\n').replace(/\n{3,}/g, '\n\n'), count: titles.length, titles };
+}
+
+function promoteProseToSubparagraph(md, start, end, forcedTitle = '', { level = 0 } = {}) {
+  const src = String(md || '').replace(/\r\n?/g, '\n');
+  const lines = src.split('\n');
+  const offs = [];
+  let pos = 0;
+  for (const l of lines) { offs.push(pos); pos += l.length + 1; }
+  const lineAt = p => { let i = 0; while (i + 1 < offs.length && offs[i + 1] <= p) i++; return i; };
+  const a = lineAt(Math.max(0, start));
+  const lineA = lines[a] || '';
+  const lv = level >= 1 && level <= 4 ? level : enclosingHeadingLevel(lines, a);
+  const parsed = !forcedTitle ? cleanSubHeadingLine(lineA, false) : null;
+  if (parsed && parsed.title && parsed.inlineBody) {
+    const needBefore = a > 0 && lines[a - 1].trim() !== '';
+    const rep = [...(needBefore ? [''] : []), `${'#'.repeat(lv)} ${parsed.title}`, '', parsed.inlineBody];
+    lines.splice(a, 1, ...rep);
+    const plain = stripMarks(stripCloze(parsed.title)).replace(/\*\*|__|`/g, '').trim() || parsed.title;
+    return { md: lines.join('\n').replace(/\n{3,}/g, '\n\n'), count: 1, titles: [plain] };
+  }
+  const title = String(forcedTitle || '').trim();
+  if (!title) return null;
+  const needBefore = a > 0 && lines[a - 1].trim() !== '';
+  const rep = [...(needBefore ? [''] : []), `${'#'.repeat(lv)} ${title}`, ''];
+  lines.splice(a, 0, ...rep);
+  return { md: lines.join('\n').replace(/\n{3,}/g, '\n\n'), count: 1, titles: [title] };
+}
+
+async function pickBulletsToSubparSheet(headingTitle, bullets, defaultLv) {
+  return new Promise(resolve => {
+    const picked = new Set(bullets.map(b => b.line));
+    let lv = defaultLv;
+    const sh = openSheet(`
+      <h2>§ Trasforma in sottoparagrafi</h2>
+      <p class="sheet-sub">Sotto <strong>${esc(headingTitle)}</strong>: spunta le voci che vuoi promuovere a sottoparagrafi richiudibili (i sottopunti vengono de-rientati da soli).</p>
+      <div class="inline" style="margin:6px 0 8px">
+        <button type="button" class="btn sm ghost" data-spb="all">Tutte (${bullets.length})</button>
+        <button type="button" class="btn sm ghost" data-spb="none">Nessuna</button>
+        <label class="inline" style="margin-left:auto;font-size:0.86rem"><span>Livello:</span>
+          <select class="input" id="spbLv" style="width:auto;padding:4px 8px">
+            <option value="3" ${lv === 3 ? 'selected' : ''}>H3 (###)</option>
+            <option value="4" ${lv === 4 ? 'selected' : ''}>H4 (####)</option>
+          </select></label>
+      </div>
+      <ul class="cand pick-list" id="spbList">${bullets.map(b => `
+        <li><label class="check"><input type="checkbox" value="${b.line}" checked><span>${esc(b.title)}</span></label></li>`).join('')}</ul>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" data-spb="no">Annulla</button>
+        <button type="button" class="btn primary" data-spb="ok">Crea sottoparagrafi</button>
+      </div>`, { label: 'Trasforma in sottoparagrafi', onClose: v => resolve(v || null) });
+    sh.el.addEventListener('change', e => {
+      if (e.target.id === 'spbLv') { lv = +e.target.value || defaultLv; return; }
+      const cb = e.target.closest('#spbList input[type="checkbox"]');
+      if (!cb) return;
+      const n = +cb.value;
+      if (cb.checked) picked.add(n); else picked.delete(n);
+    });
+    sh.el.addEventListener('click', e => {
+      const b = e.target.closest('[data-spb]');
+      if (!b) return;
+      const k = b.dataset.spb;
+      if (k === 'no') { sh.close(null); return; }
+      if (k === 'all') { bullets.forEach(x => picked.add(x.line)); $$('#spbList input', sh.el).forEach(cb => { cb.checked = true; }); return; }
+      if (k === 'none') { picked.clear(); $$('#spbList input', sh.el).forEach(cb => { cb.checked = false; }); return; }
+      if (!picked.size) { toast('Spunta almeno una voce'); return; }
+      sh.close({ lines: [...picked], level: lv });
+    });
+  });
+}
+
+async function promoteRangeInteractive(md, ranges) {
+  if (!ranges || !ranges.length) return null;
+  const src = String(md || '').replace(/\r\n?/g, '\n');
+  const lines = src.split('\n');
+  const offs = [];
+  let pos = 0;
+  for (const l of lines) { offs.push(pos); pos += l.length + 1; }
+  const lineAt = p => { let i = 0; while (i + 1 < offs.length && offs[i + 1] <= p) i++; return i; };
+
+  // 1) Se ci sono voci di elenco dentro la selezione → promozione istantanea in 1 tocco (zero finestre!)
+  const bulletRes = promoteBulletsToSubparagraphs(src, ranges);
+  if (bulletRes.count > 0) return bulletRes;
+
+  // 2) Se è stato selezionato un titolo che ha sotto un elenco puntato → checklist rapida delle voci da promuovere
+  const a = lineAt(Math.max(0, ranges[0].start));
+  const hLv = headingLevel(lines[a] || '');
+  if (hLv && ranges.length === 1) {
+    const bullets = listTopBulletsUnderHeading(src, a);
+    if (bullets.length) {
+      const hTitle = stripMarks(stripCloze(lines[a].replace(/^#+\s*/, ''))).replace(/\*\*|__|`/g, '').trim();
+      const pick = await pickBulletsToSubparSheet(hTitle, bullets, Math.min(4, hLv + 1));
+      if (!pick) return null;
+      return promoteBulletsToSubparagraphs(src, [], { exactLines: pick.lines, level: pick.level });
+    }
+  }
+
+  // 3) Paragrafo normale di testo: se inizia con "**Titolo:** testo" divide in 1 tocco; altrimenti chiede un titolo breve
+  const autoProse = promoteProseToSubparagraph(src, ranges[0].start, ranges[0].end, '');
+  if (autoProse) return autoProse;
+
+  const sample = stripMarks(stripCloze(src.slice(ranges[0].start, ranges[0].end)))
+    .replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim();
+  const suggested = sample.split(/\s+/).slice(0, 5).join(' ').replace(/[,;:.!?]+$/, '');
+  const title = await modal({
+    title: 'Nuovo sottoparagrafo',
+    text: 'Inserisce un titolo richiudibile subito sopra il testo selezionato.',
+    input: true,
+    value: suggested,
+    placeholder: 'Es. Corno d’Ammone',
+    confirm: 'Crea sottoparagrafo'
+  });
+  if (!title) return null;
+  return promoteProseToSubparagraph(src, ranges[0].start, ranges[0].end, title);
+}
+
+async function subparagraphFlow(sec, pieces) {
+  const ranges = [];
+  for (const pc of (pieces || [])) {
+    const r = findSourceRangeLoose(sec.md, pc.text, pc.occurrence);
+    if (r) ranges.push(r);
+  }
+  if (!ranges.length) {
+    toast('Non trovo questo testo negli appunti: prova a selezionare il titolo della voce o aprilo in Modifica', 'err');
+    return false;
+  }
+  const prevMd = sec.md;
+  const res = await promoteRangeInteractive(prevMd, ranges);
+  if (!res || !res.count || res.md === prevMd) return false;
+  ReadHist.push(sec.id, prevMd);
+  sec.md = res.md;
+  await saveSection(sec);
+  const y = pageScrollY();
+  route();
+  pageScrollTo(y);
+  toast(res.count === 1 ? `Sottoparagrafo creato: “${res.titles[0] || ''}”` : `${res.count} sottoparagrafi creati`, '', {
+    label: 'Annulla',
+    fn: async () => {
+      if (sec.md !== res.md) { toast('Non posso annullare: gli appunti sono cambiati nel frattempo', 'err'); return; }
+      sec.md = prevMd;
+      await saveSection(sec);
+      const yy = pageScrollY();
+      route();
+      pageScrollTo(yy);
+    }
+  });
+  return true;
+}
+
 async function moveBlockFlow(sec, selText, occurrence) {
   const r0 = findSourceRange(sec.md, selText, occurrence);
   if (!r0) { toast('Non ritrovo il testo selezionato negli appunti: prova a selezionarne un pezzo più corto', 'err'); return false; }
@@ -8224,6 +8575,10 @@ function setupReadingTools(container, sec) {
       if (useKw) bits.push('🔑 Chiave');
       return bits.length > 1 ? bits.join(' + ') : 'Fatto';
     };
+    if (kind === 'subpar') {
+      await subparagraphFlow(sec, pieces.length ? pieces : [c]);
+      return;
+    }
     if (pieces.length > 1 && !['gloss', 'clin', 'move', 'edit', 'card', 'map', 'link', 'lavagna'].includes(kind)) {
       // tutte le parti in un colpo, dalla più in fondo, così le posizioni prima non cambiano
       const rs = [];
