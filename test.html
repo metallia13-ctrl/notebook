@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="nb-ver" content="5.13">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Notebook – Test automatici (v5.28)</title>
+  <title>Notebook – Test automatici (v5.29)</title>
   <style>
     :root { font-family: system-ui, -apple-system, sans-serif; color-scheme: dark light; }
     body { max-width: 900px; margin: 24px auto; padding: 0 16px 60px; line-height: 1.5; background: #0f172a; color: #e2e8f0; }
@@ -228,6 +228,33 @@
       const cv = renderLavagnaCanvas(spec, { theme: 'dark', ratio: '16:9' });
       eq(cv.width, 1600);
       eq(cv.height, 960);
+    });
+
+    suite('7. Paragrafi “In più” e Versione ridotta (v5.29)');
+    test('analyzeSectionExtras gestisce ereditarietà su sottoparagrafi e conteggio radici', () => {
+      const md = 'Intro\n\n## Core\nTesto base\n### Dettaglio lode\nExtra 1\n## Approfondimento\nTesto extra\n### Sotto-extra\nExtra 2';
+      const sec = { id: 'tx1', md, paraExtra: { '3:dettaglio lode#1': 1, '2:approfondimento#1': 1 } };
+      const info = analyzeSectionExtras(sec);
+      assert(info.hasExtra, 'hasExtra deve essere true');
+      eq(info.extraRoots.length, 2, 'Le radici extra devono essere 2 (Sotto-extra eredita da Approfondimento)');
+      eq(info.byKey.get('3:sotto-extra#1').effective, 'extra');
+      eq(info.byKey.get('2:core#1').effective, 'core');
+    });
+    test('extractSectionMd in Versione ridotta nasconde i paragrafi In più preservando intro e core', () => {
+      const md = 'Intro essenziale\n\n## Core\nTesto ==base==\n### Dettaglio lode\nTesto ==extra==\n## Approfondimento\nSolo per lode\n### Sotto-extra\nAltro extra';
+      const sec = { id: 'tx2', md, paraExtra: { '3:dettaglio lode#1': 1, '2:approfondimento#1': 1 } };
+      const red = extractSectionMd(sec, { reduced: true });
+      assert(red.includes('Intro essenziale'), 'Deve mantenere l’intro');
+      assert(red.includes('Testo ==base=='), 'Deve mantenere i paragrafi essenziali');
+      assert(!red.includes('Dettaglio lode') && !red.includes('Testo ==extra=='), 'Deve nascondere il sottoparagrafo In più');
+      assert(!red.includes('Approfondimento') && !red.includes('Altro extra'), 'Deve nascondere il paragrafo In più e i suoi figli');
+      eq(countCloze(red), 1, 'In versione ridotta resta solo il cloze essenziale');
+    });
+    test('extractSectionMd combina correttamente Versione ridotta + corsia Differenzia', () => {
+      const md = '## Cap 1\nBase 1\n## Cap 2\nNuovo 2\n### Dettaglio extra\nExtra 2';
+      const sec = { id: 'tx3', md, paraStates: { '2:cap 2#1': 'study' }, paraExtra: { '3:dettaglio extra#1': 1 } };
+      const out = extractSectionMd(sec, { lane: 'study', reduced: true });
+      assert(out.includes('Nuovo 2') && !out.includes('Base 1') && !out.includes('Extra 2'), out);
     });
 
     // Render risultati

@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.28';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.29';
 /* StudyHub Notebook — 02-notebook.js
    Notebook e sezioni: elenchi, modalità di studio (Cloze, Leggi, Orale, Pagina bianca, Domande, Mappe, Video, Audio, Modifica), importazione, scrittura a mano, etichette.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -2464,6 +2464,194 @@ function laneFilterBarHtml(sec, lane, { compact = false } = {}) {
     </div>`;
 }
 
+/* =====================================================================
+   v5.29: Paragrafi “In più / Approfondimenti” e Versione ridotta
+   Segna i paragrafi non indispensabili per passare l’esame (cose in più
+   apprezzate dai professori) e passa con un tocco tra Completa e Ridotta.
+   ===================================================================== */
+const paraExtraOf = sec => (sec && sec.paraExtra && typeof sec.paraExtra === 'object' ? sec.paraExtra : {});
+
+function analyzeSectionExtras(sec) {
+  const md = String(sec?.md || '');
+  const { lines, list } = parseMdHeadings(md);
+  const extras = paraExtraOf(sec);
+  const seen = {};
+  const items = [];
+  const stack = [];
+  for (let i = 0; i < list.length; i++) {
+    const h = list[i];
+    const norm = paraKeyNorm(h.rawTitle || h.title);
+    seen[norm] = (seen[norm] || 0) + 1;
+    const key = `${h.level}:${norm}#${seen[norm]}`;
+    while (stack.length && items[stack[stack.length - 1]].level >= h.level) stack.pop();
+    const parentIdx = stack.length ? stack[stack.length - 1] : -1;
+    const nextAny = i + 1 < list.length ? list[i + 1].line : lines.length;
+    let hasOwnBody = false;
+    for (let ln = h.line + 1; ln < nextAny; ln++) {
+      if (lines[ln].trim()) { hasOwnBody = true; break; }
+    }
+    const explicit = extras[key] ? 'extra' : '';
+    const effective = explicit || (parentIdx >= 0 ? items[parentIdx].effective : 'core');
+    const item = {
+      idx: i, key, level: h.level, title: h.title, line: h.line, endLine: h.endLine,
+      nextAny, parentIdx, children: [], hasOwnBody, explicit, effective,
+      hasExtraDesc: false, hasCoreDesc: false
+    };
+    items.push(item);
+    if (parentIdx >= 0) items[parentIdx].children.push(i);
+    stack.push(i);
+  }
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    it.hasExtraDesc = it.children.some(c => items[c].effective === 'extra' || items[c].hasExtraDesc);
+    it.hasCoreDesc = it.children.some(c => items[c].effective === 'core' || items[c].hasCoreDesc);
+  }
+  const byKey = new Map(items.map(it => [it.key, it]));
+  const extraRoots = items.filter(it => it.effective === 'extra' && (it.parentIdx < 0 || items[it.parentIdx].effective !== 'extra'));
+  const hasExtra = extraRoots.length > 0;
+  const coreRoots = items.filter(it => it.effective === 'core' && (it.parentIdx < 0 || items[it.parentIdx].effective !== 'core') && (it.hasOwnBody || it.hasCoreDesc || !it.hasExtraDesc));
+  return { lines, items, byKey, hasExtra, extraRoots, coreRoots };
+}
+
+function hasParaExtra(sec) {
+  if (!sec || !sec.paraExtra || typeof sec.paraExtra !== 'object') return false;
+  if (!Object.values(sec.paraExtra).some(Boolean)) return false;
+  return analyzeSectionExtras(sec).hasExtra;
+}
+
+const REDUCED_PREFS_KEY = 'nb-reduced-secs';
+function readReducedPrefs() {
+  try {
+    const o = JSON.parse(localStorage.getItem(REDUCED_PREFS_KEY) || '{}');
+    return o && typeof o === 'object' ? o : {};
+  } catch { return {}; }
+}
+function getSectionReduced(sec) {
+  if (!hasParaExtra(sec)) return false;
+  return !!readReducedPrefs()[sec.id];
+}
+function setSectionReduced(secId, reduced) {
+  try {
+    const o = readReducedPrefs();
+    if (reduced) o[secId] = 1;
+    else delete o[secId];
+    const keys = Object.keys(o);
+    if (keys.length > 300) keys.slice(0, keys.length - 250).forEach(k => delete o[k]);
+    localStorage.setItem(REDUCED_PREFS_KEY, JSON.stringify(o));
+  } catch { /* niente */ }
+}
+
+// Filtra sec.md combinando eventualmente corsia (lane: 'all' | 'review' | 'study') e Versione ridotta (reduced: true)
+function extractSectionMd(sec, { lane = 'all', reduced = false } = {}) {
+  const raw = String(sec?.md || '');
+  if (!sec) return raw;
+  const useLane = lane !== 'all' && hasParaDiff(sec);
+  const useRed = !!reduced && hasParaExtra(sec);
+  if (!useLane && !useRed) return raw;
+  const pInfo = analyzeSectionParas(sec);
+  const eInfo = analyzeSectionExtras(sec);
+  const { lines } = pInfo;
+  if (!pInfo.items.length) return raw;
+  const keepOwn = i => {
+    const p = pInfo.items[i];
+    const e = eInfo.items[i];
+    if (useRed && e.effective === 'extra') return false;
+    if (useLane && p.effective !== lane) return false;
+    return true;
+  };
+  const hasKeptDesc = new Array(pInfo.items.length).fill(false);
+  for (let i = pInfo.items.length - 1; i >= 0; i--) {
+    const ch = pInfo.items[i].children;
+    hasKeptDesc[i] = ch.some(c => keepOwn(c) || hasKeptDesc[c]);
+  }
+  const out = [];
+  if (!useLane || lane === 'review') {
+    const intro = lines.slice(0, pInfo.items[0].line).join('\n').trim();
+    if (intro) out.push(intro);
+  }
+  for (let i = 0; i < pInfo.items.length; i++) {
+    const it = pInfo.items[i];
+    if (keepOwn(i)) {
+      // Salta contenitore puro senza testo proprio se tutti i figli sono stati filtrati fuori
+      if (!it.hasOwnBody && it.children.length > 0 && !hasKeptDesc[i]) continue;
+      const seg = lines.slice(it.line, it.nextAny).join('\n').trim();
+      if (seg) out.push(seg);
+    } else if (hasKeptDesc[i]) {
+      out.push(lines[it.line]);
+    }
+  }
+  return out.join('\n\n').trim();
+}
+
+function extraFilterBarHtml(sec, reduced, { showEdit = true } = {}) {
+  const info = analyzeSectionExtras(sec);
+  if (!info.hasExtra) return '';
+  const n = info.extraRoots.length;
+  return `
+    <div class="ex-strip" role="group" aria-label="Versione della sezione">
+      <div class="ex-seg" role="tablist" aria-label="Scegli versione completa o ridotta">
+        <button type="button" role="tab" class="sf-chip${!reduced ? ' on' : ''}" data-exview="full" aria-selected="${!reduced}" title="Mostra tutta la sezione, inclusi i paragrafi “In più”">📄 Completa</button>
+        <button type="button" role="tab" class="sf-chip ex-chip-red${reduced ? ' on' : ''}" data-exview="reduced" aria-selected="${reduced}" title="Versione essenziale per passare l’esame: nasconde i paragrafi segnati “In più”">✂️ Versione ridotta (−${n} in più)</button>
+      </div>
+      ${showEdit ? '<button type="button" class="btn sm ghost" data-ex-pick title="Scegli quali paragrafi sono approfondimenti “In più”">⭐ Scegli in più</button>' : ''}
+    </div>`;
+}
+
+function openParaExtraSheet(sec) {
+  return new Promise(resolve => {
+    const info = analyzeSectionExtras(sec);
+    if (!info.items.length) {
+      toast('Per segnare paragrafi “In più” servono dei titoli (H2/H3) nella sezione');
+      resolve(false);
+      return;
+    }
+    const picked = new Set(info.items.filter(it => it.explicit === 'extra').map(it => it.key));
+    const sh = openSheet(`
+      <h2>⭐ Paragrafi “In più” (approfondimenti)</h2>
+      <p class="sheet-sub">Spunta i paragrafi <strong>non indispensabili per passare l’esame</strong> (dettagli graditi ai professori o per la lode). Con <strong>✂️ Versione ridotta</strong> li nascondi al volo in Leggi, Cloze, Orale, Prima passata e Stampa; con <strong>📄 Completa</strong> li rivedi subito.</p>
+      <div class="inline" style="margin:6px 0">
+        <button type="button" class="btn sm ghost" data-pe="none">Nessuno (tutti essenziali)</button>
+      </div>
+      <ul class="cand pick-list" id="peList">${info.items.map(it => `
+        <li class="pd-lv-${it.level}"><label class="check"><input type="checkbox" value="${esc(it.key)}" ${picked.has(it.key) ? 'checked' : ''}>
+          <span><span class="cand-f"><span class="ed-ol-lv">H${it.level}</span> ${esc(it.title)}</span></span>
+        </label></li>`).join('')}</ul>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" data-pe="no">Annulla</button>
+        <button type="button" class="btn primary" data-pe="ok">Applica</button>
+      </div>`, { label: 'Paragrafi In più', onClose: v => resolve(!!v) });
+
+    sh.el.addEventListener('change', e => {
+      const cb = e.target.closest('#peList input[type="checkbox"]');
+      if (!cb) return;
+      if (cb.checked) picked.add(cb.value); else picked.delete(cb.value);
+    });
+    sh.el.addEventListener('click', async e => {
+      const b = e.target.closest('[data-pe]');
+      if (!b) return;
+      const k = b.dataset.pe;
+      if (k === 'no') { sh.close(false); return; }
+      if (k === 'none') {
+        picked.clear();
+        $$('#peList input[type="checkbox"]', sh.el).forEach(cb => { cb.checked = false; });
+        return;
+      }
+      if (picked.size) {
+        const next = {};
+        picked.forEach(key => { next[key] = 1; });
+        sec.paraExtra = next;
+        toast(`${picked.size} ${picked.size === 1 ? 'paragrafo segnato' : 'paragrafi segnati'} “In più”: usa Versione ridotta per nasconderli`);
+      } else {
+        delete sec.paraExtra;
+        setSectionReduced(sec.id, false);
+        toast('Tutti i paragrafi sono ora essenziali');
+      }
+      await saveSection(sec);
+      sh.close(true);
+    });
+  });
+}
+
 /* Leggi */
 /* =====================================================================
    v5.26: Annulla / Ripeti multi-step in Leggi (ultimi 20 stati per sezione)
@@ -2532,8 +2720,12 @@ const ReadHist = {
 
 function modeRead(sec, body) {
   const paraInfo = analyzeSectionParas(sec);
+  const extraInfo = analyzeSectionExtras(sec);
   const canDiff = paraInfo.items.length >= 2;
+  const canExtra = extraInfo.items.length >= 1;
   const hasDiff = paraInfo.hasDiff;
+  const hasExtra = extraInfo.hasExtra;
+  let reducedOn = getSectionReduced(sec);
   const studyCount = paraInfo.studyRoots.length;
   const reviewCount = paraInfo.reviewRoots.length;
   const reviewMd = hasDiff ? extractParaLaneMd(sec, 'review') : '';
@@ -2591,9 +2783,10 @@ function modeRead(sec, body) {
         ${typeof helpBtn === 'function' ? helpBtn('firstPass') : ''}
       </div>
       ${typeof Train !== 'undefined' ? Train.barHtml(sec) : ''}
+      <div id="exStripSlot">${extraFilterBarHtml(sec, reducedOn)}</div>
       <div class="fp-radar" id="fpRadar" hidden></div>
       <div class="pk-bar" id="pkBar" hidden></div>
-      <div class="fold-tools"><button class="btn sm ghost read-hist-btn" type="button" data-act="read-undo" disabled aria-label="Annulla ultima modifica in Leggi">↶</button><button class="btn sm ghost read-hist-btn" type="button" data-act="read-redo" hidden aria-label="Ripeti modifica annullata">↷</button><button class="btn sm ghost ink-btn" data-act="listen" hidden>Ascolta</button><button class="btn sm ghost" data-act="listen-on" hidden title="Legge questa sezione e poi le successive del notebook">Ascolta da qui in poi</button><button class="btn sm ghost ink-btn" data-act="ink" hidden>Scrivi a mano</button><button class="btn sm ghost" type="button" data-act="paste-img" title="Incolla un’immagine copiata (es. dal lazo S Pen o da uno screenshot); puoi anche trascinarla qui sopra">📋 Incolla img</button>${canDiff ? `<button class="btn sm ghost${hasDiff ? ' on' : ''}" type="button" data-act="para-diff" aria-pressed="${hasDiff}" title="Segna singoli paragrafi come Da studiare e tieni gli altri Da ripassare">🏷️ ${hasDiff ? 'Stati attivi' : 'Differenzia'}</button>` : ''}<button class="btn sm ghost" data-act="imgs" hidden></button><button class="btn sm ghost" data-act="fold-all" hidden></button></div><article class="notes">${renderMd(sec.md)}</article>` : `
+      <div class="fold-tools"><button class="btn sm ghost read-hist-btn" type="button" data-act="read-undo" disabled aria-label="Annulla ultima modifica in Leggi">↶</button><button class="btn sm ghost read-hist-btn" type="button" data-act="read-redo" hidden aria-label="Ripeti modifica annullata">↷</button><button class="btn sm ghost ink-btn" data-act="listen" hidden>Ascolta</button><button class="btn sm ghost" data-act="listen-on" hidden title="Legge questa sezione e poi le successive del notebook">Ascolta da qui in poi</button><button class="btn sm ghost ink-btn" data-act="ink" hidden>Scrivi a mano</button><button class="btn sm ghost" type="button" data-act="paste-img" title="Incolla un’immagine copiata (es. dal lazo S Pen o da uno screenshot); puoi anche trascinarla qui sopra">📋 Incolla img</button>${canExtra ? `<button class="btn sm ghost${hasExtra ? ' on' : ''}" type="button" data-act="para-extra" aria-pressed="${hasExtra}" title="Segna paragrafi “In più” (approfondimenti non necessari per passare) da nascondere nella Versione ridotta">⭐ ${hasExtra ? `${extraInfo.extraRoots.length} in più` : 'In più'}</button>` : ''}${canDiff ? `<button class="btn sm ghost${hasDiff ? ' on' : ''}" type="button" data-act="para-diff" aria-pressed="${hasDiff}" title="Segna singoli paragrafi come Da studiare e tieni gli altri Da ripassare">🏷️ ${hasDiff ? 'Stati attivi' : 'Differenzia'}</button>` : ''}<button class="btn sm ghost" data-act="imgs" hidden></button><button class="btn sm ghost" data-act="fold-all" hidden></button></div><article class="notes">${renderMd(sec.md)}</article><div id="exFootNote" class="ex-foot-note" hidden></div>` : `
       <div class="empty"><p>Sezione vuota. Puoi anche trascinare o incollare un’immagine qui.</p><div class="inline"><a class="btn primary" href="#/sec/${sec.id}/edit">Scrivi in Modifica</a><button class="btn" type="button" data-act="paste-img">📋 Incolla immagine</button></div></div>`}
     ${sec.md.trim() ? '<p class="hint sel-hint">Seleziona del testo per evidenziarlo, sottolinearlo, farne un cloze o una flashcard. Sul PC puoi anche usare il tasto destro.</p>' : ''}
     ${sec.studyhub ? `
@@ -2832,6 +3025,119 @@ function modeRead(sec, body) {
       paintParaBadges();
       if (paraEditOn) toast('Tocca “+ Da studiare” accanto ai titoli ancora da studiare');
     });
+
+    // v5.29: Paragrafi “In più” e passaggio istantaneo Completa ↔ Versione ridotta
+    let extraEditOn = sessionStorage.getItem(`nb-pextra-ed:${sec.id}`) === '1';
+    const exStripSlot = $('#exStripSlot', body);
+    const exFootNote = $('#exFootNote', body);
+    const paintExtraUi = () => {
+      const infoNow = analyzeSectionExtras(sec);
+      if (!infoNow.hasExtra) { reducedOn = false; setSectionReduced(sec.id, false); }
+      const exBtn = $('[data-act="para-extra"]', body);
+      if (exBtn) {
+        const active = extraEditOn || infoNow.hasExtra;
+        exBtn.classList.toggle('on', active);
+        exBtn.setAttribute('aria-pressed', String(active));
+        exBtn.textContent = extraEditOn
+          ? (infoNow.hasExtra ? `⭐ Fine (${infoNow.extraRoots.length})` : '⭐ Fine selezione')
+          : (infoNow.hasExtra ? `⭐ ${infoNow.extraRoots.length} in più` : '⭐ In più');
+      }
+      if (exStripSlot) exStripSlot.innerHTML = extraFilterBarHtml(sec, reducedOn);
+      $$('.fold', notesEl).forEach(f => {
+        const pkey = f.dataset.pkey;
+        const item = infoNow.byKey.get(pkey);
+        const h = f.querySelector(':scope > .fold-h');
+        let b = h ? h.querySelector(':scope > .ex-hbadge') : null;
+        if (!item) {
+          f.classList.remove('is-extra', 'ex-hide');
+          if (b) b.remove();
+          return;
+        }
+        const isExtra = item.effective === 'extra';
+        const hideNow = reducedOn && isExtra;
+        // Se è un contenitore puro senza testo proprio e tutti i suoi figli sono "In più", nascondilo nella versione ridotta
+        const hideEmptyWrap = reducedOn && !isExtra && !item.hasOwnBody && item.children.length > 0 && !item.hasCoreDesc;
+        f.classList.toggle('is-extra', isExtra && !hideNow);
+        f.classList.toggle('ex-hide', hideNow || hideEmptyWrap);
+        if (!h) return;
+        const showBadge = extraEditOn || isExtra;
+        if (!showBadge) { if (b) b.remove(); return; }
+        if (!b) {
+          b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'ex-hbadge';
+          h.append(b);
+        }
+        const isInherited = isExtra && !item.explicit;
+        b.dataset.exKey = pkey;
+        b.classList.toggle('is-extra', isExtra);
+        b.disabled = isInherited;
+        b.textContent = isExtra ? '⭐ In più' : '+ In più';
+        b.title = isInherited
+          ? 'Eredita “In più” dal paragrafo superiore'
+          : isExtra ? 'Tocca per renderlo essenziale (non più nascosto nella versione ridotta)' : 'Tocca per segnarlo come approfondimento “In più”';
+      });
+      if (exFootNote) {
+        if (reducedOn && infoNow.hasExtra) {
+          const n = infoNow.extraRoots.length;
+          exFootNote.hidden = false;
+          exFootNote.innerHTML = `<span>✂️ <strong>Versione ridotta attiva</strong>: ${n === 1 ? '1 paragrafo “In più” nascosto' : `${n} paragrafi “In più” nascosti`}.</span><button type="button" class="btn sm ghost" data-exview="full">Mostra versione completa</button>`;
+        } else {
+          exFootNote.hidden = true;
+          exFootNote.innerHTML = '';
+        }
+      }
+      // Riallinea l'eventuale strato di scrittura a mano dopo aver mostrato/nascosto paragrafi
+      requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+    };
+    paintExtraUi();
+
+    notesEl.addEventListener('click', async e => {
+      const b = e.target.closest('.ex-hbadge');
+      if (!b || b.disabled) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const key = b.dataset.exKey;
+      const curEx = { ...paraExtraOf(sec) };
+      if (curEx[key]) delete curEx[key];
+      else curEx[key] = 1;
+      if (Object.keys(curEx).length) sec.paraExtra = curEx;
+      else delete sec.paraExtra;
+      await saveSection(sec);
+      paintExtraUi();
+    });
+    const onExBarClick = e => {
+      const vb = e.target.closest('[data-exview]');
+      if (vb) {
+        reducedOn = vb.dataset.exview === 'reduced';
+        setSectionReduced(sec.id, reducedOn);
+        if (reducedOn && extraEditOn) {
+          extraEditOn = false;
+          try { sessionStorage.removeItem(`nb-pextra-ed:${sec.id}`); } catch { /* niente */ }
+        }
+        paintExtraUi();
+        return;
+      }
+      if (e.target.closest('[data-ex-pick]')) {
+        openParaExtraSheet(sec).then(ok => { if (ok) { reducedOn = getSectionReduced(sec); paintExtraUi(); } });
+      }
+    };
+    exStripSlot?.addEventListener('click', onExBarClick);
+    exFootNote?.addEventListener('click', onExBarClick);
+    $('[data-act="para-extra"]', body)?.addEventListener('click', () => {
+      if (hasParaExtra(sec) && !extraEditOn) {
+        openParaExtraSheet(sec).then(ok => { if (ok) { reducedOn = getSectionReduced(sec); paintExtraUi(); } });
+        return;
+      }
+      extraEditOn = !extraEditOn;
+      if (extraEditOn && reducedOn) { reducedOn = false; setSectionReduced(sec.id, false); }
+      try {
+        if (extraEditOn) sessionStorage.setItem(`nb-pextra-ed:${sec.id}`, '1');
+        else sessionStorage.removeItem(`nb-pextra-ed:${sec.id}`);
+      } catch { /* niente */ }
+      paintExtraUi();
+      if (extraEditOn) toast('Tocca “+ In più” accanto ai paragrafi non indispensabili per l’esame');
+    });
     const plBox = $('#plBox', body);
     if (plBox) {
       const applyReadFilter = lane => {
@@ -2951,21 +3257,33 @@ function modeRead(sec, body) {
 /* Cloze */
 function modeCloze(sec, body) {
   const diffOn = hasParaDiff(sec);
+  const extraOn = hasParaExtra(sec);
   const lane = diffOn ? getSectionLane(sec) : 'all';
-  const activeMd = diffOn ? extractParaLaneMd(sec, lane) : sec.md;
-  const n = countCloze(activeMd) + (lane === 'all' ? ioMaskCount(sec) : [...sectionMasks(sec).entries()].filter(([id]) => imageRefs(activeMd).includes(id)).reduce((a, [, l]) => a + l.length, 0));
+  const reduced = extraOn ? getSectionReduced(sec) : false;
+  const filtered = (diffOn && lane !== 'all') || reduced;
+  const activeMd = filtered ? extractSectionMd(sec, { lane, reduced }) : sec.md;
+  const n = countCloze(activeMd) + (!filtered ? ioMaskCount(sec) : [...sectionMasks(sec).entries()].filter(([id]) => imageRefs(activeMd).includes(id)).reduce((a, [, l]) => a + l.length, 0));
   const hasTbl = /\n\s*\|[^\n]+\|\s*\n\s*\|[\s:|-]+\|/.test('\n' + (activeMd || ''));
+  const bindClozeFilters = () => {
+    if (diffOn) $$('[data-lane]', body).forEach(b => b.addEventListener('click', () => { setSectionLane(sec.id, b.dataset.lane); modeCloze(sec, body); }));
+    if (extraOn) {
+      $$('[data-exview]', body).forEach(b => b.addEventListener('click', () => { setSectionReduced(sec.id, b.dataset.exview === 'reduced'); modeCloze(sec, body); }));
+      $('[data-ex-pick]', body)?.addEventListener('click', async () => { if (await openParaExtraSheet(sec)) modeCloze(sec, body); });
+    }
+  };
   if (!n && !hasTbl) {
     body.innerHTML = `
+      ${extraOn ? extraFilterBarHtml(sec, reduced) : ''}
       ${diffOn ? laneFilterBarHtml(sec, lane) : ''}
       <div class="empty">
-        <p>${diffOn && lane !== 'all' ? 'Nessun cloze o tabella nei paragrafi di questa corsia. Cambia filtro qui sopra oppure aggiungine in Modifica.' : 'Nessun termine da nascondere. In Modifica selezioni una parola e tocchi “Cloze”; sugli schemi tocchi l’immagine in Leggi e crei un’image occlusion.'}</p>
+        <p>${filtered ? 'Nessun cloze o tabella nei paragrafi visibili con questo filtro. Passa alla versione completa qui sopra oppure aggiungine in Modifica.' : 'Nessun termine da nascondere. In Modifica selezioni una parola e tocchi “Cloze”; sugli schemi tocchi l’immagine in Leggi e crei un’image occlusion.'}</p>
         <a class="btn primary" href="#/sec/${sec.id}/edit">Apri Modifica</a>
       </div>`;
-    if (diffOn) $$('[data-lane]', body).forEach(b => b.addEventListener('click', () => { setSectionLane(sec.id, b.dataset.lane); modeCloze(sec, body); }));
+    bindClozeFilters();
     return;
   }
   body.innerHTML = `
+    ${extraOn ? extraFilterBarHtml(sec, reduced) : ''}
     ${diffOn ? laneFilterBarHtml(sec, lane) : ''}
     <div class="toolbar">
       <span id="czCount" aria-live="polite">0 di ${n} rivelati</span>
@@ -2979,13 +3297,13 @@ function modeCloze(sec, body) {
     <p class="hint">Prova a ricordare ogni termine, poi toccalo per controllare. Segna com’è andata col pallino accanto ai titoli o toccando il margine sinistro; trascina le estremità di una linea per allungarla o accorciarla.<span class="kbd-hint"> Con la tastiera: Spazio rivela il successivo, 1-4 per valutare.</span></p>
     <article class="notes cloze-mode">${renderMd(activeMd)}</article>
     <div id="gradeSlot"></div>`;
-  if (diffOn) $$('[data-lane]', body).forEach(b => b.addEventListener('click', () => { setSectionLane(sec.id, b.dataset.lane); modeCloze(sec, body); }));
+  bindClozeFilters();
   const folds = setupFolds($('.notes', body), sec.id);
   bindFoldAll($('[data-act="fold-all"]', body), folds);
   bindImagesToggle($('[data-act="imgs"]', body), prepareImages($('.notes', body), sec, { cloze: true }).count);
   setupClozeMarks($('.notes', body), sec);
   setupReadingTools($('.notes', body), sec);
-  if (!diffOn || lane === 'all') setupNotesInk($('.notes', body), sec, $('[data-act="ink"]', body));
+  if (!filtered) setupNotesInk($('.notes', body), sec, $('[data-act="ink"]', body));
   const weak = czWeakOf(sec);
   if (weak.length) {
     $('.notes', body).insertAdjacentHTML('beforebegin', `
@@ -3266,11 +3584,14 @@ function appendSpoken(ta, t) {
 /* Pagina bianca e Orale */
 function modeBlank(sec, body, { oral = false } = {}) {
   const diffOn = hasParaDiff(sec);
+  const extraOn = hasParaExtra(sec);
   const lane = diffOn ? getSectionLane(sec) : 'all';
-  const activeMd = diffOn ? extractParaLaneMd(sec, lane) : sec.md;
-  const dk = `${oral ? 'oral:' : ''}${sec.id}${lane !== 'all' ? `:${lane}` : ''}`;
+  const reduced = extraOn ? getSectionReduced(sec) : false;
+  const activeMd = (diffOn && lane !== 'all') || reduced ? extractSectionMd(sec, { lane, reduced }) : sec.md;
+  const dk = `${oral ? 'oral:' : ''}${sec.id}${lane !== 'all' ? `:${lane}` : ''}${reduced ? ':red' : ''}`;
   const headings = (activeMd.match(/^#{1,4}\s+.+$/gm) || []).map(h => stripCloze(h.replace(/^#+\s+/, '')));
   body.innerHTML = `
+    ${extraOn ? extraFilterBarHtml(sec, reduced) : ''}
     ${diffOn ? laneFilterBarHtml(sec, lane) : ''}
     <p class="hint">${oral
       ? 'Spiega la sezione ad alta voce, come all’esame. La trascrizione compare qui sotto e puoi correggerla; poi confrontala con gli appunti o falla valutare dall’AI.'
@@ -3300,6 +3621,10 @@ function modeBlank(sec, body, { oral = false } = {}) {
     <div id="rlSum"></div>
     <div id="gradeSlot"></div>`;
   if (diffOn) $$('[data-lane]', body).forEach(b => b.addEventListener('click', () => { setSectionLane(sec.id, b.dataset.lane); modeBlank(sec, body, { oral }); }));
+  if (extraOn) {
+    $$('[data-exview]', body).forEach(b => b.addEventListener('click', () => { setSectionReduced(sec.id, b.dataset.exview === 'reduced'); modeBlank(sec, body, { oral }); }));
+    $('[data-ex-pick]', body)?.addEventListener('click', async () => { if (await openParaExtraSheet(sec)) modeBlank(sec, body, { oral }); });
+  }
   const ta = $('#recall', body);
   if (oral) bindOutlinePanel(body, sec);
   // v5.13: scioltezza; con Gemini la trascrizione può finire nel riquadro, per il confronto
@@ -10039,6 +10364,7 @@ function setupListen(article, btn, folds, { onEnd = null } = {}) {
   if (!article || !btn || !canSpeak) return;
   btn.hidden = false;
   const blocks = () => $$('h1, h2, h3, h4, p, li, tr, blockquote, pre', article).filter(el => {
+    if (el.closest('.ex-hide, .pl-hide')) return false;
     if (el.closest('.html-embed, .img-box, pre code') && el.tagName !== 'PRE') return false;
     if (el.tagName === 'LI' && el.querySelector('li')) return !!el.firstChild?.textContent?.trim();
     if (el.tagName === 'P' && el.closest('li, blockquote')) return false;
@@ -14726,27 +15052,32 @@ function viewPrint(kind, id) {
   } else return notFound('Questa pagina');
   const back = kind === 'sec' ? `#/sec/${id}/read` : `#/nb/${id}`;
   const nbName = kind === 'sec' ? nbById(secs[0].notebookId)?.name || '' : '';
+  const anyExtra = secs.some(s => hasParaExtra(s));
+  let printRed = kind === 'sec' && secs[0] ? getSectionReduced(secs[0]) : false;
+  const renderPrintSecs = () => secs.map(s => `
+        <section class="print-sec">
+          ${kind === 'nb' ? `<h1 class="print-sec-t">${esc(s.title)}</h1>${groupPathText(s) ? `<p class="meta">${esc(groupPathText(s))}</p>` : ''}` : ''}
+          <div class="notes">${renderMd(printRed ? extractSectionMd(s, { reduced: true }) : s.md)}</div>
+          ${sourcesOf(s).length ? `<p class="print-src">Fonti: ${sourcesOf(s).map(esc).join('; ')}</p>` : ''}
+        </section>`).join('');
   setView(`
     <div class="print-tools">
       <a class="back" href="${back}">Torna indietro</a>
       <div class="inline">
         <label class="check"><input type="checkbox" id="prCz"><span>Nascondi i cloze (per esercitarti su carta)</span></label>
+        ${anyExtra ? `<label class="check"><input type="checkbox" id="prRed" ${printRed ? 'checked' : ''}><span>✂️ Versione ridotta (nascondi i paragrafi “In più”)</span></label>` : ''}
         <button class="btn primary" type="button" data-act="print">Stampa o salva in PDF</button>
       </div>
       <p class="hint">Nella finestra di stampa scegli la stampante oppure “Salva come PDF”. ${kind === 'nb' ? `${secs.length} sezioni, ognuna da una pagina nuova.` : ''}</p>
     </div>
     <article class="print-doc">
       <header class="print-head"><h1>${esc(title)}</h1>${nbName ? `<p class="meta">${esc(nbName)}${groupPathText(secs[0]) ? ` › ${esc(groupPathText(secs[0]))}` : ''}</p>` : ''}</header>
-      ${secs.map((s, i) => `
-        <section class="print-sec">
-          ${kind === 'nb' ? `<h1 class="print-sec-t">${esc(s.title)}</h1>${groupPathText(s) ? `<p class="meta">${esc(groupPathText(s))}</p>` : ''}` : ''}
-          <div class="notes">${renderMd(s.md)}</div>
-          ${sourcesOf(s).length ? `<p class="print-src">Fonti: ${sourcesOf(s).map(esc).join('; ')}</p>` : ''}
-        </section>`).join('')}
+      <div id="printSecs">${renderPrintSecs()}</div>
     </article>`);
   document.body.classList.add('print-page');
   addCleanup(() => document.body.classList.remove('print-page', 'print-hide-cz'));
   $('#prCz').onchange = e => document.body.classList.toggle('print-hide-cz', e.target.checked);
+  $('#prRed')?.addEventListener('change', e => { printRed = e.target.checked; $('#printSecs').innerHTML = renderPrintSecs(); });
   $('[data-act="print"]').onclick = async () => {
     // aspetto che le immagini siano caricate, se no escono vuote
     const imgs = $$('.print-doc img');
@@ -20163,7 +20494,11 @@ function setupFirstPassControls(sec, body, notesEl) {
 
   const launchFirstPass = () => {
     if (peek.isOn()) peek.setOn(false);
-    openFirstPass(sec, { onDone: refresh => { if (refresh) route(); else syncPretestBtn(); } });
+    const useRed = getSectionReduced(sec);
+    const opts = useRed
+      ? { onlyMd: extractSectionMd(sec, { reduced: true }), scopeLabel: 'Versione ridotta (essenziale)', onDone: refresh => { if (refresh) route(); else syncPretestBtn(); } }
+      : { onDone: refresh => { if (refresh) route(); else syncPretestBtn(); } };
+    openFirstPass(sec, opts);
   };
 
   const syncPretestBtn = () => {

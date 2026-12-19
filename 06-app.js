@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.28';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.29';
 /* StudyHub Notebook — 06-app.js
    L’app intorno: impostazioni, StudyHub, link, guida, aiuto e tutorial, pagina Altro, Affianca, blocco note, Riprendi, protezione dei dati, avvio.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -1856,6 +1856,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.29", title: "Paragrafi “In più” e Versione ridotta delle sezioni", html: `      <ul>
+        <li><strong>⭐ Segna i paragrafi “In più”</strong>: in <em>Leggi</em> tocca <strong>⭐ In più</strong> per contrassegnare con un clic i paragrafi non indispensabili per passare l’esame (dettagli graditi dai professori o approfondimenti per la lode), oppure scegli dall’elenco completo dei titoli. La scelta si sincronizza anche su Drive.</li>
+        <li><strong>✂️ Versione ridotta / 📄 Completa</strong>: appena una sezione ha almeno un paragrafo “In più”, in cima compare il selettore rapido per nasconderli al volo (Versione ridotta) o mostrarli con un badge dorato nella versione normale (Completa).</li>
+        <li><strong>Funziona ovunque</strong>: la Versione ridotta vale anche in <em>Cloze</em>, <em>Pagina bianca</em>, <em>Orale</em>, <em>Prima passata</em>, <em>Ascolta</em> e nella <em>Stampa / PDF</em>.</li>
+      </ul>` },
   { v: "5.28", title: "Scrittura a mano nei margini laterali + generatore “Lavagna”", html: `      <ul>
         <li><strong>🖍 Lavagna (nuova immagine di appunti visivi)</strong>: in cima a ogni sezione (e nella barra della selezione in <em>Leggi</em>) tocca <strong>🖍 Lavagna</strong> per generare una tavola visiva con schemi, circuiti a frecce (+/−), punti chiave e riquadro d’esame stile gessetti/S Pen o quaderno chiaro. Scegli tra <em>Lavagna illustrata AI (Gemini Immagini)</em> e <em>Lavagna nitida</em> (testo italiano perfetto, funziona con Gemini, Claude e anche offline) e inseriscila direttamente negli appunti.</li>
         <li><strong>Scrivi a mano nei margini laterali</strong>: attivando <em>Scrivi a mano</em>, l’area di disegno si estende a tutto lo spazio vuoto a sinistra e a destra del testo, ancorata ai paragrafi. Appoggiando la S Pen direttamente nei margini vuoti, la scrittura parte al volo dal primo tratto.</li>

@@ -10,14 +10,14 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '5.28';
+const APP_VERSION = '5.29';
 /* v5.13: ogni file dice la sua versione (la riga in cima a ogni file e, per lo stile e la pagina,
    --nb-css-ver e <meta name="nb-ver">). Qui c’è quella che serve: se su GitHub resta un file
    vecchio, l’app se ne accorge e lo dice, invece di funzionare a metà. */
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.28';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.29';
 const NB_FILE_WANT = {
-  '01-base.js': '5.28', '02-notebook.js': '5.28', '03-flashcard.js': '5.26', '04-pdf.js': '5.24', '05-clinica.js': '5.14',
-  '06-app.js': '5.28', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.15', 'style.css': '5.28', 'index.html': '5.13'
+  '01-base.js': '5.29', '02-notebook.js': '5.29', '03-flashcard.js': '5.26', '04-pdf.js': '5.24', '05-clinica.js': '5.14',
+  '06-app.js': '5.29', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.15', 'style.css': '5.29', 'index.html': '5.13'
 };
 const verNo = v => { const m = String(v || '').match(/(\d+)\.(\d+)/); return m ? +m[1] * 1000 + +m[2] : 0; };
 function fileVersions() {
@@ -2818,6 +2818,10 @@ function sectionRow(s, { showNb = false, review = false, showUpdated = false } =
   if (s.paraStates && typeof s.paraStates === 'object') {
     const stN = Object.values(s.paraStates).filter(v => v === 'study').length;
     if (stN) bits.push(`📖 ${stN} da studiare`);
+  }
+  if (s.paraExtra && typeof s.paraExtra === 'object') {
+    const exN = Object.values(s.paraExtra).filter(Boolean).length;
+    if (exN) bits.push(`⭐ ${exN} in più`);
   }
   const href = review ? `#/sec/${s.id}/${defaultMode(s)}` : `#/sec/${s.id}/${openMode(s)}`;
   const dupTags = isDup

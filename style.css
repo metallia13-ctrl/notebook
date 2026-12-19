@@ -8,7 +8,7 @@
 
 :root {
   /* v5.13: la versione di questo file (l’app controlla che tutti i file siano della stessa) */
-  --nb-css-ver: '5.28';
+  --nb-css-ver: '5.29';
   --ui-font: "Bricolage Grotesque", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono-font: ui-monospace, "Cascadia Code", Consolas, monospace;
   --r-sm: 8px;
@@ -8922,3 +8922,77 @@ body.essential-mode .sec-extra [data-act="focus"] {
   background: #171b21;
 }
 .lav-acts { flex-wrap: wrap; }
+
+/* =====================================================================
+   v5.29: Paragrafi “In più / Approfondimenti” e Versione ridotta
+   ===================================================================== */
+.ex-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+.ex-seg {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.ex-chip-red.on {
+  background: color-mix(in srgb, var(--warn, #d97706) 20%, var(--surface));
+  border-color: var(--warn, #d97706);
+  color: var(--warn, #d97706);
+}
+.ex-hbadge {
+  flex: none;
+  margin-left: 8px;
+  padding: 2px 9px;
+  border: 1px dashed var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font: 700 0.74rem/1.35 var(--ui-font);
+  cursor: pointer;
+  vertical-align: middle;
+}
+.ex-hbadge:hover:not(:disabled) {
+  border-color: var(--warn, #d97706);
+  color: var(--warn, #d97706);
+}
+.ex-hbadge.is-extra {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--warn, #d97706) 55%, var(--line));
+  background: color-mix(in srgb, var(--warn, #d97706) 16%, transparent);
+  color: var(--warn, #d97706);
+}
+.ex-hbadge:disabled { opacity: 0.65; cursor: default; }
+
+.fold.is-extra {
+  border-left: 3px dashed color-mix(in srgb, var(--warn, #d97706) 55%, transparent);
+  padding-left: 12px;
+  margin-left: -15px;
+  border-radius: 2px;
+}
+.fold.ex-hide { display: none !important; }
+
+.ex-foot-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 16px;
+  padding: 10px 14px;
+  border: 1px dashed color-mix(in srgb, var(--warn, #d97706) 45%, var(--line));
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--warn, #d97706) 7%, var(--surface));
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+.ex-foot-note[hidden] { display: none; }
