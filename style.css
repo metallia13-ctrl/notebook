@@ -8,7 +8,7 @@
 
 :root {
   /* v5.13: la versione di questo file (l’app controlla che tutti i file siano della stessa) */
-  --nb-css-ver: '5.25';
+  --nb-css-ver: '5.26';
   --ui-font: "Bricolage Grotesque", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono-font: ui-monospace, "Cascadia Code", Consolas, monospace;
   --r-sm: 8px;
@@ -8514,3 +8514,122 @@ body.split-open.split-top {
   border-color: var(--accent);
 }
 .mark-pop-chip.on:hover { background: var(--accent-strong); }
+
+/* =====================================================================
+   v5.26: Sessione mista (interleaving), Annulla multi-step, Modalità essenziale
+   ===================================================================== */
+.read-hist-btn {
+  min-width: 34px;
+  padding: 0 8px;
+  font-weight: 700;
+}
+.read-hist-btn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+.nav-foot {
+  flex-wrap: wrap;
+}
+.nav-foot .nav-qess {
+  flex: 1 0 100%;
+}
+.nav-qbtn.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+body.essential-mode .sec-extra a[href^="#/versioni/"],
+body.essential-mode .sec-extra a[href^="#/print/"],
+body.essential-mode .sec-extra a[href^="#/presenta/"],
+body.essential-mode .sec-extra [data-act="merge-sec"],
+body.essential-mode .sec-extra [data-act="focus"] {
+  display: none;
+}
+
+/* Sessione mista (Interleaving) */
+.mix-setup .mix-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 14px 0 18px;
+}
+.mix-prog {
+  margin-left: auto;
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.mix-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 22px;
+}
+.mix-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.85rem;
+}
+.mix-tag {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
+}
+.mix-topic {
+  color: var(--muted);
+  font-weight: 600;
+}
+.mix-q {
+  font-size: 1.08em;
+}
+.mix-sep {
+  border: 0;
+  border-top: 1px dashed var(--line);
+  margin: 2px 0;
+}
+.mix-blank {
+  display: inline-block;
+  padding: 0 10px;
+  margin: 0 2px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  border: 1.5px dashed var(--accent);
+  color: var(--accent);
+  font-weight: 700;
+}
+.mix-ans {
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ok, #16a34a) 22%, transparent);
+  color: inherit;
+  font-weight: 700;
+}
+.mix-open-sec {
+  margin: 4px 0 0;
+}
+.mix-actions {
+  margin-top: 14px;
+}
+.mix-grades {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.mix-grades .btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 6px;
+}
+.mix-grades .btn small {
+  font-size: 0.74rem;
+  opacity: 0.78;
+}
+@media (max-width: 520px) {
+  .mix-grades { grid-template-columns: repeat(2, 1fr); }
+}

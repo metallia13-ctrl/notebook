@@ -10,14 +10,14 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '5.25';
+const APP_VERSION = '5.26';
 /* v5.13: ogni file dice la sua versione (la riga in cima a ogni file e, per lo stile e la pagina,
    --nb-css-ver e <meta name="nb-ver">). Qui c’è quella che serve: se su GitHub resta un file
    vecchio, l’app se ne accorge e lo dice, invece di funzionare a metà. */
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.25';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.26';
 const NB_FILE_WANT = {
-  '01-base.js': '5.25', '02-notebook.js': '5.25', '03-flashcard.js': '5.15', '04-pdf.js': '5.24', '05-clinica.js': '5.14',
-  '06-app.js': '5.25', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.15', 'style.css': '5.25', 'index.html': '5.13'
+  '01-base.js': '5.26', '02-notebook.js': '5.26', '03-flashcard.js': '5.26', '04-pdf.js': '5.24', '05-clinica.js': '5.14',
+  '06-app.js': '5.26', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.15', 'style.css': '5.26', 'index.html': '5.13'
 };
 const verNo = v => { const m = String(v || '').match(/(\d+)\.(\d+)/); return m ? +m[1] * 1000 + +m[2] : 0; };
 function fileVersions() {
@@ -345,7 +345,10 @@ const Settings = {
     keepPdfImages: false,
     showImages: true,
     xmCards: true,
-    studyhubUrl: ''
+    studyhubUrl: '',
+    srsAlgo: 'fsrs',
+    fsrsRetention: 0.90,
+    essentialMode: false
   },
   data: null,
   load() {
@@ -1414,16 +1417,113 @@ const Load = {
   }
 };
 
+/* =====================================================================
+   v5.26: FSRS-4.5 (Free Spaced Repetition Scheduler)
+   Algoritmo open-source di Anki: stima Stabilità (S, giorni per scendere al
+   90% di ricordo) e Difficoltà (D, 1–10) evitando l’“ease hell” di SM-2.
+   Retrocompatibile con gli elementi già pianificati in SM-2.
+   ===================================================================== */
+const FSRS = {
+  // Pesi predefiniti FSRS-4.5 (17 parametri standard)
+  W: [0.4872, 1.4003, 3.7145, 13.8206, 5.1618, 1.2298, 0.8975, 0.031, 1.6474, 0.1367, 1.0461, 2.1072, 0.0793, 0.3246, 1.587, 0.2272, 2.8755],
+  DECAY: -0.5,
+  FACTOR: 19 / 81,
+  enabled() { try { return (S().srsAlgo || 'fsrs') !== 'sm2'; } catch { return true; } },
+  retention() {
+    try {
+      const r = +S().fsrsRetention;
+      return Number.isFinite(r) && r >= 0.75 && r <= 0.97 ? r : 0.90;
+    } catch { return 0.90; }
+  },
+  clampD(d) { return Math.min(10, Math.max(1, d)); },
+  retrievability(t, s) {
+    if (!(s > 0)) return 0;
+    if (!(t > 0)) return 1;
+    return Math.pow(1 + this.FACTOR * (t / s), this.DECAY);
+  },
+  interval(s, r = this.retention()) {
+    const req = Math.min(0.97, Math.max(0.75, +r || 0.90));
+    const ivl = (Math.max(0.1, s) / this.FACTOR) * (Math.pow(req, 1 / this.DECAY) - 1);
+    return Math.max(1, Math.round(ivl));
+  },
+  initS(g) { return Math.max(0.1, this.W[Math.min(4, Math.max(1, g)) - 1]); },
+  initD(g) { return this.clampD(this.W[4] - (g - 3) * this.W[5]); },
+  nextD(d, g) {
+    const w = this.W;
+    const d0 = this.initD(3);
+    const raw = d - w[6] * (g - 3);
+    return this.clampD(w[7] * d0 + (1 - w[7]) * raw);
+  },
+  nextRecallS(d, s, r, g) {
+    const w = this.W;
+    const hardPen = g === 2 ? w[15] : 1;
+    const easyBon = g === 4 ? w[16] : 1;
+    const mult = Math.exp(w[8]) * (11 - d) * Math.pow(Math.max(0.1, s), -w[9]) * (Math.exp(w[10] * (1 - r)) - 1) * hardPen * easyBon + 1;
+    return Math.max(0.1, s * Math.max(1, mult));
+  },
+  nextForgetS(d, s, r) {
+    const w = this.W;
+    const s2 = w[11] * Math.pow(d, -w[12]) * (Math.pow(Math.max(0.1, s) + 1, w[13]) - 1) * Math.exp(w[14] * (1 - r));
+    return Math.max(0.1, Math.min(s, s2));
+  },
+  // Migrazione dolce da uno stato SM-2 già esistente
+  migrate(interval, ease = 2.5) {
+    const s = Math.max(0.5, +interval || 1);
+    const e = Number.isFinite(+ease) ? +ease : 2.5;
+    const d = this.clampD(5.5 - (e - 2.5) * 3.5);
+    return { s: +s.toFixed(2), d: +d.toFixed(2) };
+  },
+  // rating g: 1=Di nuovo, 2=Difficile, 3=Bene, 4=Facile
+  step(prevFsrs, g, elapsedDays = 0, { interval = 0, ease = 2.5, retention = this.retention() } = {}) {
+    const rating = Math.min(4, Math.max(1, Math.round(g)));
+    let s, d;
+    if (!prevFsrs && !(interval > 0)) {
+      s = this.initS(rating);
+      d = this.initD(rating);
+    } else {
+      const base = prevFsrs && prevFsrs.s > 0 ? prevFsrs : this.migrate(interval, ease);
+      const t = Math.max(0, Number.isFinite(+elapsedDays) ? +elapsedDays : (interval || 0));
+      const r = this.retrievability(t, base.s);
+      d = this.nextD(base.d, rating);
+      s = rating === 1 ? this.nextForgetS(d, base.s, r) : this.nextRecallS(d, base.s, r, rating);
+    }
+    const ivl = rating === 1 ? 0 : this.interval(s, retention);
+    return { s: +s.toFixed(2), d: +d.toFixed(2), ivl };
+  }
+};
+
 function nextSrs(srs, q, mode = '') {
   const cur = srs || newSrs();
-  const prev = srs ? { ef: cur.ef ?? 2.5, interval: cur.interval ?? 0, reps: cur.reps ?? 0, due: cur.due ?? null } : null;
+  const prev = srs ? { ef: cur.ef ?? 2.5, interval: cur.interval ?? 0, reps: cur.reps ?? 0, due: cur.due ?? null, ...(cur.fsrs ? { fsrs: { ...cur.fsrs } } : {}) } : null;
   const s = { ...newSrs(), ...cur, history: [...(cur.history || [])] };
   const today = todayStr();
   const ef0 = Number.isFinite(+s.ef) && +s.ef >= 1.3 ? +s.ef : 2.5;
   const delay = s.due ? Math.max(0, dayDiff(s.due, today)) : 0;
   let interval;
   let ef = ef0;
-  if (q < 3) {
+  if (FSRS.enabled()) {
+    const g = q < 3 ? 1 : q === 3 ? 2 : q === 5 ? 4 : 3;
+    const lastDay = s.fsrs?.last || (s.history.length ? s.history[s.history.length - 1].date : null);
+    const elapsed = lastDay ? Math.max(0, dayDiff(lastDay, today)) : Math.max(0, (s.interval || 0) + delay);
+    const hasHistory = !!(s.fsrs?.s > 0 || s.reps > 0 || s.interval > 0);
+    const baseFsrs = s.fsrs && s.fsrs.s > 0 ? s.fsrs : (hasHistory ? FSRS.migrate(s.interval || 1, ef0) : null);
+    const ret = FSRS.retention();
+    const res = FSRS.step(baseFsrs, g, elapsed, { interval: s.interval || 0, ease: ef0, retention: ret });
+    s.fsrs = { s: res.s, d: res.d, last: today };
+    // Mantengo EF coerente con D per grafici e compatibilità
+    ef = Math.max(1.3, Math.min(3.5, 2.5 + (5.5 - res.d) * 0.22));
+    if (g === 1) {
+      s.reps = 0;
+      interval = 0;
+    } else {
+      const hRaw = FSRS.step(baseFsrs, 2, elapsed, { interval: s.interval || 0, ease: ef0, retention: ret }).ivl;
+      const gRaw = Math.max(hRaw + 1, FSRS.step(baseFsrs, 3, elapsed, { interval: s.interval || 0, ease: ef0, retention: ret }).ivl);
+      const eRaw = Math.max(gRaw + 1, FSRS.step(baseFsrs, 4, elapsed, { interval: s.interval || 0, ease: ef0, retention: ret }).ivl);
+      const [h2, g2, e2] = s.reps > 0 ? Load.triple(hRaw, gRaw, eRaw) : [hRaw, gRaw, eRaw];
+      interval = g === 2 ? h2 : g === 4 ? e2 : g2;
+      s.reps += 1;
+    }
+  } else if (q < 3) {
     // Di nuovo: resta nei ripassi di oggi (0 g) con penalità EF moderata (-0.20, niente "ease hell")
     s.reps = 0;
     interval = 0;
@@ -2469,10 +2569,11 @@ async function createNotebookFlow() {
 /* ---------------------------------------------------------------------
    Router
    --------------------------------------------------------------------- */
-const MORE_KEYS = ['scioltezza', 'suoni', 'pausa', 'doppioni', 'versioni', 'search', 'more', 'settings', 'links', 'guide', 'calendar', 'clinic', 'glossary', 'cases', 'incomplete', 'lab', 'semei', 'examq', 'micro', 'atlas', 'anat', 'pharma', 'diary', 'scores', 'viva', 'papers', 'graph', 'formato', 'ask', 'inbox', 'raccolta', 'pad', 'quiz'];
+const MORE_KEYS = ['misto', 'scioltezza', 'suoni', 'pausa', 'doppioni', 'versioni', 'search', 'more', 'settings', 'links', 'guide', 'calendar', 'clinic', 'glossary', 'cases', 'incomplete', 'lab', 'semei', 'examq', 'micro', 'atlas', 'anat', 'pharma', 'diary', 'scores', 'viva', 'papers', 'graph', 'formato', 'ask', 'inbox', 'raccolta', 'pad', 'quiz'];
 function route() {
   cleanups.forEach(fn => { try { fn(); } catch { /* ignora */ } });
   cleanups = [];
+  if (typeof pruneImgUrls === 'function') pruneImgUrls();
   const back = Nav.enter();
   updateIncBadge();
   Resume.refresh();
@@ -2562,6 +2663,7 @@ function route() {
     case 'attivo': return viewActive(p1);
     case 'scioltezza': return viewFluency();
     case 'allena': return viewTrain(p1, p2, p3);
+    case 'misto': return viewInterleave(p1);
     default: return viewNotebooks();
   }
 }
@@ -3669,7 +3771,7 @@ function imgTagHtml(alt, id) {
   const ar = im && im.w && im.h ? Math.round((im.w / im.h) * 1000) / 1000 : 0;
   const cls = `nb-img${a.center ? ' img-c' : ''}${a.side ? ` img-f${a.side}` : ''}`;
   const style = [a.w ? `width:${a.w}%` : '', ar ? `--ar:${ar}` : ''].filter(Boolean).join(';');
-  return `<img class="${cls}" data-img="${id}" alt="${esc(a.cap)}"${alt !== a.cap ? ` data-alt="${esc(alt)}"` : ''}${a.w ? ` data-w="${a.w}"` : ''}${style ? ` style="${style}"` : ''}>`;
+  return `<img class="${cls}" data-img="${id}" loading="lazy" decoding="async" alt="${esc(a.cap)}"${alt !== a.cap ? ` data-alt="${esc(alt)}"` : ''}${a.w ? ` data-w="${a.w}"` : ''}${style ? ` style="${style}"` : ''}>`;
 }
 const IMG_REF_RE = /\(img:([a-z0-9]+)\)/g;
 const imgUrls = new Map();
@@ -3678,7 +3780,13 @@ const MISSING_IMG = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="120"><rect width="100%" height="100%" rx="10" fill="#1b2535"/><text x="50%" y="54%" text-anchor="middle" font-family="sans-serif" font-size="15" fill="#8b9ab0">Immagine non ancora scaricata</text></svg>');
 
 function imageUrl(id) {
-  if (imgUrls.has(id)) return imgUrls.get(id);
+  if (imgUrls.has(id)) {
+    const u = imgUrls.get(id);
+    // LRU: sposta in fondo come usata di recente
+    imgUrls.delete(id);
+    imgUrls.set(id, u);
+    return u;
+  }
   const im = imageById(id);
   if (!im || !im.blob) return null;
   const u = URL.createObjectURL(im.blob);
@@ -3689,11 +3797,28 @@ function forgetImageUrl(id) {
   const u = imgUrls.get(id);
   if (u) { URL.revokeObjectURL(u); imgUrls.delete(id); }
 }
+// v5.26: libera la RAM degli ObjectURL delle immagini non più visibili (cap LRU a 60)
+function pruneImgUrls(maxKeep = 60) {
+  if (imgUrls.size <= maxKeep) return;
+  const live = new Set([...document.querySelectorAll('img[data-img]')].map(el => el.dataset.img));
+  for (const [id, u] of imgUrls) {
+    if (imgUrls.size <= maxKeep) break;
+    if (live.has(id)) continue;
+    try { URL.revokeObjectURL(u); } catch { /* niente */ }
+    imgUrls.delete(id);
+  }
+}
+window.addEventListener('pagehide', () => {
+  for (const u of imgUrls.values()) { try { URL.revokeObjectURL(u); } catch { /* niente */ } }
+  imgUrls.clear();
+});
 function hydrateImages(root) {
   if (!root || !root.querySelectorAll) return;
   const list = root.matches && root.matches('img[data-img]') ? [root] : $$('img[data-img]', root);
   list.forEach(img => {
     if (img.dataset.state === 'ok') return;
+    img.decoding = 'async';
+    if (!img.getAttribute('loading')) img.loading = 'lazy';
     const u = imageUrl(img.dataset.img);
     if (u) { img.src = u; img.dataset.state = 'ok'; }
     else if (img.dataset.state !== 'missing') { img.src = MISSING_IMG; img.dataset.state = 'missing'; }
@@ -5035,6 +5160,7 @@ function searchResultsHtml(q, filter = 'all', nbId = '') {
    ===================================================================== */
 
 const ICONS = {
+  misto: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>',
   scioltezza: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></svg>',
   suoni: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></svg>',
   pausa: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9h11v5a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5z"/><path d="M16 10h1.5a2.5 2.5 0 0 1 0 5H16"/><path d="M9 3c-.8 1 .8 2 0 3M12.5 3c-.8 1 .8 2 0 3"/></svg>',
@@ -6499,7 +6625,7 @@ const Nav = {
     const p = String(h || '').replace(/^#\/?/, '').split('/');
     if (p[0] === 'sec') { const s = secById(p[1]); return s ? `Torna a “${s.title}”` : 'Indietro'; }
     if (p[0] === 'nb') { const n = nbById(p[1]); const g = n && p[2] ? groupsOf(n).find(x => x.id === p[2]) : null; return g ? `Torna a ${g.name}` : n ? `Torna a ${n.name}` : 'Indietro'; }
-    const names = { ascolta: 'Ascolto a occhi chiusi', vie: 'Vie nervose', presenta: 'Presentazione', scaletta: 'Scaletta', quiz: 'Allenamento', pad: 'Blocco note', scores: 'Score clinici', viva: 'Interrogazione', papers: 'Articoli', raccolta: 'Raccolta', micro: 'Microbiologia', pharma: 'Farmacologia', anat: 'Atlante di anatomia', atlas: 'Atlante diagnostico', diary: 'Diario di tirocinio', examq: 'Domande d’esame', semei: 'Semeiotica', lab: 'Medicina di laboratorio', cases: 'Casi clinici', incomplete: 'Da completare', review: 'Ripasso', search: 'Cerca', calendar: 'Calendario', clinic: 'Note cliniche', glossary: 'Glossario', cards: 'Flashcard', pdfs: 'PDF', pdf: 'PDF', notebooks: 'Notebook', tag: p[1] ? `#${p[1]}` : 'Tag', exam: 'Simulazione' };
+    const names = { misto: 'Sessione mista', ascolta: 'Ascolto a occhi chiusi', vie: 'Vie nervose', presenta: 'Presentazione', scaletta: 'Scaletta', quiz: 'Allenamento', pad: 'Blocco note', scores: 'Score clinici', viva: 'Interrogazione', papers: 'Articoli', raccolta: 'Raccolta', micro: 'Microbiologia', pharma: 'Farmacologia', anat: 'Atlante di anatomia', atlas: 'Atlante diagnostico', diary: 'Diario di tirocinio', examq: 'Domande d’esame', semei: 'Semeiotica', lab: 'Medicina di laboratorio', cases: 'Casi clinici', incomplete: 'Da completare', review: 'Ripasso', search: 'Cerca', calendar: 'Calendario', clinic: 'Note cliniche', glossary: 'Glossario', cards: 'Flashcard', pdfs: 'PDF', pdf: 'PDF', notebooks: 'Notebook', tag: p[1] ? `#${p[1]}` : 'Tag', exam: 'Simulazione' };
     return names[p[0]] ? `Torna a ${names[p[0]]}` : 'Indietro';
   },
   init() {

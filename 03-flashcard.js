@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['03-flashcard.js'] = '5.15';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['03-flashcard.js'] = '5.26';
 /* StudyHub Notebook — 03-flashcard.js
    Flashcard e ripasso: algoritmo di Anki, viste delle flashcard, ripasso, calendario, simulazione e modalità esame.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -50,6 +50,7 @@ function viewReview(onlyExam = false) {
       <div class="actions">
         ${due.length || dueAds.length ? '<button class="btn primary" data-act="start">Inizia il ripasso</button>' : ''}
         ${!due.length && !dueAds.length && dueTr.length ? `<a class="btn primary" href="#/allena/${dueTr[0].sec.id}/${dueTr[0].tr.id}/${Train.weakest(dueTr[0].tr)}">🎯 Inizia gli allenamenti</a>` : ''}
+        <a class="btn" href="#/misto${onlyExam ? '/exam' : ''}" title="Mescola Cloze, Flashcard e Parole chiave di argomenti diversi (interleaving) per allenare la discriminazione">🔀 Sessione mista</a>
         ${due.length ? '<button class="btn" data-act="lite-start" title="Non riesci a ripetere? Rileggi le sezioni una dopo l’altra: per ognuna il ripasso vero torna domani">🌧 Ripasso leggero</button>' : ''}
         ${ex ? '' : '<button class="btn ghost" data-act="exam-new">Modalità esame</button>'}
       </div>
@@ -180,13 +181,17 @@ function fuzzIvl(ivl) {
 function scheduleCard(prev, grade, now = Date.now(), preview = false) {
   const s = { ...newCardSrs(), ...(prev || {}), history: [...((prev && prev.history) || [])] };
   const inMin = m => now + m * 60000;
+  const todayD = localDateStr(new Date(now));
+  const useFsrs = typeof FSRS !== 'undefined' && FSRS.enabled();
+  const fz = v => (preview ? Math.round(v) : typeof Load !== 'undefined' ? Load.card(Math.round(v)) : fuzzIvl(Math.round(v)));
   const toReview = ivl => {
     s.state = 'review';
     s.step = 0;
     s.interval = Math.min(ANKI.maxIvl, Math.max(1, Math.round(ivl)));
-    s.due = dayStartMs(addDays(localDateStr(new Date(now)), s.interval));
+    s.due = dayStartMs(addDays(todayD, s.interval));
   };
-  if (s.state === 'new') { s.state = 'learning'; s.step = 0; s.introduced = localDateStr(new Date(now)); }
+  const gNum = grade === 'again' ? 1 : grade === 'hard' ? 2 : grade === 'easy' ? 4 : 3;
+  if (s.state === 'new') { s.state = 'learning'; s.step = 0; s.introduced = todayD; }
   if (s.state === 'learning' || s.state === 'relearning') {
     const relearn = s.state === 'relearning';
     const steps = relearn ? ANKI.relearnSteps : ANKI.learnSteps;
@@ -199,14 +204,51 @@ function scheduleCard(prev, grade, now = Date.now(), preview = false) {
       s.due = inMin(hardMin);
     } else if (grade === 'good') {
       s.step += 1;
-      if (s.step >= steps.length) toReview(relearn ? Math.max(1, s.interval) : ANKI.gradIvl);
-      else s.due = inMin(steps[s.step]);
-    } else toReview(relearn ? Math.max(1, s.interval) + 1 : Math.max(ANKI.gradIvl + 1, ANKI.easyIvl));
-  } else {
-    const delay = s.due ? Math.max(0, dayDiff(localDateStr(new Date(s.due)), localDateStr(new Date(now)))) : 0;
+      if (s.step >= steps.length) {
+        if (useFsrs && !relearn) {
+          const st = FSRS.step(null, 3, 0);
+          s.fsrs = { s: st.s, d: st.d, last: todayD };
+          s.ease = Math.max(ANKI.minEase, Math.min(3.5, +(2.5 + (5.5 - st.d) * 0.22).toFixed(2)));
+          toReview(Math.max(1, st.ivl));
+        } else {
+          toReview(relearn ? Math.max(1, s.interval) : ANKI.gradIvl);
+        }
+      } else s.due = inMin(steps[s.step]);
+    } else {
+      if (useFsrs && !relearn) {
+        const st = FSRS.step(null, 4, 0);
+        s.fsrs = { s: st.s, d: st.d, last: todayD };
+        s.ease = Math.max(ANKI.minEase, Math.min(3.5, +(2.5 + (5.5 - st.d) * 0.22).toFixed(2)));
+        toReview(Math.max(ANKI.gradIvl + 1, st.ivl));
+      } else {
+        toReview(relearn ? Math.max(1, s.interval) + 1 : Math.max(ANKI.gradIvl + 1, ANKI.easyIvl));
+      }
+    }
+  } else if (useFsrs) {
+    const delay = s.due ? Math.max(0, dayDiff(localDateStr(new Date(s.due)), todayD)) : 0;
     const ivl = Math.max(1, s.interval);
-    // v5.13: invece del caso, il giorno più libero nell’intervallo di tolleranza (come il “load balancer” di Anki)
-    const fz = v => (preview ? v : typeof Load !== 'undefined' ? Load.card(Math.round(v)) : fuzzIvl(v));
+    const lastDay = s.fsrs?.last || (s.history.length ? localDateStr(new Date(s.history[s.history.length - 1].at)) : null);
+    const elapsed = lastDay ? Math.max(0, dayDiff(lastDay, todayD)) : ivl + delay;
+    const baseFsrs = s.fsrs && s.fsrs.s > 0 ? s.fsrs : FSRS.migrate(ivl, s.ease || ANKI.startEase);
+    const st = FSRS.step(baseFsrs, gNum, elapsed, { interval: ivl, ease: s.ease || ANKI.startEase });
+    s.fsrs = { s: st.s, d: st.d, last: todayD };
+    s.ease = Math.max(ANKI.minEase, Math.min(3.5, +(2.5 + (5.5 - st.d) * 0.22).toFixed(2)));
+    if (grade === 'again') {
+      s.lapses += 1;
+      s.interval = Math.max(1, FSRS.interval(st.s));
+      s.state = 'relearning';
+      s.step = 0;
+      s.due = inMin(ANKI.relearnSteps[0]);
+    } else {
+      const hRaw = FSRS.step(baseFsrs, 2, elapsed, { interval: ivl, ease: s.ease }).ivl;
+      const gRaw = Math.max(hRaw + 1, FSRS.step(baseFsrs, 3, elapsed, { interval: ivl, ease: s.ease }).ivl);
+      const eRaw = Math.max(gRaw + 1, FSRS.step(baseFsrs, 4, elapsed, { interval: ivl, ease: s.ease }).ivl);
+      const chosen = grade === 'hard' ? hRaw : grade === 'easy' ? eRaw : gRaw;
+      toReview(fz(chosen));
+    }
+  } else {
+    const delay = s.due ? Math.max(0, dayDiff(localDateStr(new Date(s.due)), todayD)) : 0;
+    const ivl = Math.max(1, s.interval);
     if (grade === 'again') {
       s.lapses += 1;
       s.ease = Math.max(ANKI.minEase, s.ease - 0.2);
@@ -2276,3 +2318,278 @@ function bindCardSelect(listEl, getCards, btnHost, { onMutate = null } = {}) {
   addCleanup(() => document.removeEventListener('keydown', onEsc));
 }
 
+/* =====================================================================
+   v5.26: Sessione mista (Interleaving)
+   Mescola Cloze, Flashcard e Parole chiave di argomenti diversi (round-robin
+   anti-consecutivo), allenando la discriminazione tra capitoli/quadri clinici.
+   ===================================================================== */
+let mixCfg = { scope: 'all', count: 15, cloze: true, cards: true, kw: true, blind: true };
+let mixSt = null;
+
+function buildInterleaveDeck(cfg) {
+  const ex = examRec();
+  const nbFilter = cfg.scope === 'all' ? null : cfg.scope === 'exam' ? 'exam' : cfg.scope;
+  const secPool = liveSecs().filter(s => {
+    if (!s.md || !s.md.trim()) return false;
+    if (nbFilter === 'exam') return ex ? inExam(s, ex) : true;
+    if (nbFilter) return s.notebookId === nbFilter;
+    return true;
+  });
+  const now = Date.now();
+  const buckets = new Map(); // topicKey -> items[]
+  const push = (bucketKey, item) => {
+    let arr = buckets.get(bucketKey);
+    if (!arr) { arr = []; buckets.set(bucketKey, arr); }
+    arr.push(item);
+  };
+  const shuffle = a => {
+    const out = [...a];
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [out[i], out[j]] = [out[j], out[i]];
+    }
+    return out;
+  };
+  const contextOf = (md, start, end) => {
+    const a = md.lastIndexOf('\n', start - 1) + 1;
+    let b = md.indexOf('\n', end);
+    if (b < 0) b = md.length;
+    const line = md.slice(a, b).trim();
+    return { line, relStart: start - a, relEnd: end - a };
+  };
+
+  if (cfg.cloze) {
+    for (const s of secPool) {
+      const ms = shuffle(clozeMatches(s.md)).slice(0, 6);
+      const prio = isDue(s) ? 0 : 1;
+      for (const m of ms) {
+        const [ansRaw, hint] = splitHint(m.inner);
+        const ans = stripMarks(ansRaw).replace(/[*_`~]/g, '').trim();
+        if (!ans) continue;
+        const ctx = contextOf(s.md, m.start, m.end);
+        const maskedMd = ctx.line.slice(0, ctx.relStart) + '[[MIX_SLOT]]' + ctx.line.slice(ctx.relEnd);
+        push(`sec:${s.id}`, {
+          kind: 'cloze', prio, secId: s.id, nbId: s.notebookId,
+          topic: s.title, nb: nbById(s.notebookId)?.name || '',
+          maskedMd, answer: ans, hint
+        });
+      }
+    }
+  }
+  if (cfg.kw && typeof keywordsOf === 'function') {
+    for (const s of secPool) {
+      const kws = shuffle(keywordsOf(s.md)).slice(0, 6);
+      const prio = isDue(s) ? 0 : 1;
+      for (const k of kws) {
+        const ctx = contextOf(s.md, k.start, k.end);
+        const maskedMd = ctx.line.slice(0, ctx.relStart) + '[[MIX_SLOT]]' + ctx.line.slice(ctx.relEnd);
+        push(`sec:${s.id}`, {
+          kind: 'kw', prio, secId: s.id, nbId: s.notebookId,
+          topic: s.title, nb: nbById(s.notebookId)?.name || '',
+          maskedMd, answer: k.text, hint: ''
+        });
+      }
+    }
+  }
+  if (cfg.cards) {
+    const cardPool = state.cards.filter(c => {
+      if (c.suspended || c.io) return false;
+      if (nbFilter === 'exam') {
+        if (!ex) return true;
+        const sec = c.sectionId ? secById(c.sectionId) : null;
+        return sec ? inExam(sec, ex) : (ex.nbIds || []).includes(c.notebookId);
+      }
+      if (nbFilter) return c.notebookId === nbFilter;
+      return true;
+    });
+    const dueCards = shuffle(cardPool.filter(c => c.srs && c.srs.state !== 'new' && c.srs.due <= now));
+    const otherCards = shuffle(cardPool.filter(c => !dueCards.includes(c)));
+    for (const c of [...dueCards, ...otherCards].slice(0, 80)) {
+      const sec = c.sectionId ? secById(c.sectionId) : null;
+      const bKey = sec ? `sec:${sec.id}` : `nb:${c.notebookId}:${c.id.slice(0, 3)}`;
+      push(bKey, {
+        kind: 'card', prio: dueCards.includes(c) ? 0 : 1,
+        cardId: c.id, secId: sec ? sec.id : null, nbId: c.notebookId,
+        topic: sec ? sec.title : 'Flashcard', nb: nbById(c.notebookId)?.name || ''
+      });
+    }
+  }
+
+  // Round-robin tra argomenti diversi: priorità agli elementi in scadenza, mai due dallo stesso argomento di fila se possibile
+  const keys = shuffle([...buckets.keys()]);
+  keys.forEach(k => {
+    const arr = buckets.get(k);
+    arr.sort((a, b) => a.prio - b.prio);
+  });
+  keys.sort((a, b) => (buckets.get(a)[0]?.prio ?? 1) - (buckets.get(b)[0]?.prio ?? 1));
+  const out = [];
+  let guard = 0;
+  while (out.length < cfg.count && guard++ < 500) {
+    let added = false;
+    for (const k of keys) {
+      if (out.length >= cfg.count) break;
+      const arr = buckets.get(k);
+      if (arr && arr.length) {
+        out.push(arr.shift());
+        added = true;
+      }
+    }
+    if (!added) break;
+  }
+  return out;
+}
+
+function viewInterleave(scopeParam = '') {
+  if (scopeParam === 'exam') mixCfg.scope = 'exam';
+  else if (scopeParam && nbById(scopeParam)) mixCfg.scope = scopeParam;
+
+  const ex = examRec();
+  const nbs = state.notebooks.filter(n => !n.kind).sort((a, b) => a.name.localeCompare(b.name, 'it'));
+
+  if (!mixSt) {
+    setView(`
+      <div class="back-row"><a class="back" href="#/review">‹ Ripasso</a></div>
+      <header class="page-head">
+        <div>
+          <h1>🔀 Sessione mista</h1>
+          <p class="lede">Mescola Cloze, Flashcard e Parole chiave di argomenti diversi (<em>interleaving</em>): allena a riconoscere al volo il quadro giusto, come all’esame.</p>
+        </div>
+      </header>
+      <section class="block mix-setup">
+        <div class="grid2">
+          <label class="field"><span>Materie da mescolare</span>
+            <select class="input" id="mixScope">
+              <option value="all" ${mixCfg.scope === 'all' ? 'selected' : ''}>Tutte le materie</option>
+              ${ex ? `<option value="exam" ${mixCfg.scope === 'exam' ? 'selected' : ''}>Modalità esame (${esc(ex.name)})</option>` : ''}
+              ${nbs.map(n => `<option value="${n.id}" ${mixCfg.scope === n.id ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}
+            </select></label>
+          <label class="field"><span>Quante prove</span>
+            <select class="input" id="mixCount">
+              ${[10, 15, 20, 30].map(n => `<option value="${n}" ${mixCfg.count === n ? 'selected' : ''}>${n} elementi</option>`).join('')}
+            </select></label>
+        </div>
+        <div class="mix-checks">
+          <label class="check"><input type="checkbox" id="mixCz" ${mixCfg.cloze ? 'checked' : ''}><span>Cloze delle sezioni</span></label>
+          <label class="check"><input type="checkbox" id="mixCards" ${mixCfg.cards ? 'checked' : ''}><span>Flashcard (aggiorna i ripassi ${typeof FSRS !== 'undefined' && FSRS.enabled() ? 'FSRS' : 'SM-2'})</span></label>
+          <label class="check"><input type="checkbox" id="mixKw" ${mixCfg.kw ? 'checked' : ''}><span>🔑 Parole chiave</span></label>
+          <label class="check"><input type="checkbox" id="mixBlind" ${mixCfg.blind ? 'checked' : ''}><span>Nascondi materia e argomento finché non riveli (consigliato per allenare la discriminazione)</span></label>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn primary" data-mix="start">▶ Avvia sessione mista</button>
+        </div>
+      </section>`);
+    on('[data-mix="start"]', 'click', () => {
+      mixCfg = {
+        scope: $('#mixScope').value,
+        count: +$('#mixCount').value || 15,
+        cloze: $('#mixCz').checked,
+        cards: $('#mixCards').checked,
+        kw: $('#mixKw').checked,
+        blind: $('#mixBlind').checked
+      };
+      if (!mixCfg.cloze && !mixCfg.cards && !mixCfg.kw) { toast('Scegli almeno un tipo di contenuto da mescolare', 'err'); return; }
+      const items = buildInterleaveDeck(mixCfg);
+      if (!items.length) { toast('Non ci sono abbastanza Cloze, Flashcard o Parole chiave in questa selezione', 'err'); return; }
+      mixSt = { items, i: 0, open: false, ok: 0, miss: [], started: Date.now() };
+      viewInterleave();
+    });
+    return;
+  }
+
+  const st = mixSt;
+  if (st.i >= st.items.length) {
+    const pct = Math.round((st.ok / Math.max(1, st.items.length)) * 100);
+    const uniqMiss = [];
+    st.miss.forEach(m => { if (m.secId && !uniqMiss.some(x => x.secId === m.secId)) uniqMiss.push(m); });
+    setView(`
+      <div class="back-row"><a class="back" href="#/review">‹ Ripasso</a></div>
+      <section class="block mix-done">
+        <h1>Sessione mista completata</h1>
+        <p class="lede">Hai risposto bene a <strong>${st.ok} su ${st.items.length}</strong> (${pct}%) mescolando <strong>${new Set(st.items.map(x => x.topic)).size}</strong> argomenti diversi.</p>
+        ${uniqMiss.length ? `
+          <h2 class="sub">Argomenti da rivedere</h2>
+          <ul class="list">${uniqMiss.map(m => `
+            <li><a class="row" href="#/sec/${m.secId}/cloze"><span class="row-main"><span class="row-title">${esc(m.topic)}</span><span class="row-sub">${esc(m.nb)}</span></span><span class="ext">Apri ›</span></a></li>`).join('')}</ul>` : '<p class="hint">Ottimo controllo su tutti gli argomenti mescolati!</p>'}
+        <div class="actions">
+          <button type="button" class="btn primary" data-mix="again">🔀 Nuova sessione mista</button>
+          <a class="btn ghost" href="#/review">Torna al Ripasso</a>
+        </div>
+      </section>`);
+    on('[data-mix="again"]', 'click', () => { mixSt = null; viewInterleave(); });
+    return;
+  }
+
+  const cur = st.items[st.i];
+  const cardObj = cur.kind === 'card' ? cardById(cur.cardId) : null;
+  const kindLbl = cur.kind === 'card' ? '🃏 Flashcard' : cur.kind === 'kw' ? '🔑 Parola chiave' : '📝 Cloze';
+  const showTopic = !mixCfg.blind || st.open;
+  let bodyHtml = '';
+  if (cur.kind === 'card' && cardObj) {
+    bodyHtml = `
+      <div class="mix-q notes">${renderMd(cardObj.front)}</div>
+      ${st.open ? `<hr class="mix-sep"><div class="mix-a notes">${renderMd(cardObj.back)}</div>` : ''}`;
+  } else {
+    const slotHtml = st.open
+      ? `<mark class="mix-ans">${esc(cur.answer)}</mark>`
+      : `<span class="mix-blank">${cur.hint ? esc(cur.hint) : '••••••'}</span>`;
+    const rendered = renderMd(stripCloze(cur.maskedMd)).replace('[[MIX_SLOT]]', slotHtml);
+    bodyHtml = `<div class="mix-q notes">${rendered}</div>`;
+  }
+  const previews = cur.kind === 'card' && cardObj
+    ? Object.fromEntries(CARD_GRADES.map(g => [g.key, fmtCardNext(scheduleCard(cardObj.srs, g.key, Date.now(), true))]))
+    : null;
+
+  setView(`
+    <div class="back-row">
+      <button type="button" class="back" data-mix="exit">‹ Esci dalla sessione mista</button>
+      <span class="mix-prog">${st.i + 1} / ${st.items.length}</span>
+    </div>
+    <article class="block mix-card">
+      <div class="mix-meta">
+        <span class="mix-tag">${kindLbl}</span>
+        <span class="mix-topic">${showTopic ? esc([cur.nb, cur.topic].filter(Boolean).join(' › ')) : 'Argomento nascosto — prova a riconoscerlo'}</span>
+      </div>
+      ${bodyHtml}
+      ${st.open && cur.secId ? `<p class="mix-open-sec"><a class="btn sm ghost" href="#/sec/${cur.secId}/read" data-split-open="sec:${cur.secId}">⇆ Apri sezione di fianco</a></p>` : ''}
+    </article>
+    <div class="mix-actions">
+      ${!st.open
+        ? '<button type="button" class="btn primary block" data-mix="reveal">Mostra risposta <span class="kbd-hint">(Spazio)</span></button>'
+        : `<div class="grade-row mix-grades">
+            ${CARD_GRADES.map((g, idx) => `
+              <button type="button" class="btn grade g-${g.key}" data-mix-g="${g.key}">
+                <span>${g.label}</span>
+                ${previews ? `<small>${esc(previews[g.key])}</small>` : `<small>${idx + 1}</small>`}
+              </button>`).join('')}
+          </div>`}
+    </div>`);
+
+  const gradeItem = async gKey => {
+    if (cur.kind === 'card' && cardObj) {
+      cardObj.srs = scheduleCard(cardObj.srs, gKey);
+      await saveCard(cardObj);
+      Stats.addReview();
+    } else {
+      Stats.addLite(1);
+    }
+    if (gKey === 'again' || gKey === 'hard') st.miss.push(cur);
+    if (gKey === 'good' || gKey === 'easy') st.ok++;
+    st.i++;
+    st.open = false;
+    viewInterleave();
+  };
+
+  on('[data-mix="exit"]', 'click', () => { mixSt = null; viewInterleave(); });
+  on('[data-mix="reveal"]', 'click', () => { st.open = true; viewInterleave(); });
+  on('[data-mix-g]', 'click', e => gradeItem(e.currentTarget.dataset.mixG));
+  const onMixKey = e => {
+    if (isTyping() || $('#modalRoot').children.length) return;
+    if (!st.open && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); st.open = true; viewInterleave(); return; }
+    if (st.open) {
+      const idx = ['1', '2', '3', '4'].indexOf(e.key);
+      if (idx >= 0) { e.preventDefault(); gradeItem(CARD_GRADES[idx].key); }
+    }
+  };
+  document.addEventListener('keydown', onMixKey);
+  addCleanup(() => document.removeEventListener('keydown', onMixKey));
+}

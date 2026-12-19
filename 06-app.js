@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.25';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.26';
 /* StudyHub Notebook — 06-app.js
    L’app intorno: impostazioni, StudyHub, link, guida, aiuto e tutorial, pagina Altro, Affianca, blocco note, Riprendi, protezione dei dati, avvio.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -85,6 +85,24 @@ function viewSettings() {
     </div>
 
     <div class="set-pane" data-spane="study" ${curTab === 'study' ? '' : 'hidden'}>
+    <section class="block">
+      <h2>Algoritmo di ripetizione dilazionata</h2>
+      <p class="hint"><strong>FSRS</strong> (lo stesso algoritmo moderno di Anki) stima stabilità e difficoltà di ogni sezione e flashcard, riducendo i ripassi inutili del 20–30% a parità di ricordo ed evitando il blocco su intervalli troppo brevi.</p>
+      <div class="grid2">
+        <label class="field"><span>Algoritmo</span>
+          <select class="input" id="stSrsAlgo">
+            <option value="fsrs" ${(st.srsAlgo || 'fsrs') !== 'sm2' ? 'selected' : ''}>FSRS (consigliato)</option>
+            <option value="sm2" ${st.srsAlgo === 'sm2' ? 'selected' : ''}>SM-2 classico</option>
+          </select></label>
+        <label class="field" id="stFsrsRetBox" ${(st.srsAlgo || 'fsrs') === 'sm2' ? 'hidden' : ''}><span>Ritenzione obiettivo FSRS</span>
+          <select class="input" id="stFsrsRet">
+            <option value="0.85" ${+st.fsrsRetention === 0.85 ? 'selected' : ''}>85% · più leggero, intervalli più lunghi</option>
+            <option value="0.9" ${(+st.fsrsRetention || 0.9) === 0.9 ? 'selected' : ''}>90% · standard bilanciato</option>
+            <option value="0.92" ${+st.fsrsRetention === 0.92 ? 'selected' : ''}>92% · esame vicino</option>
+            <option value="0.95" ${+st.fsrsRetention === 0.95 ? 'selected' : ''}>95% · intensivo, più ripassi</option>
+          </select></label>
+      </div>
+    </section>
     <section class="block">
       <h2>Flashcard</h2>
       <label class="field narrow"><span>Nuove flashcard al giorno per notebook</span>
@@ -315,6 +333,18 @@ function viewSettings() {
   bindSettingsPrompts($('#view'));
   bindCareSettings($('#view'));
   $('#stCremOpen')?.addEventListener('change', e => { S().cremOpen = e.target.value; Settings.save(); });
+  $('#stSrsAlgo')?.addEventListener('change', e => {
+    st.srsAlgo = e.target.value === 'sm2' ? 'sm2' : 'fsrs';
+    Settings.save();
+    const box = $('#stFsrsRetBox');
+    if (box) box.hidden = st.srsAlgo === 'sm2';
+    toast(st.srsAlgo === 'fsrs' ? 'FSRS attivo per sezioni e flashcard' : 'Algoritmo SM-2 classico attivo');
+  });
+  $('#stFsrsRet')?.addEventListener('change', e => {
+    st.fsrsRetention = Math.min(0.95, Math.max(0.85, +e.target.value || 0.9));
+    Settings.save();
+    toast(`Ritenzione obiettivo FSRS: ${Math.round(st.fsrsRetention * 100)}%`);
+  });
   $('#stCremMorning')?.addEventListener('change', e => { if (/^\d{2}:\d{2}$/.test(e.target.value)) { S().cremMorning = e.target.value; Settings.save(); } });
   const blueSave = () => { st.blueOn = $('#stBlue').checked; st.blueAuto = $('#stBlueAuto').checked; st.blueLevel = +$('#stBlueLevel').value; Settings.save(); applyBlueLight(); NavTheme.paint(); };
   ['#stBlue', '#stBlueAuto'].forEach(id => $(id).addEventListener('change', blueSave));
@@ -1247,6 +1277,7 @@ function takeSharedText() {
 /* ---------- Pagina "Altro" ---------- */
 const MORE_ITEMS = [
   ['resume', 'Riprendi', 'Torna all’ultima sezione che stavi studiando, nella stessa scheda e allo stesso punto'],
+  ['misto', 'Sessione mista (Interleaving)', 'Mescola Cloze, Flashcard e Parole chiave di argomenti diversi per allenare la discriminazione'],
   ['quiz', 'Allenamento', 'Tutti i quiz, Occludi, Etichette, Cloze, Mappe e simulazioni in un unico posto'],
   ['scioltezza', 'Scioltezza all’orale', 'Rispondi a voce: partenza, pause lunghe, intercalari e velocità, con il riascolto e i progressi'],
   ['vie', 'Vie nervose', 'Le schede delle vie da completare a memoria: tappe, sinapsi e percorso a frecce'],
@@ -1298,6 +1329,7 @@ function viewMore() {
           <button class="btn sm ghost" type="button" data-mz-ui="+" aria-label="Ingrandisci testo e interfaccia">A+</button>
         </span>
         <label class="check blue-quick"><input type="checkbox" id="blueQuick" ${document.documentElement.classList.contains('bluelight') ? 'checked' : ''}><span>Filtro luce blu</span></label>
+        <label class="check blue-quick"><input type="checkbox" id="essQuick" ${S().essentialMode ? 'checked' : ''}><span>⚡ Modalità essenziale</span></label>
       </div>
     </header>
     <div class="tile-grid wide-grid">
@@ -1308,6 +1340,7 @@ function viewMore() {
         </a>`).join('')}
     </div>`);
   $('#blueQuick').addEventListener('change', e => { S().blueOn = e.target.checked; S().blueAuto = false; Settings.save(); applyBlueLight(); });
+  $('#essQuick')?.addEventListener('change', e => EssentialMode.set(e.target.checked));
   $$('[data-mz-ui]').forEach(b => b.addEventListener('click', () => {
     const cur = +S().uiScale || 1.12;
     setUiScale(b.dataset.mzUi === '+' ? cur + 0.05 : b.dataset.mzUi === '-' ? cur - 0.05 : 1.1);
@@ -1385,7 +1418,7 @@ function initEmbed() {
       return { kind: g ? n.name : 'Notebook', title: g ? g.name : (n ? n.name : 'Notebook') };
     }
     const labels = {
-      notebooks: 'Notebook', quiz: 'Allenamento', vie: 'Vie nervose', cards: 'Flashcard', deck: 'Flashcard', study: 'Studio flashcard', card: 'Flashcard',
+      notebooks: 'Notebook', misto: 'Sessione mista', quiz: 'Allenamento', vie: 'Vie nervose', cards: 'Flashcard', deck: 'Flashcard', study: 'Studio flashcard', card: 'Flashcard',
       review: 'Ripasso', pdfs: 'Libreria PDF', anat: 'Atlante di anatomia', atlas: 'Atlante diagnostico',
       clinic: 'Note cliniche', examq: 'Domande d’esame', cases: 'Casi clinici', lab: 'Laboratorio',
       semei: 'Semeiotica', pharma: 'Farmacologia', micro: 'Microbiologia', diary: 'Diario di tirocinio',
@@ -1595,6 +1628,7 @@ async function init() {
   NavPins.init();
   NavVis.init();
   NavTheme.init();
+  EssentialMode.init();
   CmdPalette.init();
   FullScreen.init();
   setupFileLaunch();
@@ -1819,6 +1853,13 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.26", title: "Algoritmo FSRS, Sessione mista (interleaving), Annulla multi-step in Leggi, Modalità essenziale e gestione RAM immagini", html: `      <ul>
+        <li><strong>Algoritmo FSRS (Free Spaced Repetition Scheduler)</strong>: attivo per sezioni e flashcard (configurabile in <em>Impostazioni → Studio</em> insieme alla ritenzione obiettivo 85–95%, con possibilità di tornare a SM-2 in qualsiasi momento). Migra in automatico gli intervalli già esistenti ed evita l’“ease hell”.</li>
+        <li><strong>🔀 Sessione mista (Interleaving)</strong>: dal <em>Ripasso</em> (o da <em>Altro</em>) mescola Cloze, Flashcard e 🔑 Parole chiave di argomenti diversi, con l’opzione per nascondere materia e argomento finché non rispondi e allenare la discriminazione.</li>
+        <li><strong>↶ / ↷ Annulla multi-step in Leggi</strong>: fino a 20 passaggi di cronologia per sezione nella barra di lettura (e <code>Ctrl+Z</code> / <code>Ctrl+Shift+Z</code> su PC), così recuperi qualsiasi tocco accidentale con la S Pen anche dopo la scomparsa del messaggio.</li>
+        <li><strong>⚡ Modalità essenziale</strong>: interruttore rapido in fondo al menu laterale (e in alto su mobile / in Altro) che ripulisce al volo menu e schede lasciando solo gli strumenti principali, e ripristina esattamente le tue preferenze quando lo spegni.</li>
+        <li><strong>Memoria e stabilità</strong>: caricamento asincrono/pigro delle immagini e rilascio automatico degli ObjectURL non visibili (cache LRU) per alleggerire la RAM su tablet e in Affianca; inclusa la pagina <code>test.html</code> per verificare automaticamente parser, marcatori, FSRS e merge prima di ogni aggiornamento.</li>
+      </ul>` },
   { v: "5.25", title: "Cloze + Evidenzia/Sottolinea + Parola chiave in un solo tocco", html: `      <ul>
         <li><strong>Abbinamento rapido nella barra di selezione (Leggi e Cloze)</strong>: accanto a <strong>🖍 / S</strong> trovi i due interruttori <strong>＋Cz</strong> e <strong>＋🔑</strong>. Attivandoli, ogni volta che selezioni del testo e tocchi un colore applichi in un colpo solo <em>Evidenziazione o Sottolineatura + Cloze</em> (e se vuoi anche <em>🔑 Parola chiave</em>), senza dover riselezionare tre volte. Funziona anche sulla selezione multipla e col tasto destro.</li>
         <li><strong>Cloze + 🔑 Chiave</strong>: se attivi solo <strong>＋🔑</strong> e tocchi <em>Cloze</em>, il termine diventa sia Cloze sia Parola chiave.</li>
@@ -3291,6 +3332,7 @@ const Split = {
       // la sezione nuova si apre nel pannello: da scrivere, o con le mappe se eri su Mappa
       bindNewSecForm(sh.el, s => { const it = { kind: tab === 'map' ? 'map' : 'edit', id: s.id }; sh.close(it); this.show(it); });
       const appTools = [
+        ['#/misto', '🔀 Sessione mista (Interleaving)', 'Mescola Cloze, Flashcard e Parole chiave di argomenti diversi'],
         ['#/quiz', '🎯 Allenamento (Quiz & Occludi)', 'Tutti i quiz, Etichette, Occludi, Cloze e simulazioni'],
         ['#/cards', 'Flashcard', 'Mazzi e studio Anki (anche solo occlusioni)'],
         ['#/review', 'Ripasso', 'Sezioni e nuove aggiunte da ripassare oggi'],
@@ -3819,22 +3861,72 @@ const NavTheme = {
         <div class="nav-foot" id="navFoot">
           <button type="button" class="nav-qbtn" data-qtheme></button>
           <button type="button" class="nav-qbtn" data-qblue aria-pressed="false"><span aria-hidden="true">🕯️</span><span>Notte</span></button>
+          <button type="button" class="nav-qbtn nav-qess" data-qess aria-pressed="false" title="Modalità essenziale: lascia nel menu e nelle sezioni solo gli strumenti principali"><span aria-hidden="true">⚡</span><span>Essenziale</span></button>
         </div>`);
     }
     const view = $('#view');
     if (view && !$('#mobTheme')) {
       view.insertAdjacentHTML('beforebegin', `
-        <div class="mob-theme" id="mobTheme" aria-label="Tema e luce blu">
+        <div class="mob-theme" id="mobTheme" aria-label="Tema, luce blu e modalità essenziale">
           <button type="button" class="nav-qbtn" data-qtheme></button>
           <button type="button" class="nav-qbtn" data-qblue aria-pressed="false"><span aria-hidden="true">🕯️</span><span>Notte</span></button>
+          <button type="button" class="nav-qbtn" data-qess aria-pressed="false" title="Modalità essenziale"><span aria-hidden="true">⚡</span><span>Essenziale</span></button>
         </div>`);
     }
     document.addEventListener('click', e => {
       if (e.target.closest('[data-qtheme]')) this.cycleTheme();
       else if (e.target.closest('[data-qblue]')) this.toggleBlue();
+      else if (e.target.closest('[data-qess]')) EssentialMode.toggle();
     });
     this.paint();
   }
+};
+
+/* ---------- v5.26: Modalità essenziale / esame (interruttore 1-tocco) ---------- */
+const EssentialMode = {
+  isOn() { return !!S().essentialMode; },
+  apply() {
+    const on = this.isOn();
+    document.body.classList.toggle('essential-mode', on);
+    $$('[data-qess]').forEach(b => {
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+      b.title = on ? 'Modalità essenziale attiva (clicca per ripristinare tutte le voci)' : 'Modalità essenziale: mostra solo gli strumenti principali (il resto resta su Altro e Ctrl+K)';
+    });
+    const cb = $('#essQuick');
+    if (cb) cb.checked = on;
+  },
+  set(on) {
+    const next = !!on;
+    const st = S();
+    if (next === !!st.essentialMode) { this.apply(); return; }
+    if (next) {
+      st.essBackup = {
+        navHidden: Array.isArray(st.navHidden) ? [...st.navHidden] : [],
+        tabMore: Array.isArray(st.tabMore) ? [...st.tabMore] : []
+      };
+      st.essentialMode = true;
+      NavVis.preset('min');
+      TabCfg.preset('min');
+    } else {
+      st.essentialMode = false;
+      if (st.essBackup) {
+        st.navHidden = Array.isArray(st.essBackup.navHidden) ? [...st.essBackup.navHidden] : [];
+        st.tabMore = Array.isArray(st.essBackup.tabMore) ? [...st.essBackup.tabMore] : [];
+        delete st.essBackup;
+      } else {
+        st.navHidden = [];
+        st.tabMore = [];
+      }
+      Settings.save();
+      NavVis.apply();
+    }
+    this.apply();
+    if (/^#\/sec\//.test(location.hash)) { const y = pageScrollY(); route(); pageScrollTo(y); }
+    toast(next ? '⚡ Modalità essenziale attiva (il resto è su Altro e Ctrl+K)' : 'Menu e schede completi ripristinati');
+  },
+  toggle() { this.set(!this.isOn()); },
+  init() { this.apply(); }
 };
 
 /* ---------- Barra laterale a scomparsa (computer) ---------- */

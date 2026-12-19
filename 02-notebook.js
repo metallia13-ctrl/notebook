@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.25';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.26';
 /* StudyHub Notebook — 02-notebook.js
    Notebook e sezioni: elenchi, modalità di studio (Cloze, Leggi, Orale, Pagina bianca, Domande, Mappe, Video, Audio, Modifica), importazione, scrittura a mano, etichette.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -2366,6 +2366,71 @@ function laneFilterBarHtml(sec, lane, { compact = false } = {}) {
 }
 
 /* Leggi */
+/* =====================================================================
+   v5.26: Annulla / Ripeti multi-step in Leggi (ultimi 20 stati per sezione)
+   Salva dai tocchi accidentali con la S Pen anche dopo la scomparsa del toast.
+   ===================================================================== */
+const ReadHist = {
+  MAX: 20,
+  map: new Map(), // secId -> { undo: string[], redo: string[] }
+  slot(id) {
+    let s = this.map.get(id);
+    if (!s) { s = { undo: [], redo: [] }; this.map.set(id, s); }
+    return s;
+  },
+  push(secId, prevMd) {
+    if (!secId || typeof prevMd !== 'string') return;
+    const s = this.slot(secId);
+    if (s.undo.length && s.undo[s.undo.length - 1] === prevMd) return;
+    s.undo.push(prevMd);
+    if (s.undo.length > this.MAX) s.undo.shift();
+    s.redo = [];
+    this.paint(secId);
+  },
+  counts(secId) {
+    const s = this.map.get(secId);
+    return { u: s ? s.undo.length : 0, r: s ? s.redo.length : 0 };
+  },
+  paint(secId) {
+    const { u, r } = this.counts(secId);
+    $$('[data-act="read-undo"]').forEach(b => {
+      b.disabled = !u;
+      b.title = u ? `Annulla l’ultima modifica in Leggi (${u} disponibili · Ctrl+Z)` : 'Nessuna modifica da annullare';
+      b.textContent = u ? `↶ ${u}` : '↶';
+    });
+    $$('[data-act="read-redo"]').forEach(b => {
+      b.hidden = !r;
+      b.disabled = !r;
+      b.title = r ? `Ripeti modifica annullata (${r} disponibili · Ctrl+Shift+Z)` : '';
+    });
+  },
+  async undo(sec) {
+    const s = this.map.get(sec.id);
+    if (!s || !s.undo.length) { toast('Niente da annullare'); return; }
+    const prev = s.undo.pop();
+    s.redo.push(sec.md);
+    if (s.redo.length > this.MAX) s.redo.shift();
+    sec.md = prev;
+    await saveSection(sec);
+    const y = pageScrollY();
+    route();
+    pageScrollTo(y);
+    toast(`Modifica annullata${s.undo.length ? ` (${s.undo.length} rimaste)` : ''}`);
+  },
+  async redo(sec) {
+    const s = this.map.get(sec.id);
+    if (!s || !s.redo.length) return;
+    const next = s.redo.pop();
+    s.undo.push(sec.md);
+    sec.md = next;
+    await saveSection(sec);
+    const y = pageScrollY();
+    route();
+    pageScrollTo(y);
+    toast('Modifica ripristinata');
+  }
+};
+
 function modeRead(sec, body) {
   const paraInfo = analyzeSectionParas(sec);
   const canDiff = paraInfo.items.length >= 2;
@@ -2429,7 +2494,7 @@ function modeRead(sec, body) {
       ${typeof Train !== 'undefined' ? Train.barHtml(sec) : ''}
       <div class="fp-radar" id="fpRadar" hidden></div>
       <div class="pk-bar" id="pkBar" hidden></div>
-      <div class="fold-tools"><button class="btn sm ghost ink-btn" data-act="listen" hidden>Ascolta</button><button class="btn sm ghost" data-act="listen-on" hidden title="Legge questa sezione e poi le successive del notebook">Ascolta da qui in poi</button><button class="btn sm ghost ink-btn" data-act="ink" hidden>Scrivi a mano</button><button class="btn sm ghost" type="button" data-act="paste-img" title="Incolla un’immagine copiata (es. dal lazo S Pen o da uno screenshot); puoi anche trascinarla qui sopra">📋 Incolla img</button>${canDiff ? `<button class="btn sm ghost${hasDiff ? ' on' : ''}" type="button" data-act="para-diff" aria-pressed="${hasDiff}" title="Segna singoli paragrafi come Da studiare e tieni gli altri Da ripassare">🏷️ ${hasDiff ? 'Stati attivi' : 'Differenzia'}</button>` : ''}<button class="btn sm ghost" data-act="imgs" hidden></button><button class="btn sm ghost" data-act="fold-all" hidden></button></div><article class="notes">${renderMd(sec.md)}</article>` : `
+      <div class="fold-tools"><button class="btn sm ghost read-hist-btn" type="button" data-act="read-undo" disabled aria-label="Annulla ultima modifica in Leggi">↶</button><button class="btn sm ghost read-hist-btn" type="button" data-act="read-redo" hidden aria-label="Ripeti modifica annullata">↷</button><button class="btn sm ghost ink-btn" data-act="listen" hidden>Ascolta</button><button class="btn sm ghost" data-act="listen-on" hidden title="Legge questa sezione e poi le successive del notebook">Ascolta da qui in poi</button><button class="btn sm ghost ink-btn" data-act="ink" hidden>Scrivi a mano</button><button class="btn sm ghost" type="button" data-act="paste-img" title="Incolla un’immagine copiata (es. dal lazo S Pen o da uno screenshot); puoi anche trascinarla qui sopra">📋 Incolla img</button>${canDiff ? `<button class="btn sm ghost${hasDiff ? ' on' : ''}" type="button" data-act="para-diff" aria-pressed="${hasDiff}" title="Segna singoli paragrafi come Da studiare e tieni gli altri Da ripassare">🏷️ ${hasDiff ? 'Stati attivi' : 'Differenzia'}</button>` : ''}<button class="btn sm ghost" data-act="imgs" hidden></button><button class="btn sm ghost" data-act="fold-all" hidden></button></div><article class="notes">${renderMd(sec.md)}</article>` : `
       <div class="empty"><p>Sezione vuota. Puoi anche trascinare o incollare un’immagine qui.</p><div class="inline"><a class="btn primary" href="#/sec/${sec.id}/edit">Scrivi in Modifica</a><button class="btn" type="button" data-act="paste-img">📋 Incolla immagine</button></div></div>`}
     ${sec.md.trim() ? '<p class="hint sel-hint">Seleziona del testo per evidenziarlo, sottolinearlo, farne un cloze o una flashcard. Sul PC puoi anche usare il tasto destro.</p>' : ''}
     ${sec.studyhub ? `
@@ -2482,6 +2547,7 @@ function modeRead(sec, body) {
     const mds = await saveImageBlobsMd(blobs, sec.notebookId);
     if (!mds.length) { toast('Nessuna immagine valida trovata', 'err'); return; }
     const prevMd = sec.md;
+    ReadHist.push(sec.id, prevMd);
     const placedIn = await insertImagesAtParagraph(sec, target || { mode: 'bottom' }, mds);
     const y = pageScrollY();
     route();
@@ -2571,6 +2637,22 @@ function modeRead(sec, body) {
     markGlossary(notesEl);
     bindGlossaryClicks(notesEl);
     setupReadingTools(notesEl, sec);
+    ReadHist.paint(sec.id);
+    on('[data-act="read-undo"]', 'click', () => ReadHist.undo(sec), body);
+    on('[data-act="read-redo"]', 'click', () => ReadHist.redo(sec), body);
+    const onReadHistKey = e => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (isTyping() || document.activeElement?.isContentEditable || $('#modalRoot').children.length) return;
+      if (notesEl.classList.contains('inking')) return;
+      const k = e.key.toLowerCase();
+      if (k === 'z' && !e.shiftKey) {
+        if (ReadHist.counts(sec.id).u) { e.preventDefault(); ReadHist.undo(sec); }
+      } else if ((k === 'z' && e.shiftKey) || k === 'y') {
+        if (ReadHist.counts(sec.id).r) { e.preventDefault(); ReadHist.redo(sec); }
+      }
+    };
+    document.addEventListener('keydown', onReadHistKey);
+    addCleanup(() => document.removeEventListener('keydown', onReadHistKey));
     linkStamps(notesEl, sec);
     setupNotesInk(notesEl, sec, $('[data-act="ink"]', body));
     // v5.11: ascoltata fino in fondo vale come riletta, se oggi è da ripassare
@@ -7727,6 +7809,7 @@ function setupReadingTools(container, sec) {
       let md = sec.md;
       keep.forEach(r => { md = applyComboToMd(md, r, kind, { cloze: useCz, kw: useKw }); });
       if (md === prevMd) return;
+      ReadHist.push(sec.id, prevMd);
       sec.md = md;
       await saveSection(sec);
       const y = pageScrollY();
@@ -7788,6 +7871,7 @@ function setupReadingTools(container, sec) {
       if (!r) { toast('Non trovo questo punto negli appunti: aggiungila da Modifica', 'err'); return; }
       const note = await askPnote();
       if (!note) return;
+      ReadHist.push(sec.id, sec.md);
       sec.md = `${sec.md.slice(0, r.end)}^[${note}]${sec.md.slice(r.end)}`;
       await saveSection(sec);
       const y = pageScrollY();
@@ -7814,6 +7898,7 @@ function setupReadingTools(container, sec) {
     const prevMd = sec.md;
     const next = applyComboToMd(sec.md, r, kind, { cloze: useCz, kw: useKw });
     if (next === prevMd) return;
+    ReadHist.push(sec.id, prevMd);
     sec.md = next;
     await saveSection(sec);
     const y = pageScrollY();
@@ -8000,6 +8085,7 @@ function setupReadingTools(container, sec) {
       toast('Non riesco a modificare questo tratto direttamente: selezionalo o aprilo in Modifica', 'err');
       return;
     }
+    ReadHist.push(sec.id, prevMd);
     sec.md = nextMd;
     await saveSection(sec);
     if (nextKey === 'none') {
@@ -8047,6 +8133,7 @@ function setupReadingTools(container, sec) {
     if (nextMd === 'ERR_MULTI_PARA') { toast('Per il cloze serve testo dentro un solo paragrafo', 'err'); return; }
     if (!nextMd || nextMd === prevMd) { closeMarkPop(); toast('Non riesco a modificare questo tratto direttamente', 'err'); return; }
     closeMarkPop();
+    ReadHist.push(sec.id, prevMd);
     sec.md = nextMd;
     await saveSection(sec);
     const y = pageScrollY();

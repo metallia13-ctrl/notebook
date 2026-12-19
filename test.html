@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="nb-ver" content="5.13">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Notebook – Test automatici (v5.26)</title>
+  <style>
+    :root { font-family: system-ui, -apple-system, sans-serif; color-scheme: dark light; }
+    body { max-width: 900px; margin: 24px auto; padding: 0 16px 60px; line-height: 1.5; background: #0f172a; color: #e2e8f0; }
+    h1 { margin: 0 0 8px; }
+    .sum { padding: 14px 16px; border-radius: 12px; font-weight: 700; margin: 14px 0 20px; }
+    .sum.ok { background: #14532d; color: #dcfce7; }
+    .sum.fail { background: #7f1d1d; color: #fee2e2; }
+    .grp { margin: 18px 0; border: 1px solid #334155; border-radius: 12px; overflow: hidden; }
+    .grp h2 { margin: 0; padding: 10px 14px; background: #1e293b; font-size: 1rem; }
+    ul { list-style: none; margin: 0; padding: 0; }
+    li { padding: 8px 14px; border-top: 1px solid #1e293b; display: flex; gap: 10px; align-items: baseline; font-size: 0.92rem; }
+    .ok-b { color: #4ade80; font-weight: 800; }
+    .fail-b { color: #f87171; font-weight: 800; }
+    .err { color: #fca5a5; font-family: ui-monospace, monospace; font-size: 0.82rem; display: block; margin-top: 3px; }
+  </style>
+</head>
+<body>
+  <h1>Suite di test automatici · StudyHub Notebook</h1>
+  <p>Apri questa pagina in locale (o su GitHub Pages via <code>/test.html</code>) prima di pubblicare un aggiornamento per verificare che parser, evidenziature, Cloze, FSRS, flashcard e sync merge non abbiano regressioni.</p>
+  <div id="summary" class="sum">Esecuzione test in corso…</div>
+  <div id="out"></div>
+  <div id="view" hidden></div>
+  <div id="toasts" hidden></div>
+  <div id="modalRoot" hidden></div>
+
+  <script src="lib/marked.umd.js"></script>
+  <script src="lib/purify.min.js"></script>
+  <script src="01-base.js"></script>
+  <script src="02-notebook.js"></script>
+  <script src="03-flashcard.js"></script>
+  <script src="09-cura.js"></script>
+  <script>
+  (function () {
+    const groups = [];
+    let cur = null;
+    const suite = name => { cur = { name, tests: [] }; groups.push(cur); };
+    const assert = (cond, msg) => { if (!cond) throw new Error(msg || 'Asserzione fallita'); };
+    const eq = (a, b, msg) => {
+      if (a !== b) throw new Error(`${msg ? msg + ': ' : ''}atteso ${JSON.stringify(b)}, ottenuto ${JSON.stringify(a)}`);
+    };
+    const test = (name, fn) => {
+      try { fn(); cur.tests.push({ name, ok: true }); }
+      catch (err) { cur.tests.push({ name, ok: false, err: err && err.message ? err.message : String(err) }); }
+    };
+
+    Settings.load();
+
+    suite('1. Parser Markdown, Evidenziature, Sottolineature, Cloze e Parole chiave');
+    test('renderMarks converte pastello, classici, sottolineature colorate e parole chiave', () => {
+      eq(renderMarks('{{c|alfa}}'), '<mark class="hl hl-c">alfa</mark>');
+      eq(renderMarks('{{ur|beta}}'), '<u class="ul ul-r">beta</u>');
+      eq(renderMarks('{{u|gamma}}'), '<u class="ul">gamma</u>');
+      eq(renderMarks('{{k|delta}}'), '<mark class="kw">delta</mark>');
+    });
+    test('renderMarks regge annidamenti multipli (evidenziato + sottolineato + chiave)', () => {
+      eq(renderMarks('{{c|{{ur|{{k|vago}}}}}}'), '<mark class="hl hl-c"><u class="ul ul-r"><mark class="kw">vago</mark></u></mark>');
+    });
+    test('renderMd preserva blocchi di codice/ASCII senza alterare == o {{}}', () => {
+      const html = renderMd('```ascii\nA == B {{c|x}}\n```');
+      assert(html.includes('A == B {{c|x}}'), 'Il blocco ASCII deve restare intatto');
+    });
+    test('keywordsOf estrae parole chiave dentro evidenziazioni e Cloze', () => {
+      const kws = keywordsOf('Il =={{c|{{k|nervo vago}}}}== innerva {{us|{{k|cuore}}}}.');
+      eq(kws.length, 2);
+      eq(kws[0].text, 'nervo vago');
+      eq(kws[1].text, 'cuore');
+    });
+    test('repairClozes chiude cloze aperti dentro grassetto o evidenziatura', () => {
+      const fixed = repairClozes('Testo **==parola** fine');
+      assert(fixed.includes('==parola=='), fixed);
+    });
+
+    suite('2. Modifica rapida su marcatori (v5.24) e Combo Cloze + Colore + Chiave (v5.25)');
+    test('replaceMarkInMd cambia colore di un evidenziazione e converte in sottolineatura', () => {
+      const md = 'Prima {{c|arteria radiale}} e dopo {{c|arteria radiale}}.';
+      const r1 = replaceMarkInMd(md, 'arteria radiale', 1, 'c', 'm');
+      eq(r1, 'Prima {{c|arteria radiale}} e dopo {{m|arteria radiale}}.');
+      const r2 = replaceMarkInMd(r1, 'arteria radiale', 0, 'c', 'uc');
+      eq(r2, 'Prima {{uc|arteria radiale}} e dopo {{m|arteria radiale}}.');
+      const r3 = replaceMarkInMd(r2, 'arteria radiale', 0, 'uc', 'none');
+      eq(r3, 'Prima arteria radiale e dopo {{m|arteria radiale}}.');
+    });
+    test('applyComboToMd crea Evidenziazione + Cloze in un solo colpo', () => {
+      const md = 'Il ventricolo sinistro pompa sangue.';
+      const r = findSourceRange(md, 'ventricolo sinistro', 0);
+      eq(applyComboToMd(md, r, 'c', { cloze: true, kw: false }), 'Il =={{c|ventricolo sinistro}}== pompa sangue.');
+    });
+    test('applyComboToMd crea Sottolineatura + Cloze + Parola chiave annidata correttamente', () => {
+      const md = 'Il nervo vago è il X paio.';
+      const r = findSourceRange(md, 'nervo vago', 0);
+      const out = applyComboToMd(md, r, 'ur', { cloze: true, kw: true });
+      eq(out, 'Il =={{ur|{{k|nervo vago}}}}== è il X paio.');
+      eq(keywordsOf(out)[0].text, 'nervo vago');
+      eq(clozeMatches(out).length, 1);
+    });
+    test('applyComboToMd su Cloze + Chiave mette {{k|...}} dentro ==...==', () => {
+      const md = 'La valvola mitrale separa atrio e ventricolo.';
+      const r = findSourceRange(md, 'valvola mitrale', 0);
+      eq(applyComboToMd(md, r, 'cloze', { cloze: false, kw: true }), 'La =={{k|valvola mitrale}}== separa atrio e ventricolo.');
+    });
+    test('toggleMarkAttrInMd aggiunge e toglie Cloze e Chiave da un testo già colorato', () => {
+      const md = 'Effetto {{c|inotropo positivo}} sul miocardio.';
+      const withCz = toggleMarkAttrInMd(md, 'inotropo positivo', 0, 'c', 'cloze');
+      eq(withCz, 'Effetto =={{c|inotropo positivo}}== sul miocardio.');
+      const withKw = toggleMarkAttrInMd(withCz, 'inotropo positivo', 0, 'c', 'k');
+      eq(withKw, 'Effetto =={{c|{{k|inotropo positivo}}}}== sul miocardio.');
+      const noCz = toggleMarkAttrInMd(withKw, 'inotropo positivo', 0, 'c', 'cloze');
+      eq(noCz, 'Effetto {{c|{{k|inotropo positivo}}}} sul miocardio.');
+    });
+
+    suite('3. Algoritmo FSRS-4.5 (v5.26) e retrocompatibilità SM-2');
+    test('Invariante FSRS: alla ritenzione standard 0.90, I(S, 0.90) coincide con S', () => {
+      eq(FSRS.interval(10, 0.90), 10);
+      eq(FSRS.interval(30, 0.90), 30);
+      assert(FSRS.interval(10, 0.95) < 10, 'Ritenzione più alta deve dare intervallo più breve');
+      assert(FSRS.interval(10, 0.85) > 10, 'Ritenzione più bassa deve dare intervallo più lungo');
+    });
+    test('Monotonicità FSRS: Again < Hard < Good < Easy su nuovo e su ripasso', () => {
+      const n1 = FSRS.step(null, 1, 0), n2 = FSRS.step(null, 2, 0), n3 = FSRS.step(null, 3, 0), n4 = FSRS.step(null, 4, 0);
+      assert(n1.ivl === 0 && n2.ivl >= 1 && n2.ivl <= n3.ivl && n3.ivl < n4.ivl, `Nuovo: ${n1.ivl},${n2.ivl},${n3.ivl},${n4.ivl}`);
+      const base = { s: 10, d: 5 };
+      const r1 = FSRS.step(base, 1, 10), r2 = FSRS.step(base, 2, 10), r3 = FSRS.step(base, 3, 10), r4 = FSRS.step(base, 4, 10);
+      assert(r1.ivl === 0 && r1.s < base.s && r2.s > base.s && r3.s > r2.s && r4.s > r3.s, 'Stabilità deve crescere con il voto');
+    });
+    test('nextSrs in modalità FSRS migra una sezione SM-2 esistente e salva prev.fsrs', () => {
+      const oldAlgo = S().srsAlgo;
+      S().srsAlgo = 'fsrs';
+      const legacy = { ef: 2.5, interval: 14, reps: 3, due: todayStr(), history: [{ date: addDays(todayStr(), -14), q: 4 }] };
+      const nxt = nextSrs(legacy, 4, 'cloze');
+      S().srsAlgo = oldAlgo;
+      assert(nxt.fsrs && nxt.fsrs.s > 14, 'Stabilità dopo Bene deve superare 14g');
+      assert(nxt.interval >= 15, `Intervallo atteso >= 15, ottenuto ${nxt.interval}`);
+      assert(nxt.due > todayStr(), 'La prossima data deve essere futura');
+    });
+    test('scheduleCard in modalità FSRS gestisce learning, graduating e review', () => {
+      const oldAlgo = S().srsAlgo;
+      S().srsAlgo = 'fsrs';
+      const now = Date.now();
+      let s = newCardSrs();
+      s = scheduleCard(s, 'good', now, true); // step 0 -> 1
+      eq(s.state, 'learning');
+      s = scheduleCard(s, 'good', now, true); // graduate -> review con FSRS
+      eq(s.state, 'review');
+      assert(s.fsrs && s.fsrs.s > 0 && s.interval >= 1, 'Carta graduata deve avere stato FSRS');
+      const s2 = scheduleCard(s, 'good', now + s.interval * 86400000, true);
+      assert(s2.interval > s.interval, 'Al ripasso successivo con Bene l’intervallo deve crescere');
+      S().srsAlgo = oldAlgo;
+    });
+
+    suite('4. Sincronizzazione Merge e controllo integrità');
+    test('mEq e sameRec ignorano campi metadati _sv e updated', () => {
+      assert(sameRec({ id: '1', md: 'ciao', updated: 100, _sv: 1 }, { id: '1', md: 'ciao', updated: 200, _sv: 2 }));
+      assert(!sameRec({ id: '1', md: 'ciao' }, { id: '1', md: 'mondo' }));
+    });
+    test('lcsMatch allinea correttamente righe modificate', () => {
+      const m = lcsMatch(['a', 'b', 'c'], ['a', 'x', 'b', 'c']);
+      eq(m.get(0), 0);
+      eq(m.get(1), 2);
+      eq(m.get(2), 3);
+    });
+    test('ReadHist memorizza e limita la cronologia multi-step', () => {
+      ReadHist.map.delete('__test__');
+      ReadHist.push('__test__', 'v1');
+      ReadHist.push('__test__', 'v2');
+      ReadHist.push('__test__', 'v2'); // duplicato ignorato
+      eq(ReadHist.counts('__test__').u, 2);
+      ReadHist.map.delete('__test__');
+    });
+
+    // Render risultati
+    let pass = 0, fail = 0;
+    const out = document.getElementById('out');
+    groups.forEach(g => {
+      const box = document.createElement('section');
+      box.className = 'grp';
+      box.innerHTML = `<h2>${g.name}</h2><ul>${g.tests.map(t => {
+        if (t.ok) pass++; else fail++;
+        return `<li><span class="${t.ok ? 'ok-b' : 'fail-b'}">${t.ok ? 'PASS' : 'FAIL'}</span><span>${t.name}${t.err ? `<span class="err">${t.err}</span>` : ''}</span></li>`;
+      }).join('')}</ul>`;
+      out.append(box);
+    });
+    const sum = document.getElementById('summary');
+    sum.className = `sum ${fail ? 'fail' : 'ok'}`;
+    sum.textContent = fail ? `${fail} test falliti su ${pass + fail}` : `Tutti i ${pass} test superati con successo!`;
+  })();
+  </script>
+</body>
+</html>
