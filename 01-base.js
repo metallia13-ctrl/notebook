@@ -10,14 +10,14 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '5.30';
+const APP_VERSION = '5.31';
 /* v5.13: ogni file dice la sua versione (la riga in cima a ogni file e, per lo stile e la pagina,
    --nb-css-ver e <meta name="nb-ver">). Qui c’è quella che serve: se su GitHub resta un file
    vecchio, l’app se ne accorge e lo dice, invece di funzionare a metà. */
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.30';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.31';
 const NB_FILE_WANT = {
-  '01-base.js': '5.30', '02-notebook.js': '5.30', '03-flashcard.js': '5.26', '04-pdf.js': '5.24', '05-clinica.js': '5.14',
-  '06-app.js': '5.30', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.15', 'style.css': '5.29', 'index.html': '5.13'
+  '01-base.js': '5.31', '02-notebook.js': '5.31', '03-flashcard.js': '5.26', '04-pdf.js': '5.24', '05-clinica.js': '5.31',
+  '06-app.js': '5.31', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.15', 'style.css': '5.31', 'index.html': '5.13'
 };
 const verNo = v => { const m = String(v || '').match(/(\d+)\.(\d+)/); return m ? +m[1] * 1000 + +m[2] : 0; };
 function fileVersions() {
@@ -1296,6 +1296,7 @@ async function deleteSection(id) {
   for (const p of pdfsOf(id)) await deletePdf(p.id);
   delete drafts[id];
   await removeOrphanImages(refs);
+  if (typeof pruneArchivedExamQSecs === 'function') await pruneArchivedExamQSecs();
 }
 
 /* ---------------------------------------------------------------------
@@ -3589,6 +3590,7 @@ async function syncImages(recs) {
 function refreshAfterSync() {
   if (typeof NavPins !== 'undefined' && NavPins.syncFromState) NavPins.syncFromState();
   if (typeof Resume !== 'undefined' && Resume.syncFromState) Resume.syncFromState();
+  if (typeof pruneArchivedExamQSecs === 'function') pruneArchivedExamQSecs();
   const h = location.hash || '#/notebooks';
   if (/^#\/(notebooks|nb\/|review|cards|deck\/)/.test(h) || h === '#/' || h === '') route();
   else toast('Dati aggiornati da un altro dispositivo');

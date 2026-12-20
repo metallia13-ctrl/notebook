@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.30';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.31';
 /* StudyHub Notebook — 02-notebook.js
    Notebook e sezioni: elenchi, modalità di studio (Cloze, Leggi, Orale, Pagina bianca, Domande, Mappe, Video, Audio, Modifica), importazione, scrittura a mano, etichette.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -4639,7 +4639,7 @@ function findSimilarSectionPairs(secs) {
 }
 
 // Trasferisce tutti gli allegati e collegamenti dalle sezioni secondarie alla destinazione
-async function transferSectionExtras(target, secondaries, { deleteSecondaries = false } = {}) {
+async function transferSectionExtras(target, secondaries, { deleteSecondaries = false, replaceRefs = deleteSecondaries } = {}) {
   const secIdsMoved = new Set(secondaries.map(s => s.id));
   const stats = { cards: 0, questions: 0, maps: 0, htmls: 0, pdfs: 0, padPages: 0 };
 
@@ -4748,11 +4748,11 @@ async function transferSectionExtras(target, secondaries, { deleteSecondaries = 
     stats.pdfs++;
   }
 
-  // 12. Domande d'esame collegate alle sezioni secondarie
+  // 12. Domande d'esame collegate alle sezioni secondarie (v5.31: sostituisce subito le secondarie quando archiviate o eliminate)
   if (typeof examQs === 'function') {
     for (const eq of examQs()) {
       if (!Array.isArray(eq.secIds) || !eq.secIds.some(id => secIdsMoved.has(id))) continue;
-      const nextIds = deleteSecondaries
+      const nextIds = replaceRefs
         ? [...new Set(eq.secIds.map(id => (secIdsMoved.has(id) ? target.id : id)))]
         : [...new Set([...eq.secIds, target.id])];
       eq.secIds = nextIds;
@@ -4829,6 +4829,8 @@ async function archiveSections(list, { into = null } = {}) {
     await saveSection(s);
     n++;
   }
+  // v5.31: toglie o rimappa automaticamente le sezioni archiviate dalle domande d’esame
+  if (n && typeof pruneArchivedExamQSecs === 'function') await pruneArchivedExamQSecs();
   return n;
 }
 async function restoreSection(s) {
@@ -5347,7 +5349,8 @@ function mergeSectionsFlow({ nb, folder = null, primarySec = null, preselect = [
         }
         const secToMerge = primary ? ordered.slice(1) : ordered;
         const deleteSecondaries = secFate === 'delete';
-        const stats = await transferSectionExtras(target, secToMerge, { deleteSecondaries });
+        const replaceRefs = deleteSecondaries || secFate === 'archive';
+        const stats = await transferSectionExtras(target, secToMerge, { deleteSecondaries, replaceRefs });
 
         let addonCreated = false;
         if (primary && createAddon && addonPicked.size) {

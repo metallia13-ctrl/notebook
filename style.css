@@ -8,7 +8,7 @@
 
 :root {
   /* v5.13: la versione di questo file (l’app controlla che tutti i file siano della stessa) */
-  --nb-css-ver: '5.29';
+  --nb-css-ver: '5.31';
   --ui-font: "Bricolage Grotesque", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono-font: ui-monospace, "Cascadia Code", Consolas, monospace;
   --r-sm: 8px;
@@ -8996,3 +8996,206 @@ body.essential-mode .sec-extra [data-act="focus"] {
   color: var(--muted);
 }
 .ex-foot-note[hidden] { display: none; }
+
+/* =====================================================================
+   v5.31: Avviso domande senza sezione + Domande reali Telegram in Preparazione
+   ===================================================================== */
+.eq-warn-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  margin: 4px 0 14px;
+  padding: 11px 14px;
+  border: 1px solid color-mix(in srgb, var(--warn, #d97706) 45%, var(--line));
+  border-left: 4px solid var(--warn, #d97706);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--warn, #d97706) 10%, var(--surface));
+}
+.eq-warn-txt {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.eq-warn-txt strong { color: var(--text); font-size: 0.94rem; }
+.eq-warn-txt span { color: var(--muted); font-size: 0.84rem; }
+.eq-warn-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.eq-nosec-tag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warn, #d97706) 18%, transparent);
+  color: var(--warn, #d97706);
+  font-size: 0.72rem;
+  font-weight: 700;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+/* Box richiudibile con le domande reali sotto gli argomenti in Preparazione e nel Piano */
+.prep-real-box {
+  margin: 6px 0 2px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--surface-2) 65%, transparent);
+  font-size: 0.86rem;
+}
+.prep-real-box.is-compact { margin-top: 5px; padding: 4px 8px; }
+.prep-real-box summary {
+  cursor: pointer;
+  font-weight: 650;
+  color: var(--accent);
+  list-style: none;
+}
+.prep-real-box summary::-webkit-details-marker { display: none; }
+.prep-real-prev {
+  font-weight: 400;
+  font-style: italic;
+  color: var(--muted);
+}
+.prep-real-list {
+  list-style: none;
+  margin: 8px 0 2px;
+  padding: 6px 0 0;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 6px;
+}
+.prep-real-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.prep-real-q {
+  color: var(--text);
+  line-height: 1.4;
+}
+.prep-real-m {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.prep-real-a {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+  font-size: 0.83rem;
+  color: var(--muted);
+}
+
+/* Scheda dedicata "Domande reali" in Preparazione all'esame */
+.pdb-sec { display: grid; gap: 12px; }
+.pdb-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+.pdb-head h2 { margin: 0 0 2px; font-size: 1.15rem; }
+.pdb-head .hint { margin: 0; }
+.pdb-tools { display: grid; gap: 8px; }
+.pdb-tools .search { margin: 0; }
+.pdb-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.pdb-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.pdb-card {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px 12px;
+  align-items: start;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+.pdb-card.is-unlinked {
+  border-left: 3px solid var(--warn, #d97706);
+}
+.pdb-card-main { min-width: 0; display: grid; gap: 5px; }
+.pdb-q {
+  margin: 0;
+  font-weight: 650;
+  font-size: 0.98rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.pdb-meta {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.pdb-topic b { color: var(--text); }
+.pdb-ans {
+  margin: 2px 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.pdb-acts { display: flex; gap: 6px; align-items: center; flex: none; }
+
+.pdb-exams { display: grid; gap: 12px; }
+.pdb-exam {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  overflow: hidden;
+}
+.pdb-exam-h {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 10px 14px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+  font-size: 0.9rem;
+}
+.pdb-exam-h .pill { margin-left: auto; }
+.pdb-exam-qs {
+  margin: 0;
+  padding: 8px 14px 10px 28px;
+  display: grid;
+  gap: 10px;
+}
+.pdb-exam-qs li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px 10px;
+  align-items: start;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.pdb-exam-qs li:last-child { border-bottom: 0; padding-bottom: 0; }
+.pdb-eq-main { min-width: 0; display: grid; gap: 4px; }
+.pdb-sub {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+@media (max-width: 640px) {
+  .pdb-card, .pdb-exam-qs li { grid-template-columns: 1fr; }
+  .pdb-acts { justify-content: flex-end; }
+}

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="nb-ver" content="5.13">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Notebook – Test automatici (v5.30)</title>
+  <title>Notebook – Test automatici (v5.31)</title>
   <style>
     :root { font-family: system-ui, -apple-system, sans-serif; color-scheme: dark light; }
     body { max-width: 900px; margin: 24px auto; padding: 0 16px 60px; line-height: 1.5; background: #0f172a; color: #e2e8f0; }
@@ -35,6 +35,7 @@
   <script src="01-base.js"></script>
   <script src="02-notebook.js"></script>
   <script src="03-flashcard.js"></script>
+  <script src="05-clinica.js"></script>
   <script src="09-cura.js"></script>
   <script>
   (function () {
@@ -298,6 +299,55 @@
       eq(list.length, 2);
       eq(list[0].title, 'Corno');
       eq(list[1].title, 'Giro');
+    });
+
+    suite('9. Domande d’esame: pulizia archiviate, senza sezione e domande reali (v5.31)');
+    test('eqResolveLiveSec segue la catena archivedInto fino alla sezione attiva e scarta archiviate orfane', () => {
+      const prevSecs = state.sections;
+      state.sections = [
+        { id: 'old1', title: 'Vecchia 1', archived: 1000, archivedInto: 'old2' },
+        { id: 'old2', title: 'Vecchia 2', archived: 2000, archivedInto: 'live1' },
+        { id: 'live1', title: 'Unita Attiva', md: 'testo' },
+        { id: 'archOrphan', title: 'Archiviata senza target', archived: 3000 }
+      ];
+      eq(eqResolveLiveSec('old1')?.id, 'live1');
+      eq(eqResolveLiveSec('live1')?.id, 'live1');
+      eq(eqResolveLiveSec('archOrphan'), null);
+      eq(eqResolveLiveSec('nonEsiste'), null);
+      state.sections = prevSecs;
+    });
+    test('pruneArchivedExamQSecs rimappa le archiviate unite, toglie le archiviate/eliminate e deduplica', () => {
+      const prevSecs = state.sections;
+      const prevLinks = state.links;
+      state.sections = [
+        { id: 'old1', title: 'Old', archived: 1000, archivedInto: 'new1' },
+        { id: 'arch2', title: 'Arch', archived: 2000 },
+        { id: 'new1', title: 'Nuova Unita', md: 'ok' }
+      ];
+      const q1 = { id: 'q1', kind: 'examq', q: 'Gangli', secIds: ['old1', 'new1', 'arch2', 'gone'] };
+      const q2 = { id: 'q2', kind: 'examq', q: 'Cervelletto', secIds: ['arch2'] };
+      state.links = [q1, q2];
+      pruneArchivedExamQSecs({ save: false });
+      eq(JSON.stringify(q1.secIds), JSON.stringify(['new1']));
+      eq(JSON.stringify(q2.secIds), JSON.stringify([]));
+      assert(eqHasLinkedSec(q1), 'q1 deve risultare collegata');
+      assert(!eqHasLinkedSec(q2), 'q2 deve risultare senza sezione collegata');
+      state.sections = prevSecs;
+      state.links = prevLinks;
+    });
+    test('eqRealOccs ordina le domande reali Telegram dalla più recente e scarta righe vuote', () => {
+      const x = {
+        q: 'Ippocampo',
+        occ: [
+          { date: '2025-02-10', text: 'Circuito di Papez', src: 'Mario', prof: 'Serra' },
+          { date: '', year: '', text: '', src: '', prof: '' },
+          { date: '2026-06-15', text: 'Struttura del corno d’Ammone', src: 'Anna', prof: 'Serra' }
+        ]
+      };
+      const occs = eqRealOccs(x);
+      eq(occs.length, 2);
+      eq(occs[0].text, 'Struttura del corno d’Ammone');
+      eq(occs[1].src, 'Mario');
     });
 
     // Render risultati

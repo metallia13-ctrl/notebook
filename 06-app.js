@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.30';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.31';
 /* StudyHub Notebook — 06-app.js
    L’app intorno: impostazioni, StudyHub, link, guida, aiuto e tutorial, pagina Altro, Affianca, blocco note, Riprendi, protezione dei dati, avvio.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -1506,6 +1506,12 @@ async function init() {
   if (!EMBED) await Bridge.prune();
   // v5.21: lo stato delle mappe HTML salvato solo qui dalle versioni di prima va nella sincronizzazione
   if (!EMBED && typeof HmStore !== 'undefined') HmStore.migrate().catch(() => {});
+  // v5.31: toglie o rimappa automaticamente eventuali sezioni archiviate rimaste nelle domande d’esame
+  if (!EMBED && typeof pruneArchivedExamQSecs === 'function') {
+    pruneArchivedExamQSecs().then(r => {
+      if (r && r.questions) toast(`Domande d’esame pulite: rimosse/aggiornate le sezioni archiviate su ${r.questions} ${r.questions === 1 ? 'argomento' : 'argomenti'}`);
+    }).catch(() => {});
+  }
   updateBadge();
   window.addEventListener('hashchange', route);
   // dentro Affianca: app completa con tutte le funzioni (PDF, sezioni, mappe, quiz, atlanti, flashcard…)
@@ -1856,6 +1862,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.31", title: "Domande d’esame: pulizia automatica delle sezioni archiviate, avviso senza sezione e domande reali di Telegram in Preparazione", html: `      <ul>
+        <li><strong>Pulizia automatica delle sezioni archiviate</strong>: quando unisci o archivi delle sezioni (e già al primo avvio per tutte quelle unite finora), le domande d’esame rimuovono da sole le vecchie copie archiviate e puntano automaticamente alla sezione unita attiva — niente più vecchie sezioni nel ripasso o nella Preparazione.</li>
+        <li><strong>Avviso domande senza sezioni collegate</strong>: sia in <em>Domande d’esame</em> sia in <em>Preparazione all’esame</em> compare un avviso chiaro con il conteggio delle domande non collegate, il filtro rapido per vederle tutte insieme e il collegamento automatico con <em>🔗 Riscansiona sezioni</em>.</li>
+        <li><strong>💬 Domande vere dal database (Telegram) in Preparazione all’esame</strong>: nuova scheda dedicata <strong>💬 Domande reali</strong> (con vista <em>Per domanda</em>, <em>Per appello/studente</em> e filtro <em>📅 Oggi nel piano</em>), più il riquadro richiudibile <strong>💬 Domande reali</strong> direttamente sotto ogni argomento del piano giornaliero e della lista per priorità.</li>
+      </ul>` },
   { v: "5.30", title: "Sottoparagrafi in un tocco da Leggi e da Modifica", html: `      <ul>
         <li><strong>§ Sottopar. nella barra di selezione (Leggi e Cloze)</strong>: seleziona una o più voci puntate (anche trascinando su due voci di fila o usandole con <em>＋ Altra parte</em>) e tocca <strong>§ Sottopar.</strong>: diventano subito sottoparagrafi richiudibili del livello giusto (<code>###</code> o <code>####</code>), pulendo grassetto/due punti e de-rientando da solo tutti i sottopunti, mantenendo intatti cloze, colori e parole chiave.</li>
         <li><strong>Da un titolo intero</strong>: se selezioni un titolo che contiene sotto un elenco puntato e tocchi <strong>§ Sottopar.</strong>, si apre la checklist rapida di tutte le sue voci per trasformarne quante vuoi in sottoparagrafi in un solo colpo.</li>

@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['05-clinica.js'] = '5.14';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['05-clinica.js'] = '5.31';
 /* StudyHub Notebook — 05-clinica.js
    Materie cliniche: glossario e note cliniche, diagnosi differenziale, sezioni speciali (microbiologia, atlanti, farmacologia, diario), score, domande d’esame, semeiotica, laboratorio, casi clinici.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -3265,20 +3265,91 @@ function viewScores() {
 const examQs = () => state.links.filter(l => l.kind === 'examq');
 const eqKey = (q, nbId) => `${nbId || ''}|${foldAccents(q).replace(/[^a-z0-9]+/g, ' ').trim()}`;
 const eqFreq = x => Math.max(1, (x.occ || []).length);
-const eqOfSec = id => examQs().filter(x => (x.secIds || []).includes(id));
+// v5.31: risolve una sezione evitando quelle archiviate (se è stata unita in un’altra attiva, segue archivedInto)
+function eqResolveLiveSec(id) {
+  let cur = typeof id === 'string' ? secById(id) : id;
+  if (!cur) return null;
+  const seen = new Set();
+  while (cur && cur.archived && cur.archivedInto && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    cur = secById(cur.archivedInto);
+  }
+  return cur && !cur.archived ? cur : null;
+}
+function eqLiveSecs(x) {
+  const out = [];
+  const seen = new Set();
+  for (const id of ((x && x.secIds) || [])) {
+    const s = eqResolveLiveSec(id);
+    if (s && !seen.has(s.id)) { seen.add(s.id); out.push(s); }
+  }
+  return out;
+}
+const eqHasLinkedSec = x => eqLiveSecs(x).length > 0;
+const eqOfSec = id => examQs().filter(x => eqLiveSecs(x).some(s => s.id === id));
+
+// v5.31: pulizia automatica delle sezioni archiviate o eliminate rimaste collegate alle domande d’esame
+async function pruneArchivedExamQSecs({ save = true } = {}) {
+  const changed = [];
+  let removed = 0;
+  let remapped = 0;
+  const now = Date.now();
+  for (const x of examQs()) {
+    if (!Array.isArray(x.secIds) || !x.secIds.length) continue;
+    const next = [];
+    const seen = new Set();
+    let dirty = false;
+    for (const id of x.secIds) {
+      const orig = secById(id);
+      if (orig && !orig.archived) {
+        if (!seen.has(orig.id)) { seen.add(orig.id); next.push(orig.id); }
+        else dirty = true;
+        continue;
+      }
+      dirty = true;
+      const dst = orig ? eqResolveLiveSec(orig) : null;
+      if (dst) {
+        remapped++;
+        if (!seen.has(dst.id)) { seen.add(dst.id); next.push(dst.id); }
+      } else {
+        removed++;
+      }
+    }
+    if (dirty || next.length !== x.secIds.length || next.some((id, idx) => id !== x.secIds[idx])) {
+      x.secIds = next;
+      x.updated = now;
+      changed.push(x);
+    }
+  }
+  if (save && changed.length) {
+    await DB.bulkPut('links', changed);
+    scheduleSync();
+  }
+  return { questions: changed.length, removed, remapped };
+}
+
+// v5.31: tutte le occorrenze/formulazioni reali dal database (es. Telegram) ordinate dalla più recente
+function eqRealOccs(x) {
+  const raw = (x && Array.isArray(x.occ) ? x.occ : []).filter(o => o && (o.text || o.date || o.year || o.src || o.prof));
+  return raw.slice().sort((a, b) => (b.date || b.year || '').localeCompare(a.date || a.year || ''));
+}
+
 /* v4.82: aprire l’argomento di una domanda d’esame. Si apre sempre in Cloze (niente spoiler);
    se le pagine collegate sono più di una, prima chiede quale. */
 const eqOpenBtn = (secs, label = '') => secs.length
   ? `<button type="button" class="link-btn eq-open-l" data-eq-open="${secs.map(s => s.id).join(',')}" title="${secs.length > 1 ? 'Scegli quale pagina aprire, in Cloze' : 'Apri in Cloze'}">${label}${esc(secs.map(s => s.title).join(', '))}${secs.length > 1 ? ` <small class="muted-inline">(${secs.length} pagine)</small>` : ''}</button>`
   : '';
 async function eqOpenSecs(ids, title = 'Quale pagina apro?') {
-  const secs = (Array.isArray(ids) ? ids : String(ids || '').split(',')).map(id => (typeof id === 'string' ? secById(id) : id)).filter(Boolean);
-  if (!secs.length) { toast('Nessuna sezione collegata a questa domanda'); return; }
+  const seen = new Set();
+  const secs = (Array.isArray(ids) ? ids : String(ids || '').split(','))
+    .map(id => eqResolveLiveSec(id))
+    .filter(s => s && !seen.has(s.id) && seen.add(s.id));
+  if (!secs.length) { toast('Nessuna sezione attiva collegata a questa domanda'); return; }
   let sec = secs[0];
   if (secs.length > 1) {
     const pick = await actionSheet(title, secs.map(x => ({
       key: x.id,
-      label: `${x.title}${[nbById(x.notebookId)?.name, groupPathText(x)].filter(Boolean).length ? ` · ${[nbById(x.notebookId)?.name, groupPathText(x)].filter(Boolean).join(' › ')}` : ''}${x.archived ? ' (archiviata)' : ''}`
+      label: `${x.title}${[nbById(x.notebookId)?.name, groupPathText(x)].filter(Boolean).length ? ` · ${[nbById(x.notebookId)?.name, groupPathText(x)].filter(Boolean).join(' › ')}` : ''}`
     })));
     if (!pick) return;
     sec = secById(pick);
@@ -3463,14 +3534,15 @@ function eqMeta(x) {
 }
 
 /* ---------- Pagina delle domande d’esame ---------- */
-const eqState = { q: '', nb: '', prof: '', year: '', cat: '', sort: 'freq' };
+const eqState = { q: '', nb: '', prof: '', year: '', cat: '', sort: 'freq', onlyUnlinked: false };
 function eqFiltered() {
   const toks = foldAccents(eqState.q).split(/\s+/).filter(Boolean);
   let list = examQs().filter(x => (!eqState.nb || eqSubjKey(x) === eqState.nb)
     && (!eqState.cat || eqCat(x) === eqState.cat)
     && (!eqState.prof || (x.occ || []).some(o => o.prof === eqState.prof))
     && (!eqState.year || (x.occ || []).some(o => eqYear(o) === eqState.year))
-    && (!toks.length || toks.every(t => foldAccents(`${x.q} ${x.a || ''} ${eqCat(x)} ${(x.tags || []).join(' ')} ${eqVariants(x).join(' ')} ${(x.secIds || []).map(id => secById(id)?.title || '').join(' ')}`).includes(t))));
+    && (!eqState.onlyUnlinked || !eqHasLinkedSec(x))
+    && (!toks.length || toks.every(t => foldAccents(`${x.q} ${x.a || ''} ${eqCat(x)} ${(x.tags || []).join(' ')} ${eqVariants(x).join(' ')} ${eqLiveSecs(x).map(s => s.title).join(' ')}`).includes(t))));
   const last = x => (x.occ || []).map(o => o.date || o.year || '').sort().pop() || '';
   const bad = x => (x.stats?.ko || 0) - (x.stats?.ok || 0) * 0.5;
   list.sort(eqState.sort === 'recent' ? (a, b) => last(b).localeCompare(last(a)) || eqFreq(b) - eqFreq(a)
@@ -3503,6 +3575,8 @@ function viewExamQ(p1, p2) {
   const profs = [...new Set(all.flatMap(x => (x.occ || []).map(o => o.prof)).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'it'));
   const years = [...new Set(all.flatMap(x => (x.occ || []).map(eqYear)).filter(Boolean))].sort().reverse();
   const st = eqState.nb ? eqStructOf(eqState.nb) : null;
+  const unlinkedList = inSubj.filter(x => !eqHasLinkedSec(x));
+  if (!unlinkedList.length && eqState.onlyUnlinked) eqState.onlyUnlinked = false;
   setView(`
     <header class="page-head">
       <div><h1>Domande d’esame</h1><p class="lede">${all.length ? `${all.length} argomenti, ${all.reduce((a, x) => a + eqFreq(x), 0)} domande raccontate. ` : ''}Quelle uscite agli esami: le stesse domande si sommano, così vedi cosa chiedono di più.</p></div>
@@ -3530,6 +3604,17 @@ function viewExamQ(p1, p2) {
           <button class="btn ghost" type="button" data-act="eq-export">Scarica in Excel</button>
         </div>
         ${st ? `<p class="hint eq-st-sum">${esc(eqSubjLabel(eqState.nb))}: ${st.parts.map(p => `${esc(p.name)} (${p.n})`).join(' · ')}${st.notes ? ` · ${esc(st.notes.slice(0, 120))}` : ''}</p>` : ''}
+        ${unlinkedList.length ? `
+          <div class="eq-warn-banner" role="status">
+            <div class="eq-warn-txt">
+              <strong>⚠ ${unlinkedList.length} ${unlinkedList.length === 1 ? 'domanda senza sezione collegata' : 'domande senza sezioni collegate'}</strong>
+              <span>${eqState.nb ? `In ${esc(eqSubjLabel(eqState.nb))}: ` : ''}collegale alle sezioni attive per averle pronte nel ripasso e in Preparazione all’esame.</span>
+            </div>
+            <div class="eq-warn-acts">
+              <button type="button" class="btn sm ${eqState.onlyUnlinked ? 'primary' : ''}" data-act="eq-unlinked-tog">${eqState.onlyUnlinked ? 'Mostra tutte' : `Vedi senza sezione (${unlinkedList.length})`}</button>
+              <button type="button" class="btn sm ghost" data-act="eq-rescan-unlinked">🔗 Collega in automatico</button>
+            </div>
+          </div>` : ''}
       </div>
       <ul class="list eq-list" id="eqList"></ul>` : `
       <div class="empty">
@@ -3545,11 +3630,11 @@ function viewExamQ(p1, p2) {
     box.innerHTML = list.slice(0, 400).map(x => {
       const vars = eqVariants(x);
       return `
-      <li class="eq-li">${(() => { const ls = (x.secIds || []).map(secById).filter(Boolean); return ls.length ? `<button type="button" class="btn sm ghost eq-open" data-eq-open="${ls.map(z => z.id).join(',')}" title="${ls.length > 1 ? `Apri una delle ${ls.length} pagine collegate, in Cloze` : 'Apri la pagina collegata, in Cloze'}" aria-label="Apri l’argomento in Cloze">📖${ls.length > 1 ? ` ${ls.length}` : ''}</button>` : ''; })()}<button type="button" class="row" data-eq="${x.id}">
+      <li class="eq-li">${(() => { const ls = eqLiveSecs(x); return ls.length ? `<button type="button" class="btn sm ghost eq-open" data-eq-open="${ls.map(z => z.id).join(',')}" title="${ls.length > 1 ? `Apri una delle ${ls.length} pagine collegate, in Cloze` : 'Apri la pagina collegata, in Cloze'}" aria-label="Apri l’argomento in Cloze">📖${ls.length > 1 ? ` ${ls.length}` : ''}</button>` : ''; })()}<button type="button" class="row" data-eq="${x.id}">
         <span class="eq-n" title="Volte che è uscita">${eqFreq(x)}×</span>
         <span class="row-main">
-          <span class="row-title eq-q">${esc(x.q)}</span>
-          <span class="row-sub">${esc([eqState.nb ? '' : eqSubject(x), eqCat(x) !== 'Senza categoria' ? eqCat(x) : '', eqMeta(x)].filter(Boolean).join(' · '))}${(x.secIds || []).length ? ` · ${esc((x.secIds || []).map(id => secById(id)?.title).filter(Boolean).slice(0, 2).join(', '))}` : ''}</span>
+          <span class="row-title eq-q">${esc(x.q)}${!eqHasLinkedSec(x) ? ' <span class="eq-nosec-tag">⚠ senza sezione</span>' : ''}</span>
+          <span class="row-sub">${esc([eqState.nb ? '' : eqSubject(x), eqCat(x) !== 'Senza categoria' ? eqCat(x) : '', eqMeta(x)].filter(Boolean).join(' · '))}${eqLiveSecs(x).length ? ` · ${esc(eqLiveSecs(x).map(s => s.title).slice(0, 2).join(', '))}` : ''}</span>
           ${vars.length > 1 || (vars[0] && foldAccents(vars[0]) !== foldAccents(x.q)) ? `<span class="row-sub eq-vars">Chiesta come: ${esc(vars.slice(0, 5).join(' • '))}${vars.length > 5 ? ` • … (${vars.length})` : ''}</span>` : ''}
         </span>
         ${x.stats && (x.stats.ok || x.stats.ko) ? `<span class="eq-st" title="La sapevo / non la sapevo">✓${x.stats.ok || 0} ✗${x.stats.ko || 0}</span>` : ''}
@@ -3570,6 +3655,8 @@ function viewExamQ(p1, p2) {
   on('[data-act="eq-real"]', 'click', async () => { const k = await eqPickSubject('Un appello vero: quale materia?'); if (k) go(`#/examq/real/${encodeURIComponent(k)}`); });
   on('[data-act="eq-struct"]', 'click', async () => { const k = await eqPickSubject('Struttura dell’esame: quale materia?'); if (k && await eqStructSheet(k)) route(); });
   on('[data-act="eq-rescan"]', 'click', async () => { if (await eqRescanSheet(eqFiltered())) route(); });
+  on('[data-act="eq-unlinked-tog"]', 'click', () => { eqState.onlyUnlinked = !eqState.onlyUnlinked; route(); });
+  on('[data-act="eq-rescan-unlinked"]', 'click', async () => { if (await eqRescanSheet(unlinkedList)) route(); });
   on('[data-act="eq-export"]', 'click', async () => {
     const list = eqFiltered();
     const sk = eqState.nb || (list[0] ? eqSubjKey(list[0]) : '');
@@ -3577,7 +3664,7 @@ function viewExamQ(p1, p2) {
     const rows = [[`${(eqState.nb ? eqSubjLabel(sk) : 'Domande d’esame').toUpperCase()}${prof ? ` (${prof})` : ''} — esportato dal Notebook il ${eqDateIt(todayStr())}`], [], [...EQ_HEAD, 'Docente', 'Materia', 'Sezioni']];
     list.forEach(x => {
       const occ = x.occ && x.occ.length ? x.occ : [{}];
-      occ.forEach(o => rows.push([eqDateIt(o.date || ''), eqYear(o), o.src || '', o.text || x.q, x.q, eqCat(x) === 'Senza categoria' ? '' : eqCat(x), x.a || '', o.prof || '', eqSubject(x), (x.secIds || []).map(id => secById(id)?.title).filter(Boolean).join('; ')]));
+      occ.forEach(o => rows.push([eqDateIt(o.date || ''), eqYear(o), o.src || '', o.text || x.q, x.q, eqCat(x) === 'Senza categoria' ? '' : eqCat(x), x.a || '', o.prof || '', eqSubject(x), eqLiveSecs(x).map(s => s.title).join('; ')]));
     });
     downloadBlob(await writeXlsx(rows, 'Database Singole Domande'), `Domande d’esame ${todayStr()}.xlsx`);
     toast('File Excel pronto: una riga per ogni volta che una domanda è uscita, come il modello');
@@ -3614,7 +3701,7 @@ function eqSheet(x, preset = {}) {
     const secsOfNb = id => liveSecs().filter(s => s.notebookId === id).sort((a, b) => a.title.localeCompare(b.title, 'it'));
     const catsAll = [...new Set(examQs().map(y => y.cat).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'it'));
     let occ = (r.occ || []).map(o => ({ ...o }));
-    let secIds = [...(r.secIds || [])];
+    let secIds = eqLiveSecs(r).map(s => s.id);
     const vars = eqVariants(r);
     const sh = openSheet(`
       <h2>${isNew ? 'Nuova domanda d’esame' : 'Domanda d’esame'}</h2>
@@ -3640,7 +3727,7 @@ function eqSheet(x, preset = {}) {
       ${!isNew && (r.stats?.ok || r.stats?.ko) ? `<p class="hint">Nell’allenamento: la sapevi ${r.stats.ok || 0} volte, non la sapevi ${r.stats.ko || 0}.</p>` : ''}
       <div class="modal-actions">
         ${isNew ? '' : '<button class="btn ghost danger" type="button" data-eqx="del">Elimina</button>'}
-        ${!isNew && (r.secIds || []).some(id => secById(id)) ? `<button class="btn" type="button" data-eqx="open" title="Apri la pagina collegata in Cloze">📖 Apri l’argomento</button>` : ''}
+        ${!isNew && eqHasLinkedSec(r) ? `<button class="btn" type="button" data-eqx="open" title="Apri la pagina collegata in Cloze">📖 Apri l’argomento</button>` : ''}
         ${isNew ? '' : `<button class="btn" type="button" data-eqx="outline" title="La frase d’apertura e i punti nell’ordine in cui dirli">${outlineOf(r) ? 'Scaletta ✓' : 'Scaletta per l’orale'}</button>`}
         <button class="btn ghost" type="button" data-eqx="no">Annulla</button>
         <button class="btn primary" type="button" data-eqx="ok">Salva</button>
@@ -3676,7 +3763,7 @@ function eqSheet(x, preset = {}) {
     const drawSecs = () => {
       const nbId = $('#eqNbS', sh.el).value;
       suggSoon();
-      $('#eqSecs', sh.el).innerHTML = secIds.map(id => secById(id)).filter(Boolean).map(s => `<span class="tag">${esc(s.title)} <button type="button" class="tag-x" data-eqsec="${s.id}" aria-label="Scollega ${esc(s.title)}">×</button></span>`).join('') || '<span class="hint">Nessuna</span>';
+      $('#eqSecs', sh.el).innerHTML = secIds.map(id => eqResolveLiveSec(id)).filter(Boolean).map(s => `<span class="tag">${esc(s.title)} <button type="button" class="tag-x" data-eqsec="${s.id}" aria-label="Scollega ${esc(s.title)}">×</button></span>`).join('') || '<span class="hint">Nessuna</span>';
       eqSecQ.placeholder = nbId ? '＋ Collega una sezione: cerca per titolo o cartella…' : '＋ Cerca una sezione in tutte le materie…';
       if (!eqSecRes.hidden) drawSecRes();
     };
@@ -3722,7 +3809,7 @@ function eqSheet(x, preset = {}) {
       const k = b.dataset.eqx;
       if (k === 'no') sh.close(false);
       if (k === 'outline') { sh.close(false); await outlineSheet(r); route(); return; }
-      if (k === 'open') { const ids = secIds.filter(id => secById(id)); sh.close(false); setTimeout(() => eqOpenSecs(ids), 60); return; }
+      if (k === 'open') { const ids = secIds.map(id => eqResolveLiveSec(id)?.id).filter(Boolean); sh.close(false); setTimeout(() => eqOpenSecs(ids), 60); return; }
       if (k === 'occ') { readOcc(); occ.push({ prof: occ[occ.length - 1]?.prof || '', year: String(new Date().getFullYear()), date: '', src: '', text: '' }); drawOcc(); }
       if (k === 'del') {
         if (!(await modal({ title: 'Eliminare la domanda?', text: 'Sparisce dalla banca su tutti i tuoi dispositivi.', confirm: 'Elimina', danger: true }))) return;
@@ -4058,7 +4145,7 @@ function viewExamSim(key, real) {
       ${exam.notes ? `<p class="hint">Note: ${esc(exam.notes)}</p>` : ''}
       <ol class="es-exam">${exam.items.map((it, i) => {
         const vars = eqVariants(it.x);
-        const secs = (it.x.secIds || []).map(secById).filter(Boolean);
+        const secs = eqLiveSecs(it.x);
         return `<li class="es-q ${res[i] ? `r-${res[i]}` : ''}">
           <p class="es-part-l">${esc(it.part || '')}</p>
           <p class="lab-q-t">${esc(it.asked && real ? it.asked : it.x.q)}</p>
@@ -4104,7 +4191,7 @@ function viewExamQuiz() {
       return;
     }
     const x = list[i];
-    const secs = (x.secIds || []).map(secById).filter(Boolean);
+    const secs = eqLiveSecs(x);
     const vars = eqVariants(x);
     $('#eqz').innerHTML = `
       <div class="lab-q">
@@ -4145,7 +4232,7 @@ const EQ_STOP = new Set('della delle dello degli dalla dalle dallo dagli nella n
 const eqStems = t => [...new Set(foldAccents(t).replace(/[^a-z0-9]+/g, ' ').split(' ').filter(w => w.length >= 4 && !EQ_STOP.has(w)).map(w => w.slice(0, 6)))];
 // le sezioni che parlano di un argomento: quelle collegate, altrimenti le più simili per titolo e titoletti
 function eqGuessSecs(x, max = 2) {
-  const linked = (x.secIds || []).map(secById).filter(Boolean);
+  const linked = eqLiveSecs(x);
   if (linked.length) return { secs: linked, guessed: false };
   if (!x.notebookId) return { secs: [], guessed: true };
   const main = eqStems(x.q);
@@ -4215,7 +4302,7 @@ function eqScanSections(qs, { allNbs = true, onlyEmpty = true, includeBody = fal
   };
   const results = [];
   for (const x of qs) {
-    const existing = new Set((x.secIds || []).filter(id => secById(id)));
+    const existing = new Set(eqLiveSecs(x).map(s => s.id));
     if (onlyEmpty && existing.size) continue;
     const qNorm = norm(x.q);
     const vars = eqVariants(x);
@@ -4371,7 +4458,7 @@ function eqRescanSheet(qs) {
           const r = results[ri];
           const h = r && r.hits[hi];
           if (!r || !h) return;
-          if (!byQ.has(r.x)) byQ.set(r.x, new Set(r.x.secIds || []));
+          if (!byQ.has(r.x)) byQ.set(r.x, new Set(eqLiveSecs(r.x).map(s => s.id)));
           byQ.get(r.x).add(h.sec.id);
         });
         const now = Date.now();
@@ -4450,7 +4537,192 @@ function eqPriorities(key) {
    di tutti i piani degli esami che hanno una data, sommato (un colore per materia),
    con i giorni degli esami segnati. I piani restano separati: si spunta e si
    sposta da quello di ogni materia. */
-const prepAll = { on: false, i: 0 };
+const prepAll = { on: false, tab: 'one', i: 0 };
+const prepDb = { mode: 'qs', q: '', prof: '', year: '', cat: '', filter: 'all', sort: 'recent' };
+
+// v5.31: box richiudibile con le domande vere e proprie dal database (Telegram) sotto ogni argomento
+function prepRealQsHtml(x, { compact = false } = {}) {
+  const occs = eqRealOccs(x);
+  if (!occs.length) return '';
+  const vars = eqVariants(x);
+  const firstVar = vars.find(v => foldAccents(v) !== foldAccents(x.q)) || '';
+  const hasReal = occs.some(o => o.text || o.date || o.src || o.prof);
+  if (!hasReal) return '';
+  return `<details class="prep-real-box${compact ? ' is-compact' : ''}">
+    <summary>💬 Domande reali (${occs.length})${firstVar ? ` <span class="prep-real-prev">· “${esc(firstVar.slice(0, 72))}${firstVar.length > 72 ? '…' : ''}”</span>` : ''}</summary>
+    <ul class="prep-real-list">${occs.map(o => {
+      const meta = [
+        o.date ? `📅 ${eqDateIt(o.date)}` : (o.year ? `📅 ${o.year}` : ''),
+        o.prof ? `👤 ${o.prof}` : '',
+        o.src ? `💬 ${o.src}` : ''
+      ].filter(Boolean).join(' · ');
+      return `<li>
+        <span class="prep-real-q">“${esc(o.text || x.q)}”</span>
+        ${meta ? `<span class="prep-real-m">${esc(meta)}</span>` : ''}
+      </li>`;
+    }).join('')}</ul>
+    ${x.a ? `<div class="prep-real-a"><b>Traccia:</b> ${esc(x.a.slice(0, 260))}${x.a.length > 260 ? '…' : ''}</div>` : ''}
+  </details>`;
+}
+
+// v5.31: scheda "Domande reali" dentro Preparazione all'esame — mostra tutte le domande vere e proprie dei database caricati (es. Telegram)
+function prepDbHtml(key, list, plan) {
+  const qs = eqOfSubj(key);
+  const byId = new Map(list.map(o => [o.x.id, o]));
+  const todayIds = new Set((plan && plan.plan[0] ? plan.plan[0].items : []).filter(it => it.o).map(it => it.o.x.id));
+  const profs = [...new Set(qs.flatMap(x => (x.occ || []).map(o => o.prof)).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'it'));
+  const years = [...new Set(qs.flatMap(x => (x.occ || []).map(eqYear)).filter(Boolean))].sort().reverse();
+  const cats = [...new Set(qs.map(eqCat))].sort((a, b) => a.localeCompare(b, 'it'));
+  if (prepDb.prof && !profs.includes(prepDb.prof)) prepDb.prof = '';
+  if (prepDb.year && !years.includes(prepDb.year)) prepDb.year = '';
+  if (prepDb.cat && !cats.includes(prepDb.cat)) prepDb.cat = '';
+
+  const allOccs = [];
+  qs.forEach(x => {
+    const oItem = byId.get(x.id) || { x, secs: eqGuessSecs(x).secs, guessed: !eqHasLinkedSec(x) };
+    const linked = eqHasLinkedSec(x);
+    const occs = eqRealOccs(x);
+    const arr = occs.length ? occs : [{ text: x.q, date: '', year: '', prof: '', src: '' }];
+    arr.forEach(occ => {
+      allOccs.push({
+        x, oItem, linked,
+        text: String(occ.text || '').trim() || x.q,
+        date: occ.date || '',
+        year: eqYear(occ) || '',
+        prof: occ.prof || '',
+        src: occ.src || '',
+        inToday: todayIds.has(x.id)
+      });
+    });
+  });
+
+  const exams = eqRealExams(key);
+  const toks = foldAccents(prepDb.q).split(/\s+/).filter(Boolean);
+  const matchTxt = s => !toks.length || toks.every(t => foldAccents(s).includes(t));
+
+  let bodyHtml = '';
+  if (prepDb.mode === 'exams') {
+    const filteredExams = exams.filter(ex => {
+      const okItems = ex.items.filter(it => {
+        if (prepDb.cat && eqCat(it.x) !== prepDb.cat) return false;
+        if (prepDb.filter === 'today' && !todayIds.has(it.x.id)) return false;
+        if (prepDb.filter === 'unlinked' && eqHasLinkedSec(it.x)) return false;
+        if (prepDb.prof && !(it.x.occ || []).some(o => o.prof === prepDb.prof && o.date === ex.date && foldAccents(o.src || '') === foldAccents(ex.src))) return false;
+        return true;
+      });
+      if (!okItems.length) return false;
+      if (prepDb.year && !(ex.date || '').startsWith(prepDb.year)) return false;
+      return matchTxt(`${ex.src} ${ex.date} ${okItems.map(i => `${i.text} ${i.x.q} ${eqCat(i.x)}`).join(' ')}`);
+    });
+    bodyHtml = filteredExams.length
+      ? `<p class="hint">${filteredExams.length} ${filteredExams.length === 1 ? 'appello / racconto trovato' : 'appelli / racconti trovati'} dal database (raggruppati per data e studente).</p>
+        <div class="pdb-exams">${filteredExams.slice(0, 150).map(ex => {
+          const exProfs = [...new Set(ex.items.flatMap(it => (it.x.occ || []).filter(o => o.date === ex.date && foldAccents(o.src || '') === foldAccents(ex.src)).map(o => o.prof)).filter(Boolean))];
+          return `<article class="pdb-exam">
+            <header class="pdb-exam-h">
+              <b>📅 ${esc(eqDateIt(ex.date))}</b>
+              <span>💬 ${esc(ex.src)}</span>
+              ${exProfs.length ? `<span class="muted-inline">👤 ${esc(exProfs.join(', '))}</span>` : ''}
+              <span class="pill soft">${ex.items.length} ${ex.items.length === 1 ? 'domanda' : 'domande'}</span>
+            </header>
+            <ol class="pdb-exam-qs">${ex.items.map(it => {
+              const oItem = byId.get(it.x.id) || { x: it.x, secs: eqGuessSecs(it.x).secs, guessed: !eqHasLinkedSec(it.x) };
+              const linked = eqHasLinkedSec(it.x);
+              const qTxt = (it.text || '').trim() || it.x.q;
+              const diffTopic = foldAccents(qTxt) !== foldAccents(it.x.q);
+              return `<li>
+                <div class="pdb-eq-main">
+                  <p class="pdb-q">“${esc(qTxt)}”</p>
+                  <p class="pdb-sub">
+                    ${diffTopic ? `<span>Argomento: <b>${esc(it.x.q)}</b></span>` : ''}
+                    ${eqCat(it.x) !== 'Senza categoria' ? `<span>${esc(eqCat(it.x))}</span>` : ''}
+                    ${!linked ? '<span class="eq-nosec-tag">⚠ senza sezione</span>' : ''}
+                    ${oItem.secs.length ? eqOpenBtn(oItem.secs, '📖 ') : ''}
+                  </p>
+                </div>
+                <div class="pdb-acts">
+                  <a class="btn sm ghost" href="#/viva/examq/${it.x.id}">Interrogami</a>
+                  <button type="button" class="btn sm ghost" data-prep-edit="${it.x.id}" title="Modifica domanda e collega sezione">✎</button>
+                </div>
+              </li>`;
+            }).join('')}</ol>
+          </article>`;
+        }).join('')}</div>`
+      : `<div class="empty"><p>${exams.length ? 'Nessun appello corrisponde ai filtri scelti.' : 'Nel database importato non ci sono ancora date + studente per raggruppare per singolo appello: usa la vista “Per domanda”.'}</p></div>`;
+  } else {
+    const filtered = allOccs.filter(it => {
+      if (prepDb.prof && it.prof !== prepDb.prof) return false;
+      if (prepDb.year && it.year !== prepDb.year) return false;
+      if (prepDb.cat && eqCat(it.x) !== prepDb.cat) return false;
+      if (prepDb.filter === 'today' && !it.inToday) return false;
+      if (prepDb.filter === 'unlinked' && it.linked) return false;
+      return matchTxt(`${it.text} ${it.x.q} ${it.x.a || ''} ${it.prof} ${it.src} ${it.date} ${eqCat(it.x)} ${it.oItem.secs.map(s => s.title).join(' ')}`);
+    });
+    if (prepDb.sort === 'freq') {
+      filtered.sort((a, b) => eqFreq(b.x) - eqFreq(a.x) || (b.date || b.year).localeCompare(a.date || a.year));
+    } else {
+      filtered.sort((a, b) => (b.date || b.year).localeCompare(a.date || a.year) || eqFreq(b.x) - eqFreq(a.x));
+    }
+    bodyHtml = filtered.length
+      ? `<p class="hint">Mostro ${Math.min(filtered.length, 250)} di <strong>${filtered.length}</strong> domande reali dal database${filtered.length > 250 ? ' (usa la ricerca o i filtri per restringere)' : ''}.</p>
+        <ul class="pdb-list">${filtered.slice(0, 250).map(it => {
+          const diffTopic = foldAccents(it.text) !== foldAccents(it.x.q);
+          const meta = [
+            it.date ? `📅 ${eqDateIt(it.date)}` : (it.year ? `📅 ${it.year}` : ''),
+            it.prof ? `👤 ${it.prof}` : '',
+            it.src ? `💬 ${it.src}` : '',
+            eqCat(it.x) !== 'Senza categoria' ? eqCat(it.x) : ''
+          ].filter(Boolean);
+          return `<li class="pdb-card${!it.linked ? ' is-unlinked' : ''}">
+            <div class="pdb-card-main">
+              <p class="pdb-q">“${esc(it.text)}”</p>
+              <p class="pdb-meta">
+                <span class="eq-n" title="Volte che è uscito questo argomento">${eqFreq(it.x)}×</span>
+                ${diffTopic ? `<span class="pdb-topic">Argomento: <b>${esc(it.x.q)}</b></span>` : ''}
+                ${meta.map(m => `<span>${esc(m)}</span>`).join('')}
+                ${it.inToday ? '<span class="pill soft">📅 Oggi nel piano</span>' : ''}
+                ${!it.linked ? '<span class="eq-nosec-tag">⚠ senza sezione</span>' : ''}
+              </p>
+              ${it.oItem.secs.length ? `<p class="prep-secs">${eqOpenBtn(it.oItem.secs, '📖 ')}${it.oItem.guessed ? ' <small class="muted-inline">(trovata dal titolo)</small>' : ''}</p>` : ''}
+              ${it.x.a ? `<p class="pdb-ans"><b>Traccia:</b> ${esc(it.x.a.slice(0, 220))}${it.x.a.length > 220 ? '…' : ''}</p>` : ''}
+            </div>
+            <div class="pdb-acts">
+              <a class="btn sm ghost" href="#/viva/examq/${it.x.id}" title="Fatti interrogare su questa domanda">Interrogami</a>
+              <button type="button" class="btn sm ghost" data-prep-edit="${it.x.id}" title="Modifica domanda o collega sezione">✎</button>
+            </div>
+          </li>`;
+        }).join('')}</ul>`
+      : '<div class="empty"><p>Nessuna domanda del database corrisponde ai filtri scelti.</p></div>';
+  }
+
+  return `<section class="pdb-sec" aria-label="Domande reali dal database">
+    <div class="pdb-head">
+      <div>
+        <h2>💬 Domande vere dal database (${allOccs.length})</h2>
+        <p class="hint">Le formulazioni originali raccolte nei file caricati (es. da Telegram), con data, docente, studente e sezione collegata.</p>
+      </div>
+      <div class="seg sm" role="tablist" aria-label="Vista database">
+        <button type="button" role="tab" data-pdb-mode="qs" aria-selected="${prepDb.mode === 'qs'}">Per domanda (${allOccs.length})</button>
+        <button type="button" role="tab" data-pdb-mode="exams" aria-selected="${prepDb.mode === 'exams'}">Per appello (${exams.length})</button>
+      </div>
+    </div>
+    <div class="pdb-tools">
+      <input type="search" class="input search" id="pdbQ" placeholder="Cerca nel testo reale delle domande, docente, studente, argomento…" value="${esc(prepDb.q)}" aria-label="Cerca nelle domande reali">
+      <div class="pdb-chips" role="group" aria-label="Filtri rapidi">
+        <button type="button" class="sf-chip${prepDb.filter === 'all' ? ' on' : ''}" data-pdb-flt="all">Tutte (${allOccs.length})</button>
+        ${todayIds.size ? `<button type="button" class="sf-chip${prepDb.filter === 'today' ? ' on' : ''}" data-pdb-flt="today">📅 Oggi nel piano (${allOccs.filter(i => i.inToday).length})</button>` : ''}
+        ${allOccs.some(i => !i.linked) ? `<button type="button" class="sf-chip${prepDb.filter === 'unlinked' ? ' on' : ''}" data-pdb-flt="unlinked">⚠ Senza sezione (${allOccs.filter(i => !i.linked).length})</button>` : ''}
+      </div>
+      <div class="eq-filters">
+        ${cats.length > 1 ? `<select class="input" id="pdbCat" aria-label="Categoria"><option value="">Tutte le categorie</option>${cats.map(c => `<option ${prepDb.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>` : ''}
+        ${profs.length > 1 ? `<select class="input" id="pdbProf" aria-label="Docente"><option value="">Tutti i docenti</option>${profs.map(p => `<option ${prepDb.prof === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>` : ''}
+        ${years.length ? `<select class="input" id="pdbYear" aria-label="Anno"><option value="">Tutti gli anni</option>${years.map(y => `<option ${prepDb.year === y ? 'selected' : ''}>${esc(y)}</option>`).join('')}</select>` : ''}
+        ${prepDb.mode === 'qs' ? `<select class="input" id="pdbSort" aria-label="Ordine"><option value="recent" ${prepDb.sort === 'recent' ? 'selected' : ''}>Più recenti prima</option><option value="freq" ${prepDb.sort === 'freq' ? 'selected' : ''}>Argomenti più frequenti</option></select>` : ''}
+      </div>
+    </div>
+    ${bodyHtml}
+  </section>`;
+}
 function prepAllData() {
   const today = todayStr();
   const keys = [...new Set(examQs().map(eqSubjKey))];
@@ -4524,41 +4796,66 @@ function viewExamPrep(key) {
   const ready = list.filter(o => o.r >= 0.7).length;
   const never = list.filter(o => !o.known && o.secs.length).length;
   const nosec = list.filter(o => !o.known && !o.secs.length).length;
+  const noSecAll = list.filter(o => !o.secs.length);
+  const noLinkAll = list.filter(o => !eqHasLinkedSec(o.x));
+  const onlyGuessedCount = Math.max(0, noLinkAll.length - noSecAll.length);
+  const totalRealQs = eqOfSubj(key).reduce((a, x) => a + eqFreq(x), 0);
   const todo = list.length - ready;
   const perDay = days && days > 0 ? Math.ceil(todo / Math.max(1, days - Math.min(3, Math.floor(days / 5)))) : 0;
   const lvl = o => (o.r >= 0.7 ? 'ok' : o.r >= 0.4 ? 'mid' : 'ko');
   let showAll = false;
+  let onlyNoSec = false;
+  if (prepAll.on) prepAll.tab = 'all';
   const render = () => {
-    const shown = showAll ? list : list.slice(0, 40);
+    const tab = prepAll.tab || 'one';
+    const filteredList = onlyNoSec ? noLinkAll : list;
+    const shown = showAll ? filteredList : filteredList.slice(0, 40);
     const plan = eqStudyPlan(list, eqPrepOf(key));
     const pd = plan ? plan.perDay : perDay;
     // v4.72: il ritmo di partenza, per capire quando sei rimasta indietro e usare un giorno di margine
     const pr = eqPrepOf(key);
     if (plan && pr && plan.bufOn && plan.capBase > 0 && (!pr.plan || pr.plan.rateFor !== pr.date || pr.plan.rateN !== list.length || !pr.plan.rate)) planSave(key, p2 => { p2.rate = Math.round(plan.capBase * 10000) / 10000; p2.rateFor = pr.date; p2.rateN = list.length; });
+    const ledeTxt = tab === 'all'
+      ? 'Il lavoro di tutti gli esami con una data, giorno per giorno.'
+      : tab === 'db'
+        ? `${esc(eqSubjLabel(key))}: tutte le domande vere e proprie dai database caricati (es. Telegram), per singola formulazione o per appello.`
+        : `${esc(eqSubjLabel(key))}: gli argomenti che escono di più, a partire da quelli su cui sei più indietro.`;
     setView(`
       <div class="back-row"><a class="back" href="#/examq">Domande d’esame</a></div>
-      <header class="page-head"><div><h1>Preparazione all’esame</h1><p class="lede">${prepAll.on ? 'Il lavoro di tutti gli esami con una data, giorno per giorno.' : `${esc(eqSubjLabel(key))}: gli argomenti che escono di più, a partire da quelli su cui sei più indietro.`}</p></div>
+      <header class="page-head"><div><h1>Preparazione all’esame</h1><p class="lede">${ledeTxt}</p></div>
         <div class="inline"><a class="btn primary" href="#/viva/exam/${encodeURIComponent(key)}">Esame orale</a>${nbById(key) ? `<a class="btn" href="#/graph/${key}">Mappa dei collegamenti</a>` : ''}<button class="btn ghost" type="button" data-act="prep-pack" title="Sezioni, scalette, flashcard e schemi da un file .json">Importa pacchetto</button></div></header>
-      <div class="seg prep-tabs" role="tablist" aria-label="Quale piano">
-        <button type="button" role="tab" data-prep-tab="one" aria-selected="${!prepAll.on}">${esc(eqSubjLabel(key))}</button>
-        <button type="button" role="tab" data-prep-tab="all" aria-selected="${prepAll.on}">Tutti gli esami</button>
+      <div class="seg prep-tabs" role="tablist" aria-label="Quale vista">
+        <button type="button" role="tab" data-prep-tab="one" aria-selected="${tab === 'one'}">${esc(eqSubjLabel(key))}</button>
+        <button type="button" role="tab" data-prep-tab="db" aria-selected="${tab === 'db'}">💬 Domande reali (${totalRealQs})</button>
+        <button type="button" role="tab" data-prep-tab="all" aria-selected="${tab === 'all'}">Tutti gli esami</button>
       </div>
-      ${prepAll.on ? prepAllHtml(key) : `<div class="prep-top">
+      ${tab === 'all' ? prepAllHtml(key) : tab === 'db' ? prepDbHtml(key, list, plan) : `<div class="prep-top">
         <div class="prep-count ${days === null ? '' : days < 0 ? 'past' : days <= 7 ? 'near' : ''}">
           ${days === null ? '<b>?</b><span>Quando hai l’esame?</span>' : days < 0 ? `<b>✓</b><span>Esame del ${eqDateIt(date)} passato</span>` : days === 0 ? '<b>Oggi</b><span>In bocca al lupo!</span>' : `<b>${days}</b><span>${days === 1 ? 'giorno' : 'giorni'} all’esame del ${eqDateIt(date)}</span>`}
           <label class="field prep-date"><span>Data dell’esame</span><input class="input" type="date" id="prepDate" value="${esc(date)}"></label>
         </div>
         <ul class="prep-stats">
           <li><b>${ready}</b> ${ready === 1 ? 'argomento pronto' : 'argomenti pronti'}</li>
-          <li><b>${todo - never - nosec}</b> da rivedere</li>
+          <li><b>${Math.max(0, todo - never - nosec)}</b> da rivedere</li>
           <li><b>${never}</b> ${never === 1 ? 'mai studiato' : 'mai studiati'}</li>
-          ${nosec ? `<li><b>${nosec}</b> senza una sezione collegata (tocca ✎ per collegarla)</li>` : ''}
+          ${noSecAll.length ? `<li><b>${noSecAll.length}</b> senza nessuna sezione collegata</li>` : ''}
           ${pd ? `<li class="prep-plan">Per arrivarci con qualche giorno di margine: circa <b>${pd}</b> ${pd === 1 ? 'argomento' : 'argomenti'} al giorno${plan ? ': il piano qui sotto ti dice quali' : ', in quest’ordine'}.</li>` : ''}
         </ul>
       </div>
+      ${noLinkAll.length ? `
+        <div class="eq-warn-banner" role="status">
+          <div class="eq-warn-txt">
+            <strong>${noSecAll.length ? `⚠ ${noSecAll.length} ${noSecAll.length === 1 ? 'domanda senza nessuna sezione collegata' : 'domande senza nessuna sezione collegata'}` : `ℹ ${onlyGuessedCount} ${onlyGuessedCount === 1 ? 'domanda abbinata solo dal titolo' : 'domande abbinate solo dal titolo'}`}</strong>
+            <span>${noSecAll.length && onlyGuessedCount ? `Più altre ${onlyGuessedCount} abbinate solo dal titolo. ` : ''}Le sezioni archiviate vengono rimosse in automatico; collega quelle nuove con un clic.</span>
+          </div>
+          <div class="eq-warn-acts">
+            <button type="button" class="btn sm ${onlyNoSec ? 'primary' : ''}" data-act="prep-nosec-tog">${onlyNoSec ? 'Mostra tutti gli argomenti' : `Vedi senza sezione (${noLinkAll.length})`}</button>
+            <button type="button" class="btn sm ghost" data-act="prep-rescan">🔗 Riscansiona sezioni</button>
+          </div>
+        </div>` : ''}
       ${plan ? planHtml(key, plan) : days === null ? '<p class="hint plan-none">Metti la data dell’esame: ti preparo il piano giorno per giorno.</p>' : ''}
-      ${plan ? '<h2 class="prep-h2">Tutti gli argomenti, per priorità</h2>' : ''}
-      <p class="hint">La priorità mette insieme quanto esce un argomento (gli appelli dell’ultimo anno contano il doppio) e quanto sei indietro: sezione mai studiata, ripasso in ritardo, voti dell’interrogazione, domande segnate “non la sapevo”, flashcard mai fatte. Le sezioni segnate “trovata dal titolo” le ho abbinate io: se sbaglio, tocca ✎ e collega quella giusta.</p>
+      ${plan ? `<h2 class="prep-h2">${onlyNoSec ? `Domande senza sezione collegata (${noLinkAll.length})` : 'Tutti gli argomenti, per priorità'}</h2>` : ''}
+      <p class="hint">La priorità mette insieme quanto esce un argomento (gli appelli dell’ultimo anno contano il doppio) e quanto sei indietro: sezione mai studiata, ripasso in ritardo, voti dell’interrogazione, domande segnate “non la sapevo”, flashcard mai fatte. Tocca <b>💬 Domande reali</b> per leggere le formulazioni esatte del database Telegram.</p>
       <ol class="prep-list">${shown.map(o => `
         <li class="prep-row lv-${lvl(o)}">
           <span class="prep-bar" title="Pronta al ${Math.round(o.r * 100)}%"><i style="height:${Math.max(6, Math.round(o.r * 100))}%"></i></span>
@@ -4566,6 +4863,7 @@ function viewExamPrep(key) {
             <p class="prep-q"><span class="eq-n" title="Volte che è uscita">${eqFreq(o.x)}×</span> ${esc(o.x.q)}</p>
             <p class="prep-why">${eqCat(o.x) !== 'Senza categoria' ? `<span class="muted-inline">${esc(eqCat(o.x))}</span> ` : ''}${o.why.map(w => `<span class="chip ${w.bad ? 'bad' : 'good'}">${esc(w.t)}</span>`).join(' ')}</p>
             ${o.secs.length ? `<p class="prep-secs">${eqOpenBtn(o.secs, '📖 ')}${o.guessed ? ' <small class="muted-inline">(trovata dal titolo)</small>' : ''}</p>` : ''}
+            ${prepRealQsHtml(o.x)}
           </div>
           <div class="prep-acts">
             <a class="btn sm" href="#/viva/examq/${o.x.id}" title="Il professore ti fa questa domanda">Interrogami</a>
@@ -4573,33 +4871,35 @@ function viewExamPrep(key) {
             <a class="btn sm ghost" href="#/scaletta/eq/${o.x.id}" title="Ripeti a voce seguendo solo la scaletta">▶ Ripeti</a>
             <button class="btn sm ghost" type="button" data-prep-edit="${o.x.id}" aria-label="Modifica la domanda e le sezioni collegate">✎</button>
           </div>
-        </li>`).join('')}</ol>
-      ${!showAll && list.length > 40 ? `<button class="btn ghost" type="button" data-act="prep-all">Mostra tutti (${list.length})</button>` : ''}`}`);
+        </li>`).join('') || '<li class="hint">Nessun argomento in questa vista.</li>'}</ol>
+      ${!showAll && filteredList.length > 40 ? `<button class="btn ghost" type="button" data-act="prep-all">Mostra tutti (${filteredList.length})</button>` : ''}`}`);
     on('[data-prep-tab]', 'click', e => {
-      const v = e.currentTarget.dataset.prepTab === 'all';
-      if (v === prepAll.on) return;
-      prepAll.on = v;
+      const nextTab = e.currentTarget.dataset.prepTab || 'one';
+      if (nextTab === prepAll.tab) return;
+      prepAll.tab = nextTab;
+      prepAll.on = nextTab === 'all';
       render();
-      window.scrollTo(0, 0);
+      pageScrollTo(0);
     });
     on('[data-act="prep-pack"]', 'click', () => eqImportPack(key));
-    if (prepAll.on) {
+    if (tab === 'all') {
       $('.pa-sec')?.addEventListener('click', e => {
         const d = e.target.closest('[data-pa-day]');
         if (d) {
           prepAll.i = +d.dataset.paDay;
-          const y = window.scrollY;
+          const y = pageScrollY();
           render();
-          window.scrollTo(0, y);
+          pageScrollTo(y);
           $('.pa-day.sel')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
           return;
         }
         // da un’altra materia o dal suo piano: si torna alla scheda della materia
-        if (e.target.closest('[data-pa-open]')) { prepAll.on = false; return; }
+        if (e.target.closest('[data-pa-open]')) { prepAll.on = false; prepAll.tab = 'one'; return; }
         const g = e.target.closest('[data-pa-go]');
         if (g) {
           const k = decodeURIComponent(g.dataset.paGo);
           prepAll.on = false;
+          prepAll.tab = 'one';
           planSel.key = k;
           planSel.i = +g.dataset.paI;
           go(`#/examq/prep/${encodeURIComponent(k)}`);
@@ -4608,6 +4908,37 @@ function viewExamPrep(key) {
       });
       return;
     }
+    if (tab === 'db') {
+      const rerenderKeepFocus = focusId => {
+        const y = pageScrollY();
+        render();
+        pageScrollTo(y);
+        if (focusId) {
+          const el = $(`#${focusId}`);
+          if (el) { el.focus(); try { el.setSelectionRange(el.value.length, el.value.length); } catch { /* niente */ } }
+        }
+      };
+      on('[data-pdb-mode]', 'click', e => { prepDb.mode = e.currentTarget.dataset.pdbMode === 'exams' ? 'exams' : 'qs'; rerenderKeepFocus(); });
+      on('[data-pdb-flt]', 'click', e => { prepDb.filter = e.currentTarget.dataset.pdbFlt || 'all'; rerenderKeepFocus(); });
+      $('#pdbQ')?.addEventListener('input', e => { prepDb.q = e.target.value; rerenderKeepFocus('pdbQ'); });
+      [['#pdbCat', 'cat'], ['#pdbProf', 'prof'], ['#pdbYear', 'year'], ['#pdbSort', 'sort']].forEach(([sel, k]) => $(sel)?.addEventListener('change', e => { prepDb[k] = e.target.value; rerenderKeepFocus(); }));
+      $('.pdb-sec')?.addEventListener('click', async e => {
+        const b = e.target.closest('[data-prep-edit]');
+        if (!b) return;
+        const x = examQs().find(r => r.id === b.dataset.prepEdit);
+        if (x && await eqSheet(x)) route();
+      });
+      return;
+    }
+    on('[data-act="prep-nosec-tog"]', 'click', () => {
+      onlyNoSec = !onlyNoSec;
+      showAll = onlyNoSec;
+      render();
+      if (onlyNoSec) $('.prep-list')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    on('[data-act="prep-rescan"]', 'click', async () => {
+      if (await eqRescanSheet(noLinkAll.map(o => o.x))) route();
+    });
     $('#prepDate').addEventListener('change', async e => {
       const v = e.target.value;
       const rec = eqPrepOf(key) || { id: uid(), kind: 'examprep', notebookId: '_examprep', subjKey: key, created: Date.now() };
@@ -4630,7 +4961,9 @@ function viewExamPrep(key) {
           return;
         }
         const ol = e.target.closest('[data-prep-ol]');
-        if (ol) { const x = examQs().find(r => r.id === ol.dataset.prepOl); if (x && await outlineSheet(x)) { const y = window.scrollY; render(); window.scrollTo(0, y); } return; }
+        if (ol) { const x = examQs().find(r => r.id === ol.dataset.prepOl); if (x && await outlineSheet(x)) { const y = pageScrollY(); render(); pageScrollTo(y); } return; }
+        const ed = e.target.closest('[data-prep-edit]');
+        if (ed) { const x = examQs().find(r => r.id === ed.dataset.prepEdit); if (x && await eqSheet(x)) route(); return; }
         const again = () => { const y = window.scrollY; render(); window.scrollTo(0, y); };
         const sw = e.target.closest('[data-plan-swap]');
         if (sw) { if (await planSwapFlow(key, list, sw.dataset.planSwap)) again(); return; }
@@ -5013,11 +5346,13 @@ function planHtml(key, pl) {
     const o = it.o, s = o.secs[0];
     return `<li class="plan-it t-${it.type} ${it.done ? 'done' : ''}">
       ${isToday ? `<label class="plan-chk"><input type="checkbox" data-plan-chk="${o.x.id}" ${it.done ? 'checked' : ''} aria-label="Fatto"></label>` : '<span class="plan-chk"></span>'}
-      <div class="plan-tx"><span class="plan-kind">${PLAN_KIND[it.type]}</span> ${s ? `<a href="#/sec/${s.id}/cloze" data-eq-open="${o.secs.map(z => z.id).join(',')}" title="${o.secs.length > 1 ? `Scegli quale delle ${o.secs.length} pagine aprire, in Cloze` : 'Apri in Cloze'}">${esc(o.x.q)}</a>${o.secs.length > 1 ? ` <small class="muted-inline">(${o.secs.length} pagine)</small>` : ''}` : esc(o.x.q)} <span class="eq-n" title="Volte che è uscita">${eqFreq(o.x)}×</span>
+      <div class="plan-tx"><span class="plan-kind">${PLAN_KIND[it.type]}</span> ${s ? `<a href="#/sec/${s.id}/cloze" data-eq-open="${o.secs.map(z => z.id).join(',')}" title="${o.secs.length > 1 ? `Scegli quale delle ${o.secs.length} pagine aprire, in Cloze` : 'Apri in Cloze'}">${esc(o.x.q)}</a>${o.secs.length > 1 ? ` <small class="muted-inline">(${o.secs.length} pagine)</small>` : ''}` : `${esc(o.x.q)} <span class="eq-nosec-tag">⚠ senza sezione</span>`} <span class="eq-n" title="Volte che è uscita">${eqFreq(o.x)}×</span>
         ${it.diff && it.diff !== 2 ? `<span class="plan-diff d${it.diff}" title="${it.diffAuto ? 'Stimata dalla lunghezza delle sezioni: la cambi con ✎' : 'Scelta da te'}">${EQ_DIFF[it.diff]}</span>` : ''}
         ${it.pinned ? '<span class="plan-pin" title="L’hai messo tu in questo giorno">📌</span>' : ''}
-        ${it.twin ? `<span class="plan-twin" title="Argomenti simili nello stesso giorno si confondono facilmente">⚠ simile a “${esc(it.twin.length > 40 ? it.twin.slice(0, 39) + '…' : it.twin)}”</span>` : ''}</div>
+        ${it.twin ? `<span class="plan-twin" title="Argomenti simili nello stesso giorno si confondono facilmente">⚠ simile a “${esc(it.twin.length > 40 ? it.twin.slice(0, 39) + '…' : it.twin)}”</span>` : ''}
+        ${prepRealQsHtml(o.x, { compact: true })}</div>
       <div class="plan-acts">
+        ${!s ? `<button class="btn sm" type="button" data-prep-edit="${o.x.id}" title="Collega una sezione a questa domanda">✎ Collega</button>` : ''}
         ${it.type === 'new' && !it.done ? `<button class="btn sm ghost" type="button" data-plan-swap="${o.x.id}" title="Metti un altro argomento al suo posto o spostalo a un altro giorno">↔ Cambia</button>` : ''}
         ${it.type === 'ol' || it.type === 'rev' ? `<button class="btn sm ${outlineOf(o.x) ? '' : 'ghost'}" type="button" data-prep-ol="${o.x.id}">Scaletta</button><a class="btn sm ghost" href="#/scaletta/eq/${o.x.id}" title="Ripeti a voce seguendo solo la scaletta">▶ Ripeti</a>` : ''}
         ${it.type !== 'ol' ? `<a class="btn sm ghost" href="#/viva/examq/${o.x.id}">Interrogami</a>` : ''}
@@ -5539,7 +5874,7 @@ async function eqApplyPack(nbId, pack, items, matches, opts, progress = () => {}
     const sec = bySec.get(it.id) || state.sections.find(s => s.notebookId === nbId && s.packId === it.id);
     if (!x) continue;
     let ch = false;
-    if (sec && !(x.secIds || []).includes(sec.id)) { x.secIds = [...(x.secIds || []).filter(id => secById(id)), sec.id]; ch = true; r.linked++; }
+    if (sec && !eqLiveSecs(x).some(s => s.id === sec.id)) { x.secIds = [...eqLiveSecs(x).map(s => s.id), sec.id]; ch = true; r.linked++; }
     const ol = opts.ol ? olOf(it) : null;
     if (ol && (!outlineOf(x) || opts.olOver)) { x.outline = { ...ol }; ch = true; r.ol++; }
     if (ch) { x.updated = now; changed.push(x); }
