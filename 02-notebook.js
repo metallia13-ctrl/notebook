@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.31';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.32';
 /* StudyHub Notebook — 02-notebook.js
    Notebook e sezioni: elenchi, modalità di studio (Cloze, Leggi, Orale, Pagina bianca, Domande, Mappe, Video, Audio, Modifica), importazione, scrittura a mano, etichette.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -2786,7 +2786,7 @@ function modeRead(sec, body) {
       <div id="exStripSlot">${extraFilterBarHtml(sec, reducedOn)}</div>
       <div class="fp-radar" id="fpRadar" hidden></div>
       <div class="pk-bar" id="pkBar" hidden></div>
-      <div class="fold-tools"><button class="btn sm ghost read-hist-btn" type="button" data-act="read-undo" disabled aria-label="Annulla ultima modifica in Leggi">↶</button><button class="btn sm ghost read-hist-btn" type="button" data-act="read-redo" hidden aria-label="Ripeti modifica annullata">↷</button><button class="btn sm ghost ink-btn" data-act="listen" hidden>Ascolta</button><button class="btn sm ghost" data-act="listen-on" hidden title="Legge questa sezione e poi le successive del notebook">Ascolta da qui in poi</button><button class="btn sm ghost ink-btn" data-act="ink" hidden>Scrivi a mano</button><button class="btn sm ghost" type="button" data-act="paste-img" title="Incolla un’immagine copiata (es. dal lazo S Pen o da uno screenshot); puoi anche trascinarla qui sopra">📋 Incolla img</button>${canExtra ? `<button class="btn sm ghost${hasExtra ? ' on' : ''}" type="button" data-act="para-extra" aria-pressed="${hasExtra}" title="Segna paragrafi “In più” (approfondimenti non necessari per passare) da nascondere nella Versione ridotta">⭐ ${hasExtra ? `${extraInfo.extraRoots.length} in più` : 'In più'}</button>` : ''}${canDiff ? `<button class="btn sm ghost${hasDiff ? ' on' : ''}" type="button" data-act="para-diff" aria-pressed="${hasDiff}" title="Segna singoli paragrafi come Da studiare e tieni gli altri Da ripassare">🏷️ ${hasDiff ? 'Stati attivi' : 'Differenzia'}</button>` : ''}<button class="btn sm ghost" data-act="imgs" hidden></button><button class="btn sm ghost" data-act="fold-all" hidden></button></div><article class="notes">${renderMd(sec.md)}</article><div id="exFootNote" class="ex-foot-note" hidden></div>` : `
+      <div class="fold-tools"><button class="btn sm ghost read-hist-btn" type="button" data-act="read-undo" disabled aria-label="Annulla ultima modifica in Leggi">↶</button><button class="btn sm ghost read-hist-btn" type="button" data-act="read-redo" hidden aria-label="Ripeti modifica annullata">↷</button><button class="btn sm ghost ink-btn" data-act="listen" hidden>Ascolta</button><button class="btn sm ghost" data-act="listen-on" hidden title="Legge questa sezione e poi le successive del notebook">Ascolta da qui in poi</button><button class="btn sm ghost ink-btn" data-act="ink" hidden>Scrivi a mano</button><button class="btn sm ghost" type="button" data-act="ol-dock" title="Apri il popup Scaletta rapida mentre leggi: puoi trascinarci testo o inviarlo dalla selezione">📋 Scaletta${outlineOf(sec)?.points?.length ? ` (${outlineOf(sec).points.length})` : ''}</button><button class="btn sm ghost" type="button" data-act="paste-img" title="Incolla un’immagine copiata (es. dal lazo S Pen o da uno screenshot); puoi anche trascinarla qui sopra">📋 Incolla img</button>${canExtra ? `<button class="btn sm ghost${hasExtra ? ' on' : ''}" type="button" data-act="para-extra" aria-pressed="${hasExtra}" title="Segna paragrafi “In più” (approfondimenti non necessari per passare) da nascondere nella Versione ridotta">⭐ ${hasExtra ? `${extraInfo.extraRoots.length} in più` : 'In più'}</button>` : ''}${canDiff ? `<button class="btn sm ghost${hasDiff ? ' on' : ''}" type="button" data-act="para-diff" aria-pressed="${hasDiff}" title="Segna singoli paragrafi come Da studiare e tieni gli altri Da ripassare">🏷️ ${hasDiff ? 'Stati attivi' : 'Differenzia'}</button>` : ''}<button class="btn sm ghost" data-act="imgs" hidden></button><button class="btn sm ghost" data-act="fold-all" hidden></button></div><article class="notes">${renderMd(sec.md)}</article><div id="exFootNote" class="ex-foot-note" hidden></div>` : `
       <div class="empty"><p>Sezione vuota. Puoi anche trascinare o incollare un’immagine qui.</p><div class="inline"><a class="btn primary" href="#/sec/${sec.id}/edit">Scrivi in Modifica</a><button class="btn" type="button" data-act="paste-img">📋 Incolla immagine</button></div></div>`}
     ${sec.md.trim() ? '<p class="hint sel-hint">Seleziona del testo per evidenziarlo, sottolinearlo, farne un cloze o una flashcard. Sul PC puoi anche usare il tasto destro.</p>' : ''}
     ${sec.studyhub ? `
@@ -2930,6 +2930,7 @@ function modeRead(sec, body) {
     bindGlossaryClicks(notesEl);
     setupReadingTools(notesEl, sec);
     ReadHist.paint(sec.id);
+    on('[data-act="ol-dock"]', 'click', () => { if (typeof OutlineDock !== 'undefined') OutlineDock.toggle(sec); }, body);
     on('[data-act="read-undo"]', 'click', () => ReadHist.undo(sec), body);
     on('[data-act="read-redo"]', 'click', () => ReadHist.redo(sec), body);
     const onReadHistKey = e => {
@@ -7632,6 +7633,7 @@ function readingToolsHtml() {
     <button type="button" class="rt-btn" data-rt="none" title="Togli evidenziatura e sottolineatura" aria-label="Togli evidenziatura e sottolineatura">✕</button>
     <button type="button" class="rt-btn" data-rt="link" title="Collega queste parole a un’altra sezione (anche a un suo paragrafo): toccandole si apre in Affianca">🔗 Collega</button>
     <button type="button" class="rt-btn" data-rt="lavagna" title="Crea un’immagine “Lavagna” con schemi e appunti a mano da questo testo">🖍 Lavagna</button>
+    <button type="button" class="rt-btn" data-rt="outline" title="Invia questo testo al popup Scaletta (come nuovo punto o parola chiave del punto selezionato)">📋 Alla scaletta</button>
     <button type="button" class="rt-btn" data-rt="map" title="Aggiunge questo testo come nodo nella mappa aperta (in Affianca o nella sezione)">Alla mappa</button>
     <button type="button" class="rt-btn" data-rt="gloss" title="Aggiungi al glossario">Glossario</button>
     <button type="button" class="rt-btn" data-rt="clin" title="Crea una nota clinica">Nota clinica</button>
@@ -8582,7 +8584,7 @@ function setupReadingTools(container, sec) {
       await subparagraphFlow(sec, pieces.length ? pieces : [c]);
       return;
     }
-    if (pieces.length > 1 && !['gloss', 'clin', 'move', 'edit', 'card', 'map', 'link', 'lavagna'].includes(kind)) {
+    if (pieces.length > 1 && !['gloss', 'clin', 'move', 'edit', 'card', 'map', 'link', 'lavagna', 'outline'].includes(kind)) {
       // tutte le parti in un colpo, dalla più in fondo, così le posizioni prima non cambiano
       const rs = [];
       let lost = 0;
@@ -8618,6 +8620,13 @@ function setupReadingTools(container, sec) {
     if (pieces.length > 1 && (kind === 'card' || kind === 'clin' || kind === 'lavagna')) c.listText = pieces.map(p => p.listText || `- ${p.text}`).join('\n');
     if (kind === 'lavagna') {
       await openLavagnaSheet(sec, { initialText: c.listText || c.text });
+      return;
+    }
+    if (kind === 'outline') {
+      if (typeof OutlineDock !== 'undefined') {
+        const list = pieces.length ? pieces : [c];
+        await OutlineDock.send(list.map(p => p.listText || p.text), { fallbackOwner: sec });
+      }
       return;
     }
     if (kind === 'map') {
@@ -8993,6 +9002,23 @@ function setupReadingTools(container, sec) {
   const onKey = e => { if (e.key === 'Escape') { closeMenu(); closeMarkPop(); if (pending.length) { clearPending(); if (!capture()) bar.hidden = true; } } };
   const onSelWrap = () => { if (!markPop.hidden && capture()) closeMarkPop(); onSel(); };
   document.addEventListener('selectionchange', onSelWrap);
+  const onDragText = e => {
+    if (e.target && e.target.closest && e.target.closest('img, .img-box, .img-mv-btn')) return;
+    const sel = document.getSelection();
+    if (!sel || sel.isCollapsed) return;
+    const txt = sel.toString().trim();
+    if (!txt) return;
+    bar.hidden = true;
+    closeMenu();
+    if (e.dataTransfer) {
+      try {
+        const listMd = sel.rangeCount ? extractSelectedListMd(container, sel.getRangeAt(0)) : '';
+        e.dataTransfer.setData('text/plain', listMd || txt);
+        e.dataTransfer.effectAllowed = 'copyMove';
+      } catch { /* niente */ }
+    }
+  };
+  container.addEventListener('dragstart', onDragText);
   container.addEventListener('contextmenu', onContext);
   document.addEventListener('pointerdown', onDocDown, true);
   document.addEventListener('keydown', onKey);
@@ -9001,6 +9027,7 @@ function setupReadingTools(container, sec) {
     clearTimeout(hideTimer);
     stable.done();
     if (hlOk) CSS.highlights.delete('nb-pending');
+    container.removeEventListener('dragstart', onDragText);
     container.removeEventListener('click', onMarkClick);
     document.removeEventListener('selectionchange', onSelWrap);
     document.removeEventListener('pointerdown', onDocDown, true);

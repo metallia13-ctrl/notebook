@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="nb-ver" content="5.13">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Notebook – Test automatici (v5.31)</title>
+  <title>Notebook – Test automatici (v5.32)</title>
   <style>
     :root { font-family: system-ui, -apple-system, sans-serif; color-scheme: dark light; }
     body { max-width: 900px; margin: 24px auto; padding: 0 16px 60px; line-height: 1.5; background: #0f172a; color: #e2e8f0; }
@@ -348,6 +348,20 @@
       eq(occs.length, 2);
       eq(occs[0].text, 'Struttura del corno d’Ammone');
       eq(occs[1].src, 'Mario');
+    });
+
+    suite('10. Popup Scaletta rapida e trascinamento (v5.32)');
+    test('olCleanSnippet rimuove cloze, colori, grassetti e marcatori di elenco', () => {
+      eq(olCleanSnippet('- **==Via diretta==**: {{c|disinibisce}} il talamo'), 'Via diretta: disinibisce il talamo');
+    });
+    test('olParseIncoming raggruppa titolo + sottopunti in “Titolo: p1, p2”', () => {
+      const out = olParseIncoming('Corno d’Ammone:\n- longitudinale 5 cm;\n- piede dell’ippocampo;\n- rivestito dall’alveo');
+      eq(out.length, 1);
+      eq(out[0], 'Corno d’Ammone: longitudinale 5 cm, piede dell’ippocampo, rivestito dall’alveo');
+    });
+    test('olAppendKeyword aggiunge parole chiave con due punti o virgola a seconda del punto', () => {
+      eq(olAppendKeyword('Giro dentato', 'fascia dentata'), 'Giro dentato: fascia dentata');
+      eq(olAppendKeyword('Giro dentato: fascia dentata', 'ilo dell’ippocampo'), 'Giro dentato: fascia dentata, ilo dell’ippocampo');
     });
 
     // Render risultati

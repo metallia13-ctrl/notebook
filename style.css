@@ -8,7 +8,7 @@
 
 :root {
   /* v5.13: la versione di questo file (l’app controlla che tutti i file siano della stessa) */
-  --nb-css-ver: '5.31';
+  --nb-css-ver: '5.32';
   --ui-font: "Bricolage Grotesque", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono-font: ui-monospace, "Cascadia Code", Consolas, monospace;
   --r-sm: 8px;
@@ -9199,3 +9199,246 @@ body.essential-mode .sec-extra [data-act="focus"] {
   .pdb-card, .pdb-exam-qs li { grid-template-columns: 1fr; }
   .pdb-acts { justify-content: flex-end; }
 }
+
+/* =====================================================================
+   v5.32: Popup galleggiante Scaletta rapida (drag & drop + invia dalla selezione)
+   ===================================================================== */
+.oldock {
+  position: fixed;
+  right: 18px;
+  bottom: 20px;
+  z-index: 68;
+  width: min(390px, calc(100vw - 24px));
+  max-height: min(74dvh, 580px);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1.5px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.34);
+  font-family: var(--ui-font);
+  overflow: hidden;
+  transition: border-color 0.16s, box-shadow 0.16s;
+}
+.oldock[hidden] { display: none !important; }
+.oldock.moving { user-select: none; -webkit-user-select: none; opacity: 0.96; }
+.oldock.drop-on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent), 0 14px 36px rgba(0, 0, 0, 0.36);
+}
+.oldock.flash { animation: oldockFlash 0.45s ease; }
+@keyframes oldockFlash {
+  0% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 55%, transparent); }
+  100% { box-shadow: 0 12px 34px rgba(0, 0, 0, 0.34); }
+}
+.oldock.is-min {
+  width: auto;
+  max-height: none;
+  border-radius: 999px;
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--line));
+}
+.oldock-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  border: 0;
+  background: var(--surface);
+  color: var(--text);
+  font: 700 0.88rem/1 var(--ui-font);
+  cursor: pointer;
+}
+.oldock-pill b {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 0.78rem;
+}
+.oldock-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 10px 8px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+  cursor: grab;
+}
+.oldock.moving .oldock-head { cursor: grabbing; }
+.oldock-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.oldock-title strong { font-size: 0.92rem; line-height: 1.2; }
+.oldock-title small {
+  color: var(--muted);
+  font-size: 0.76rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.oldock-hacts { display: flex; align-items: center; gap: 2px; flex: none; }
+.oldock-follow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  border-bottom: 1px solid var(--line);
+  font-size: 0.8rem;
+}
+.oldock-tbar {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.oldock-tgt { padding: 5px 8px; font-size: 0.82rem; }
+.oldock-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.oldock-open-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px dashed transparent;
+  border-radius: var(--r-sm);
+  transition: border-color 0.14s, background 0.14s;
+}
+.oldock-open-box > span { font-size: 0.78rem; font-weight: 700; color: var(--muted); }
+.oldock-open { font-size: 0.86rem; padding: 6px 8px; resize: vertical; min-height: 44px; }
+.oldock-open-box.drop-hi {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.oldock-pts-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+.oldock-pin-info { color: var(--accent); font-weight: 700; }
+.oldock-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.oldock-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 4px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  transition: border-color 0.12s, background 0.12s;
+}
+.oldock-row.is-pin {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+.oldock-row.drop-hi {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.oldock-row.dragging { opacity: 0.45; }
+.oldock-grip {
+  flex: none;
+  color: var(--muted);
+  cursor: grab;
+  font-size: 0.85rem;
+  padding: 0 2px;
+  user-select: none;
+}
+.oldock-num {
+  flex: none;
+  min-width: 1.4em;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.oldock-pt {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 5px 8px;
+  font-size: 0.85rem;
+}
+.oldock-racts { display: flex; align-items: center; gap: 2px; flex: none; }
+.oldock-ib {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: 700 0.78rem/1 var(--ui-font);
+  cursor: pointer;
+}
+.oldock-ib:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+.oldock-ib.on { background: var(--accent); color: var(--accent-ink); }
+.oldock-ib.del:hover { color: var(--danger, #dc2626); }
+.oldock-ib:disabled { opacity: 0.3; cursor: default; }
+
+.oldock-drop {
+  padding: 9px 10px;
+  border: 1.5px dashed var(--line);
+  border-radius: var(--r-sm);
+  text-align: center;
+  font-size: 0.8rem;
+  color: var(--muted);
+  transition: border-color 0.14s, background 0.14s, color 0.14s;
+}
+.oldock-drop.drop-hi,
+.oldock.drop-on .oldock-drop {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 650;
+}
+.oldock-add { display: flex; gap: 6px; align-items: center; }
+.oldock-add-in { flex: 1 1 auto; min-width: 0; padding: 6px 8px; font-size: 0.84rem; }
+.oldock-foot {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-2);
+}
+.oldock-go { margin-left: auto; }
+@media (max-width: 899px) {
+  .oldock {
+    right: 10px;
+    bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+    width: min(420px, calc(100vw - 20px));
+    max-height: 58dvh;
+  }
+}
+body.print-page .oldock,
+html.kb-open .oldock.is-min { display: none !important; }

@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['04-pdf.js'] = '5.24';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['04-pdf.js'] = '5.32';
 /* StudyHub Notebook — 04-pdf.js
    Lettore e libreria dei PDF.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -831,6 +831,7 @@ function viewPdf(id, pageParam, modeParam = '') {
     <button type="button" class="rt-btn" data-ps="clin" title="Nuova nota clinica, o aggiungi a una che c’è già; la fonte è il PDF e la pagina">Nota clinica</button>
     <button type="button" class="rt-btn" data-ps="gloss" title="Aggiungi al glossario">Glossario</button>
     <button type="button" class="rt-btn" data-ps="sec" title="Aggiungi in fondo a una sezione, come citazione con la fonte">In una sezione</button>
+    <button type="button" class="rt-btn" data-ps="outline" title="Invia questo testo al popup Scaletta (nella pagina o in Affianca)">📋 Alla scaletta</button>
     <button type="button" class="rt-btn" data-ps="map" title="Nuovo nodo nella mappa aperta (in Affianca o nella pagina), sotto il nodo selezionato">Alla mappa</button>
     <button type="button" class="rt-btn" data-ps="copy">Copia</button>
     <button type="button" class="rt-btn rt-pend" data-ps="clearpend" hidden title="Lascia perdere le parti tenute da parte">✕ <span class="rt-pend-n"></span></button>
@@ -953,6 +954,19 @@ function viewPdf(id, pageParam, modeParam = '') {
       const nb = nbById(meta.notebookId);
       const short = !many && s.text.length <= 60 && !/[.;:]\s/.test(s.text);
       await glossarySheet(null, { ...(short ? { term: s.text.trim() } : { def: joined }), nbId: nb && !nb.kind ? nb.id : '' });
+      return;
+    }
+    if (kind === 'outline') {
+      const dock = (typeof OutlineDock !== 'undefined' && OutlineDock.findActive && OutlineDock.findActive()) || (typeof OutlineDock !== 'undefined' ? OutlineDock : null);
+      if (dock) {
+        let fallback = meta.sectionId ? secById(meta.sectionId) : null;
+        if (!dock.isOpen() && !fallback) {
+          fallback = await pickSectionSheet('In quale scaletta? Scegli la sezione', meta.sectionId || '');
+          if (!fallback) return;
+        }
+        const texts = (many ? pieces : [s]).map(p => clean(p.text)).filter(Boolean);
+        await dock.send(texts, { fallbackOwner: fallback });
+      }
       return;
     }
     if (kind === 'map') {

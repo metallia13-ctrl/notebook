@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['05-clinica.js'] = '5.31';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['05-clinica.js'] = '5.32';
 /* StudyHub Notebook — 05-clinica.js
    Materie cliniche: glossario e note cliniche, diagnosi differenziale, sezioni speciali (microbiologia, atlanti, farmacologia, diario), score, domande d’esame, semeiotica, laboratorio, casi clinici.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -7507,7 +7507,7 @@ function outlineSheet(owner) {
       else if (k === 'undo') { if (before) { op.value = before.open; pts.value = before.pts; before = null; msg.textContent = 'Ho rimesso la tua versione.'; } }
       else if (k === 'del') { delete owner.outline; await outlineSave(owner); toast('Scaletta eliminata'); sh.close(true); }
       else if (k === 'ok') {
-        const points = pts.value.split('\n').map(l => l.replace(/^\s*(?:\d+[.)]|[-•*])\s*/, '').trim()).filter(Boolean).slice(0, 12);
+        const points = pts.value.split('\n').map(l => l.replace(/^\s*(?:\d+[.)]|[-•*])\s*/, '').trim()).filter(Boolean).slice(0, 24);
         const open = op.value.trim().replace(/\s*\n\s*/g, ' ');
         if (!open && !points.length) { toast('Scrivi almeno la frase d’apertura o un punto'); return; }
         owner.outline = { open, points, t: Date.now() };
@@ -7571,6 +7571,643 @@ function bindOutlinePanel(root, owner, { onShow = () => {} } = {}) {
   });
   fill();
 }
+
+
+/* =====================================================================
+   v5.32: Popup galleggiante “Scaletta rapida” (mentre leggi o dal PDF)
+   Permette di costruire la scaletta di una sezione (o di una domanda
+   d’esame collegata) senza uscire dagli appunti:
+   - trascinando testo selezionato col mouse direttamente nel popup (sulla
+     frase d’apertura, su un punto esistente per aggiungere parole chiave,
+     o nella zona “Nuovo punto”) — anche sul chip minimizzato!
+   - oppure toccando “📋 Alla scaletta” dalla barra della selezione (Leggi,
+     Cloze e lettore PDF, anche tra finestre di Affianca).
+   ===================================================================== */
+function olCleanSnippet(raw) {
+  return stripMarks(stripCloze(String(raw || '')))
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, '$2')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\^\[[^\]]*\]/g, '')
+    .replace(/\*\*|__|`/g, '')
+    .replace(/^\s*(?:#{1,6}|[-*+•◦▪]|\d+[.)])\s+/, '')
+    .replace(/[\s\u00a0]+/g, ' ')
+    .trim();
+}
+function olParseIncoming(raw) {
+  const lines = String(raw || '').replace(/\r\n?/g, '\n').split('\n')
+    .map(l => l.trimEnd()).filter(l => l.trim());
+  if (!lines.length) return [];
+  if (lines.length === 1) {
+    const one = olCleanSnippet(lines[0]).replace(/:+\s*$/, '').trim();
+    return one ? [one.slice(0, 220)] : [];
+  }
+  const firstClean = olCleanSnippet(lines[0]);
+  const rest = lines.slice(1).map(l => olCleanSnippet(l).replace(/[;,.]+$/, '').trim()).filter(Boolean);
+  // Se la prima riga sembra un titolo (termina con ":" o è corta con sottopunti sotto), raggruppa in "Titolo: p1, p2, p3"
+  if (firstClean && rest.length && (/:\s*$/.test(lines[0].trim()) || (firstClean.length <= 56 && rest.every(x => x.length <= 70) && rest.length <= 6))) {
+    const head = firstClean.replace(/:+\s*$/, '').trim();
+    return [`${head}: ${rest.join(', ')}`.slice(0, 240)];
+  }
+  return [firstClean, ...rest].map(s => s.replace(/:+\s*$/, '').trim().slice(0, 220)).filter(Boolean).slice(0, 8);
+}
+function olAppendKeyword(existingPoint, addition) {
+  const cur = String(existingPoint || '').trim();
+  const add = olCleanSnippet(addition).replace(/^[;,:]+|[;,.]+$/g, '').trim();
+  if (!add) return cur;
+  if (!cur) return add.slice(0, 240);
+  const hasColon = cur.includes(':');
+  const sep = hasColon ? (cur.endsWith(':') ? ' ' : ', ') : ': ';
+  return `${cur}${sep}${add}`.slice(0, 260);
+}
+
+const OutlineDock = {
+  el: null,
+  ownerKey: '',     // 'sec:<id>' | 'eq:<id>'
+  minimized: false,
+  pinnedIdx: -1,    // se >= 0, i testi inviati aggiungono parole chiave a questo punto
+  pinnedOwner: false,
+  undoStack: [],
+  saveT: 0,
+  pos: null,        // { left, top } se trascinata dall'utente
+
+  keyOf(o) { return !o ? '' : isExamQRec(o) ? `eq:${o.id}` : `sec:${o.id}`; },
+  resolve(key = this.ownerKey) {
+    if (!key) return null;
+    if (key.startsWith('eq:')) return examQs().find(x => x.id === key.slice(3)) || null;
+    if (key.startsWith('sec:')) return secById(key.slice(4)) || null;
+    return null;
+  },
+  owner() { return this.resolve(this.ownerKey); },
+  isOpen() { return !!(this.el && !this.el.hidden); },
+
+  // Cerca un OutlineDock già aperto nella finestra corrente, nella pagina principale (se siamo in Affianca) o nell'iframe Affianca
+  findActive() {
+    if (this.isOpen()) return this;
+    if (EMBED) {
+      try { if (parent.OutlineDock?.isOpen()) return parent.OutlineDock; } catch { /* cross */ }
+    } else {
+      try { if (Split?.frame?.contentWindow?.OutlineDock?.isOpen()) return Split.frame.contentWindow.OutlineDock; } catch { /* cross */ }
+    }
+    return null;
+  },
+
+  ensureData(o) {
+    if (!o) return { open: '', points: [] };
+    if (!o.outline || typeof o.outline !== 'object') o.outline = { open: '', points: [], t: Date.now() };
+    if (!Array.isArray(o.outline.points)) o.outline.points = [];
+    if (typeof o.outline.open !== 'string') o.outline.open = '';
+    return o.outline;
+  },
+  snap(o) {
+    const ol = outlineOf(o);
+    return ol ? { open: String(ol.open || ''), points: [...(ol.points || [])] } : null;
+  },
+  pushUndo(o) {
+    this.undoStack.push({ key: this.keyOf(o), snap: this.snap(o) });
+    if (this.undoStack.length > 20) this.undoStack.shift();
+  },
+  async undo() {
+    const last = this.undoStack.pop();
+    if (!last) { toast('Niente da annullare nella scaletta'); return; }
+    const o = this.resolve(last.key);
+    if (!o) return;
+    if (last.snap) o.outline = { ...last.snap, t: Date.now() };
+    else delete o.outline;
+    this.ownerKey = last.key;
+    this.pinnedIdx = -1;
+    await outlineSave(o);
+    this.syncButtons();
+    this.render();
+    toast('Modifica alla scaletta annullata');
+  },
+  saveSoon(o) {
+    clearTimeout(this.saveT);
+    const target = o || this.owner();
+    if (!target) return;
+    this.saveT = setTimeout(() => this.saveNow(target), 500);
+  },
+  async saveNow(o) {
+    clearTimeout(this.saveT);
+    this.saveT = 0;
+    const target = o || this.owner();
+    if (!target) return;
+    const ol = target.outline;
+    const open = String(ol?.open || '').trim();
+    const points = (ol?.points || []).map(p => String(p || '').trim()).filter(Boolean).slice(0, 24);
+    if (!open && !points.length) delete target.outline;
+    else target.outline = { open, points, t: Date.now() };
+    await outlineSave(target);
+    this.syncButtons();
+  },
+  syncButtons() {
+    const m = location.hash.match(/^#\/sec\/([^/]+)/);
+    const sec = m ? secById(m[1]) : null;
+    if (!sec) return;
+    const n = outlineOf(sec)?.points?.length || 0;
+    $$('[data-act="ol-dock"]').forEach(b => {
+      b.textContent = n ? `📋 Scaletta (${n})` : '📋 Scaletta';
+      b.classList.toggle('on', this.isOpen() && this.ownerKey === `sec:${sec.id}`);
+    });
+  },
+
+  build() {
+    if (this.el) return;
+    const el = document.createElement('aside');
+    el.className = 'oldock';
+    el.hidden = true;
+    el.setAttribute('aria-label', 'Scaletta rapida');
+    document.body.append(el);
+    this.el = el;
+
+    // Drag-and-drop testo selezionato sull'intero popup (o sul chip minimizzato)
+    let dragDepth = 0;
+    const clearDropHi = () => {
+      el.classList.remove('drop-on');
+      $$('.drop-hi', el).forEach(x => x.classList.remove('drop-hi'));
+    };
+    const isTextDrag = dt => !!(dt && [...(dt.types || [])].some(t => t === 'text/plain' || t === 'text/html') && ![...(dt.types || [])].includes('application/x-nb-img-move') && ![...(dt.types || [])].includes('application/x-nb-ol-row'));
+
+    el.addEventListener('dragenter', e => {
+      if (!isTextDrag(e.dataTransfer)) return;
+      dragDepth++;
+      el.classList.add('drop-on');
+    });
+    el.addEventListener('dragover', e => {
+      if (e.dataTransfer && [...(e.dataTransfer.types || [])].includes('application/x-nb-ol-row')) {
+        const row = e.target.closest('.oldock-row');
+        if (row) { e.preventDefault(); $$('.drop-hi', el).forEach(x => x.classList.remove('drop-hi')); row.classList.add('drop-hi'); }
+        return;
+      }
+      if (!isTextDrag(e.dataTransfer)) return;
+      // Permetti il drop nativo dentro textarea/input solo se l'utente sta trascinando dentro un campo specifico? No: intercettiamo noi sulle zone
+      e.preventDefault();
+      try { e.dataTransfer.dropEffect = 'copy'; } catch { /* niente */ }
+      el.classList.add('drop-on');
+      $$('.drop-hi', el).forEach(x => x.classList.remove('drop-hi'));
+      const zone = e.target.closest('[data-ol-drop]');
+      if (zone) zone.classList.add('drop-hi');
+    });
+    el.addEventListener('dragleave', e => {
+      if (!el.contains(e.relatedTarget)) { dragDepth = 0; clearDropHi(); }
+    });
+    el.addEventListener('drop', async e => {
+      dragDepth = 0;
+      const dt = e.dataTransfer;
+      if (dt && [...(dt.types || [])].includes('application/x-nb-ol-row')) {
+        const fromIdx = +dt.getData('application/x-nb-ol-row');
+        const toRow = e.target.closest('.oldock-row');
+        clearDropHi();
+        if (toRow && Number.isFinite(fromIdx)) {
+          e.preventDefault();
+          const toIdx = +toRow.dataset.idx;
+          if (fromIdx !== toIdx) await this.movePoint(fromIdx, toIdx);
+        }
+        return;
+      }
+      clearDropHi();
+      if (!isTextDrag(dt)) return;
+      const txt = (dt.getData('text/plain') || '').trim();
+      if (!txt) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const zone = e.target.closest('[data-ol-drop]');
+      const kind = zone ? zone.dataset.olDrop : 'auto';
+      if (kind === 'open') {
+        await this.addText(txt, { mode: 'open' });
+      } else if (kind.startsWith('pt:')) {
+        await this.addText(txt, { mode: 'append', targetIdx: +kind.slice(3) });
+      } else if (kind === 'new') {
+        await this.addText(txt, { mode: 'new' });
+      } else {
+        await this.addText(txt, { mode: 'auto' });
+      }
+    });
+
+    // Click & input delegation
+    el.addEventListener('click', async e => {
+      const b = e.target.closest('[data-old]');
+      if (!b) return;
+      const a = b.dataset.old;
+      const o = this.owner();
+      if (a === 'expand') { this.minimized = false; this.render(); return; }
+      if (a === 'min') { this.minimized = true; this.render(); return; }
+      if (a === 'close') { this.close(); return; }
+      if (a === 'undo') { await this.undo(); return; }
+      if (!o) return;
+      if (a === 'drill') {
+        await this.saveNow(o);
+        const h = isExamQRec(o) ? `#/scaletta/eq/${o.id}` : `#/scaletta/sec/${o.id}`;
+        this.minimized = true;
+        this.render();
+        go(h);
+        return;
+      }
+      if (a === 'seed-heads' && !isExamQRec(o)) {
+        const gen = outlineFromHeadings(o.md, o.title);
+        if (!gen) { toast('Nessun titolo (H2/H3) trovato in questa sezione'); return; }
+        this.pushUndo(o);
+        const ol = this.ensureData(o);
+        if (!ol.open && gen.open) ol.open = gen.open;
+        ol.points = [...ol.points, ...gen.points.filter(p => !ol.points.includes(p))].slice(0, 24);
+        await this.saveNow(o);
+        this.render();
+        toast('Punti caricati dai titoli della sezione', '', { label: 'Annulla', fn: () => this.undo() });
+        return;
+      }
+      if (a === 'seed-kw' && !isExamQRec(o)) {
+        const gen = outlineFromKeywords(o.md, o.title);
+        if (!gen) { toast('Nessuna 🔑 parola chiave trovata in questa sezione'); return; }
+        this.pushUndo(o);
+        const ol = this.ensureData(o);
+        if (!ol.open && gen.open) ol.open = gen.open;
+        ol.points = [...ol.points, ...gen.points.filter(p => !ol.points.includes(p))].slice(0, 24);
+        await this.saveNow(o);
+        this.render();
+        toast('Punti caricati dalle parole chiave', '', { label: 'Annulla', fn: () => this.undo() });
+        return;
+      }
+      if (a === 'ai') {
+        if (!AI.ready()) { toast('Configura prima la chiave AI in Impostazioni'); return; }
+        b.disabled = true;
+        const lbl = b.textContent;
+        b.textContent = '✨…';
+        try {
+          const gen = await outlineAi(o);
+          this.pushUndo(o);
+          o.outline = { open: gen.open, points: gen.points, t: Date.now() };
+          this.pinnedIdx = -1;
+          await this.saveNow(o);
+          this.render();
+          toast('Scaletta proposta dall’AI', '', { label: 'Annulla', fn: () => this.undo() });
+        } catch (err) {
+          toast(err.message || 'Errore AI', 'err');
+        } finally {
+          if (b.isConnected) { b.disabled = false; b.textContent = lbl; }
+        }
+        return;
+      }
+      if (a === 'add') {
+        const inp = $('.oldock-add-in', el);
+        const v = (inp?.value || '').trim();
+        if (!v) { inp?.focus(); return; }
+        inp.value = '';
+        await this.addText(v, { mode: 'new' });
+        $('.oldock-add-in', el)?.focus();
+        return;
+      }
+      if (a === 'pin') {
+        const idx = +b.dataset.idx;
+        this.pinnedIdx = this.pinnedIdx === idx ? -1 : idx;
+        this.render();
+        if (this.pinnedIdx >= 0) toast(`Punto ${idx + 1} selezionato: i prossimi testi si aggiungeranno qui come parole chiave`);
+        return;
+      }
+      if (a === 'up' || a === 'down') {
+        const idx = +b.dataset.idx;
+        const to = idx + (a === 'up' ? -1 : 1);
+        await this.movePoint(idx, to);
+        return;
+      }
+      if (a === 'del') {
+        const idx = +b.dataset.idx;
+        const ol = this.ensureData(o);
+        if (idx < 0 || idx >= ol.points.length) return;
+        this.pushUndo(o);
+        ol.points.splice(idx, 1);
+        if (this.pinnedIdx === idx) this.pinnedIdx = -1;
+        else if (this.pinnedIdx > idx) this.pinnedIdx--;
+        await this.saveNow(o);
+        this.render();
+        return;
+      }
+      if (a === 'follow') {
+        const m = location.hash.match(/^#\/sec\/([^/]+)/);
+        const curSec = m ? secById(m[1]) : null;
+        if (curSec) { this.pinnedOwner = false; this.open(curSec); }
+      }
+    });
+
+    el.addEventListener('change', async e => {
+      if (e.target.matches('[data-old-target]')) {
+        const k = e.target.value;
+        const next = this.resolve(k);
+        if (next) {
+          await this.saveNow();
+          this.ownerKey = k;
+          this.pinnedIdx = -1;
+          this.pinnedOwner = k.startsWith('eq:');
+          this.render();
+          this.syncButtons();
+        }
+      }
+    });
+
+    el.addEventListener('input', e => {
+      const o = this.owner();
+      if (!o) return;
+      if (e.target.matches('[data-old-open]')) {
+        const ol = this.ensureData(o);
+        ol.open = e.target.value;
+        this.saveSoon(o);
+      } else if (e.target.matches('[data-old-pt]')) {
+        const idx = +e.target.dataset.oldPt;
+        const ol = this.ensureData(o);
+        if (idx >= 0 && idx < ol.points.length) {
+          ol.points[idx] = e.target.value;
+          this.saveSoon(o);
+        }
+      }
+    });
+
+    el.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && e.target.matches('.oldock-add-in')) {
+        e.preventDefault();
+        $('[data-old="add"]', el)?.click();
+      }
+    });
+
+    // Riordino punti tramite drag della maniglia ⋮⋮
+    el.addEventListener('dragstart', e => {
+      const handle = e.target.closest('.oldock-row[draggable="true"]');
+      if (!handle || e.target.closest('input, textarea, button')) return;
+      e.dataTransfer.setData('application/x-nb-ol-row', handle.dataset.idx);
+      e.dataTransfer.effectAllowed = 'move';
+      handle.classList.add('dragging');
+    });
+    el.addEventListener('dragend', e => {
+      e.target.closest?.('.oldock-row')?.classList.remove('dragging');
+      clearDropHi();
+    });
+
+    // Spostamento libero del popup trascinando l'intestazione (desktop/tablet)
+    let dragWin = null;
+    el.addEventListener('pointerdown', e => {
+      const hd = e.target.closest('.oldock-head');
+      if (!hd || e.target.closest('button, select, input') || e.button > 0) return;
+      const r = el.getBoundingClientRect();
+      dragWin = { id: e.pointerId, dx: e.clientX - r.left, dy: e.clientY - r.top, w: r.width, h: r.height };
+      try { hd.setPointerCapture(e.pointerId); } catch { /* niente */ }
+      el.classList.add('moving');
+    });
+    el.addEventListener('pointermove', e => {
+      if (!dragWin || e.pointerId !== dragWin.id) return;
+      const left = Math.max(8, Math.min(window.innerWidth - dragWin.w - 8, e.clientX - dragWin.dx));
+      const top = Math.max(8, Math.min(window.innerHeight - dragWin.h - 8, e.clientY - dragWin.dy));
+      this.pos = { left, top };
+      this.applyPos();
+    });
+    const endMove = e => {
+      if (!dragWin || e.pointerId !== dragWin.id) return;
+      dragWin = null;
+      el.classList.remove('moving');
+    };
+    el.addEventListener('pointerup', endMove);
+    el.addEventListener('pointercancel', endMove);
+    window.addEventListener('resize', () => this.applyPos());
+  },
+
+  applyPos() {
+    if (!this.el || !this.pos || this.minimized || window.innerWidth < 700) {
+      if (this.el) { this.el.style.left = ''; this.el.style.top = ''; this.el.style.right = ''; this.el.style.bottom = ''; }
+      return;
+    }
+    const w = this.el.offsetWidth || 350;
+    const h = this.el.offsetHeight || 420;
+    const left = Math.max(8, Math.min(window.innerWidth - w - 8, this.pos.left));
+    const top = Math.max(8, Math.min(window.innerHeight - h - 8, this.pos.top));
+    this.el.style.left = `${Math.round(left)}px`;
+    this.el.style.top = `${Math.round(top)}px`;
+    this.el.style.right = 'auto';
+    this.el.style.bottom = 'auto';
+  },
+
+  async movePoint(from, to) {
+    const o = this.owner();
+    if (!o) return;
+    const ol = this.ensureData(o);
+    if (from < 0 || from >= ol.points.length || to < 0 || to >= ol.points.length || from === to) return;
+    this.pushUndo(o);
+    const [item] = ol.points.splice(from, 1);
+    ol.points.splice(to, 0, item);
+    if (this.pinnedIdx === from) this.pinnedIdx = to;
+    else if (from < this.pinnedIdx && to >= this.pinnedIdx) this.pinnedIdx--;
+    else if (from > this.pinnedIdx && to <= this.pinnedIdx) this.pinnedIdx++;
+    await this.saveNow(o);
+    this.render();
+  },
+
+  async addText(rawText, { mode = 'auto', targetIdx = null, quiet = false } = {}) {
+    const o = this.owner();
+    if (!o) return false;
+    const ol = this.ensureData(o);
+    const prevSnap = this.snap(o);
+    const cleanOne = olCleanSnippet(rawText);
+    if (!cleanOne) return false;
+
+    this.pushUndo(o);
+    let msg = '';
+    if (mode === 'open') {
+      ol.open = cleanOne.slice(0, 260);
+      msg = 'Frase d’apertura aggiornata nella scaletta';
+    } else {
+      const idx = targetIdx !== null && targetIdx >= 0 && targetIdx < ol.points.length
+        ? targetIdx
+        : (mode === 'auto' && this.pinnedIdx >= 0 && this.pinnedIdx < ol.points.length ? this.pinnedIdx : -1);
+      if (idx >= 0) {
+        ol.points[idx] = olAppendKeyword(ol.points[idx], rawText);
+        msg = `Aggiunto al punto ${idx + 1} della scaletta`;
+      } else {
+        const items = olParseIncoming(rawText);
+        if (!items.length) { this.undoStack.pop(); return false; }
+        const space = Math.max(0, 24 - ol.points.length);
+        if (!space) { this.undoStack.pop(); toast('La scaletta ha già 24 punti: accorpa o togli un punto', 'err'); return false; }
+        const added = items.slice(0, space);
+        ol.points.push(...added);
+        msg = added.length === 1
+          ? `Aggiunto alla scaletta (punto ${ol.points.length})`
+          : `${added.length} punti aggiunti alla scaletta`;
+      }
+    }
+    await this.saveNow(o);
+    this.render();
+    // Evidenzia brevemente il popup o il punto aggiunto
+    this.el?.classList.remove('flash');
+    void this.el?.offsetWidth;
+    this.el?.classList.add('flash');
+    if (!quiet) {
+      toast(msg, '', { label: 'Annulla', fn: () => this.undo() });
+    }
+    return prevSnap !== null || true;
+  },
+
+  async send(texts, { fallbackOwner = null } = {}) {
+    const list = (Array.isArray(texts) ? texts : [texts]).map(t => String(t || '').trim()).filter(Boolean);
+    if (!list.length) return false;
+    const active = this.findActive();
+    if (active && active !== this) {
+      return active.send(list, { fallbackOwner });
+    }
+    if (!this.isOpen() || !this.owner()) {
+      const target = fallbackOwner || this.currentSec();
+      if (!target) { toast('Apri una sezione per creare la sua scaletta'); return false; }
+      this.open(target);
+    } else if (fallbackOwner && !this.pinnedOwner && !isExamQRec(this.owner()) && this.keyOf(fallbackOwner) !== this.ownerKey) {
+      // Se stavi leggendo una nuova sezione senza aver fissato una domanda d'esame, passa a quella
+      this.open(fallbackOwner);
+    }
+    let added = 0;
+    for (const t of list) {
+      const ok = await this.addText(t, { mode: 'auto', quiet: list.length > 1 });
+      if (ok) added++;
+    }
+    if (list.length > 1 && added) {
+      toast(`${added} parti inviate alla scaletta`, '', { label: 'Annulla', fn: () => this.undo() });
+    }
+    return added > 0;
+  },
+
+  currentSec() {
+    const m = location.hash.match(/^#\/sec\/([^/]+)/);
+    return m ? secById(m[1]) : null;
+  },
+
+  open(owner, { minimize = false } = {}) {
+    const o = owner || this.owner() || this.currentSec();
+    if (!o) { toast('Apri una sezione per creare la sua scaletta'); return; }
+    this.build();
+    const nextKey = this.keyOf(o);
+    if (nextKey !== this.ownerKey) {
+      this.ownerKey = nextKey;
+      this.pinnedIdx = -1;
+    }
+    this.minimized = !!minimize;
+    this.el.hidden = false;
+    this.render();
+    this.syncButtons();
+  },
+
+  toggle(owner) {
+    const k = owner ? this.keyOf(owner) : '';
+    if (this.isOpen() && (!k || k === this.ownerKey) && !this.minimized) {
+      this.close();
+    } else {
+      this.open(owner || this.owner() || this.currentSec(), { minimize: false });
+    }
+  },
+
+  close() {
+    if (!this.el) return;
+    this.saveNow();
+    this.el.hidden = true;
+    this.pinnedIdx = -1;
+    this.pinnedOwner = false;
+    this.syncButtons();
+  },
+
+  onRoute() {
+    if (!this.isOpen()) return;
+    const sec = this.currentSec();
+    if (sec && !this.pinnedOwner && !isExamQRec(this.owner()) && this.ownerKey !== `sec:${sec.id}`) {
+      this.saveNow();
+      this.ownerKey = `sec:${sec.id}`;
+      this.pinnedIdx = -1;
+    }
+    this.render();
+    this.syncButtons();
+  },
+
+  render() {
+    if (!this.el || this.el.hidden) return;
+    const o = this.owner();
+    if (!o) { this.close(); return; }
+    const ol = outlineOf(o) || { open: '', points: [] };
+    const pts = ol.points || [];
+    const n = pts.length;
+    const topic = outlineTopic(o);
+    const curSec = this.currentSec();
+    const showFollow = !!(curSec && `sec:${curSec.id}` !== this.ownerKey);
+
+    this.el.classList.toggle('is-min', this.minimized);
+    if (this.minimized) {
+      this.el.innerHTML = `
+        <button type="button" class="oldock-pill" data-old="expand" data-ol-drop="auto" title="Apri la scaletta (puoi anche trascinarci testo sopra!)">
+          <span>📋 Scaletta</span>
+          <b>${n}</b>
+        </button>`;
+      this.applyPos();
+      return;
+    }
+
+    // Eventuali domande d'esame collegate a questa sezione (per scegliere di costruire direttamente la loro scaletta)
+    const baseSec = isExamQRec(o) ? (eqLiveSecs(o)[0] || curSec) : o;
+    const linkedEqs = baseSec ? eqOfSec(baseSec.id).slice(0, 12) : [];
+    const targetOpts = baseSec && linkedEqs.length
+      ? `<select class="input oldock-tgt" data-old-target aria-label="Destinazione scaletta">
+          <option value="sec:${baseSec.id}" ${this.ownerKey === `sec:${baseSec.id}` ? 'selected' : ''}>📄 Sezione: ${esc(baseSec.title.slice(0, 38))}</option>
+          ${linkedEqs.map(q => `<option value="eq:${q.id}" ${this.ownerKey === `eq:${q.id}` ? 'selected' : ''}>🎓 Domanda: ${esc(q.q.slice(0, 40))}</option>`).join('')}
+        </select>`
+      : '';
+
+    this.el.innerHTML = `
+      <header class="oldock-head" title="Trascina per spostare il popup">
+        <div class="oldock-title">
+          <strong>📋 Scaletta</strong>
+          <small>${esc(topic)}</small>
+        </div>
+        <div class="oldock-hacts">
+          ${this.undoStack.length ? '<button type="button" class="btn sm ghost" data-old="undo" title="Annulla ultima modifica">↶</button>' : ''}
+          <button type="button" class="btn sm ghost" data-old="min" title="Riduci a pulsante galleggiante" aria-label="Riduci">—</button>
+          <button type="button" class="btn sm ghost" data-old="close" title="Chiudi" aria-label="Chiudi">✕</button>
+        </div>
+      </header>
+      ${showFollow ? `<div class="oldock-follow"><span>Stai leggendo <b>${esc(curSec.title.slice(0, 32))}</b></span><button type="button" class="btn sm ghost" data-old="follow">Passa qui</button></div>` : ''}
+      ${targetOpts ? `<div class="oldock-tbar">${targetOpts}</div>` : ''}
+      <div class="oldock-body">
+        <label class="oldock-open-box" data-ol-drop="open">
+          <span>Frase d’apertura <small class="muted-inline">(trascina qui per impostarla)</small></span>
+          <textarea class="input oldock-open" data-old-open rows="2" placeholder="La prima frase sicura con cui inizi all’orale…">${esc(ol.open || '')}</textarea>
+        </label>
+        <div class="oldock-pts-head">
+          <span>Punti (${n})</span>
+          ${this.pinnedIdx >= 0 ? `<small class="oldock-pin-info">🎯 Aggiungo parole chiave al punto ${this.pinnedIdx + 1}</small>` : '<small class="muted-inline">Trascina testo su un punto o sotto</small>'}
+        </div>
+        <ol class="oldock-list">
+          ${pts.map((p, i) => `
+            <li class="oldock-row${this.pinnedIdx === i ? ' is-pin' : ''}" draggable="true" data-idx="${i}" data-ol-drop="pt:${i}">
+              <span class="oldock-grip" title="Trascina per spostare" aria-hidden="true">⋮⋮</span>
+              <span class="oldock-num">${i + 1}.</span>
+              <input class="input oldock-pt" data-old-pt="${i}" value="${esc(p)}" placeholder="Titolo: parole chiave…" aria-label="Punto ${i + 1}">
+              <span class="oldock-racts">
+                <button type="button" class="oldock-ib${this.pinnedIdx === i ? ' on' : ''}" data-old="pin" data-idx="${i}" title="${this.pinnedIdx === i ? 'Smetti di aggiungere parole chiave qui' : 'Fissa come punto attivo: i prossimi testi selezionati si aggiungono qui come parole chiave'}" aria-pressed="${this.pinnedIdx === i}">＋</button>
+                <button type="button" class="oldock-ib" data-old="up" data-idx="${i}" ${i === 0 ? 'disabled' : ''} title="Sposta su" aria-label="Sposta su">↑</button>
+                <button type="button" class="oldock-ib" data-old="down" data-idx="${i}" ${i === pts.length - 1 ? 'disabled' : ''} title="Sposta giù" aria-label="Sposta giù">↓</button>
+                <button type="button" class="oldock-ib del" data-old="del" data-idx="${i}" title="Togli punto" aria-label="Togli punto">✕</button>
+              </span>
+            </li>`).join('')}
+        </ol>
+        <div class="oldock-drop" data-ol-drop="new">
+          <span>＋ Trascina qui testo dagli appunti per un nuovo punto</span>
+        </div>
+        <div class="oldock-add">
+          <input class="input oldock-add-in" placeholder="Scrivi un punto (es. Vascolarizzazione: arteria…) e premi Invio" aria-label="Aggiungi un punto alla scaletta">
+          <button type="button" class="btn sm" data-old="add">＋</button>
+        </div>
+      </div>
+      <footer class="oldock-foot">
+        ${!isExamQRec(o) ? '<button type="button" class="btn sm ghost" data-old="seed-heads" title="Aggiungi i titoli H2/H3 della sezione">Dai titoli</button>' : ''}
+        ${!isExamQRec(o) && typeof keywordsOf === 'function' && keywordsOf(o.md).length ? '<button type="button" class="btn sm ghost" data-old="seed-kw" title="Aggiungi dalle 🔑 parole chiave della sezione">Dalle 🔑</button>' : ''}
+        ${AI.ready() ? '<button type="button" class="btn sm ghost" data-old="ai" title="Fai proporre la scaletta dall’AI">✨ AI</button>' : ''}
+        <button type="button" class="btn sm primary oldock-go" data-old="drill" ${!n && !String(ol.open || '').trim() ? 'disabled' : ''}>▶ Ripeti</button>
+      </footer>`;
+    this.applyPos();
+  },
+
+  init() {
+    window.addEventListener('hashchange', () => this.onRoute());
+  }
+};
+window.OutlineDock = OutlineDock;
 
 /* =====================================================================
    v4.61: Ripeti con la scaletta

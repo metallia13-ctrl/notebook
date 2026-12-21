@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.31';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.32';
 /* StudyHub Notebook — 06-app.js
    L’app intorno: impostazioni, StudyHub, link, guida, aiuto e tutorial, pagina Altro, Affianca, blocco note, Riprendi, protezione dei dati, avvio.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -1644,6 +1644,7 @@ async function init() {
   RecentSecs.init();
   Pad.init();
   Split.init();
+  if (typeof OutlineDock !== 'undefined') OutlineDock.init();
   CardReminder.init();
   Focus.init();
   Capture.init();
@@ -1862,6 +1863,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.32", title: "Popup “Scaletta rapida” mentre leggi e “📋 Alla scaletta” (anche con trascinamento su PC)", html: `      <ul>
+        <li><strong>Popup galleggiante 📋 Scaletta</strong>: in <em>Leggi</em> tocca <strong>📋 Scaletta</strong> per aprire un popup spostabile e riducibile a chip mentre continui a leggere gli appunti. Si salva in automatico nella sezione (oppure in una domanda d’esame collegata).</li>
+        <li><strong>Trascinamento su PC (come Mappe e Trascina PDF)</strong>: seleziona del testo negli appunti o in un PDF e trascinalo col mouse direttamente sulla <em>Frase d’apertura</em>, su un <em>punto già presente</em> (aggiunge parole chiave separate da virgola) oppure nell’area <em>＋ Nuovo punto</em> (funziona anche trascinando sopra il chip minimizzato).</li>
+        <li><strong>📋 Alla scaletta in un tocco</strong>: nella barra di selezione di <em>Leggi</em>, <em>Cloze</em> e del <em>lettore PDF</em> (anche in Affianca) tocca <strong>📋 Alla scaletta</strong> per inviare subito una o più parti selezionate. Puoi fissare un punto con <strong>＋</strong> nel popup per far finire lì tutte le parole chiave successive, riordinare i punti e avviare subito <strong>▶ Ripeti</strong>.</li>
+      </ul>` },
   { v: "5.31", title: "Domande d’esame: pulizia automatica delle sezioni archiviate, avviso senza sezione e domande reali di Telegram in Preparazione", html: `      <ul>
         <li><strong>Pulizia automatica delle sezioni archiviate</strong>: quando unisci o archivi delle sezioni (e già al primo avvio per tutte quelle unite finora), le domande d’esame rimuovono da sole le vecchie copie archiviate e puntano automaticamente alla sezione unita attiva — niente più vecchie sezioni nel ripasso o nella Preparazione.</li>
         <li><strong>Avviso domande senza sezioni collegate</strong>: sia in <em>Domande d’esame</em> sia in <em>Preparazione all’esame</em> compare un avviso chiaro con il conteggio delle domande non collegate, il filtro rapido per vederle tutte insieme e il collegamento automatico con <em>🔗 Riscansiona sezioni</em>.</li>
