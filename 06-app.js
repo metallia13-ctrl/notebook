@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.32';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.35';
 /* StudyHub Notebook — 06-app.js
    L’app intorno: impostazioni, StudyHub, link, guida, aiuto e tutorial, pagina Altro, Affianca, blocco note, Riprendi, protezione dei dati, avvio.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -1863,6 +1863,21 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.35", title: "Difficoltà intelligente (densità + andamento reale), Triage rapido e proposte di rialzo", html: `      <ul>
+        <li><strong>Stima automatica ibrida (senza percentili forzati)</strong>: quando non imposti tu la difficoltà, l’app combina <em>densità di nozioni</em> (Cloze, 🔑 parole chiave, tabelle, immagini, flashcard, varianti d’esame e parole) con il tuo <em>andamento reale</em> (difficoltà FSRS, errori, punti rossi/arancio nel Cloze, voti di Interrogami ed esitazioni in Scioltezza all’orale).</li>
+        <li><strong>⚖ Triage rapido difficoltà</strong>: in cima a <em>Preparazione all’esame</em> tocca <strong>⚖ Difficoltà</strong> per impostare in pochi secondi 🟢 Facile, 🟡 Media, 🔴 Difficile o Auto su ogni argomento — oppure su un’intera categoria in un colpo solo.</li>
+        <li><strong>Proposta prudente solo verso l’alto</strong>: se segni un argomento come 🟢 Facile (o 🟡 Media) ma l’app rileva pattern reali di errori o tentennamenti, ti propone con un richiamo discreto (<strong>↑ difficile?</strong>) di alzarlo, spiegandoti il motivo. Puoi accettare in un clic oppure toccare <strong>×</strong> per lasciarlo com’è (non si ripresenta finché non compaiono nuovi errori).</li>
+      </ul>` },
+  { v: "5.34", title: "Anticipa i ripassi di domani, più margine pre-esame e priorità ai più difficili", html: `      <ul>
+        <li><strong>⏮ Anticipa i ripassi (e i nuovi) su Oggi</strong>: quando Oggi è un giorno libero/di margine (o hai già finito), tocca <strong>⏮ Anticipa</strong> nel piano dell’esame — oppure <strong>⏮ Oggi</strong> su qualsiasi voce di un giorno futuro — per portare i ripassi di domani su Oggi e spuntarli subito. Anche nel <em>Ripasso</em> generale compare <strong>⏮ Anticipa un ripasso</strong> quando oggi è vuoto.</li>
+        <li><strong>Più giorni di margine pre-esame (configurabili)</strong>: gli ultimi 2–5 giorni prima dell’esame (regolabili dal pulsante <strong>Pre-esame: Xg</strong>) sono riservati al ripasso generale e alle simulazioni, con zero argomenti nuovi.</li>
+        <li><strong>Più margine per gli argomenti difficili</strong>: gli argomenti <em>difficili</em> finiscono lo studio con 1–3 giorni di anticipo extra prima della fase pre-esame, hanno ripassi più fitti (<code>1, 2, 4, 7, 11</code> giorni) e rientrano sempre nel ripasso pre-esame. Inoltre puoi toccare direttamente il badge <em>facile / media / difficile</em> per cambiarlo al volo.</li>
+      </ul>` },
+  { v: "5.33", title: "Segna argomenti “Da ristudiare” in Preparazione all’esame", html: `      <ul>
+        <li><strong>↺ Ristudia in un tocco</strong>: in <em>Preparazione all’esame</em> (nella lista priorità, nel piano giornaliero sui ripassi e in <em>💬 Domande reali</em>) tocca <strong>↺ Ristudia</strong> su qualsiasi argomento che non hai davvero memorizzato. Sale subito in cima alle priorità, azzera il vecchio stato nel piano e rientra come <strong>Da ristudiare</strong> con la catena completa di ripassi a 1, 3, 7 e 14 giorni (con <em>Annulla</em> nel messaggio).</li>
+        <li><strong>Selezione multipla (anche per intera categoria)</strong>: tocca <strong>↺ Segna da ristudiare</strong> in cima a <em>Preparazione all’esame</em> per selezionare più argomenti insieme, filtrando per categoria o titolo, con le opzioni per metterli subito su <em>Oggi</em> e per rimettere in ripasso oggi anche le sezioni collegate nel Notebook.</li>
+        <li><strong>Chiusura automatica</strong>: appena spunti l’argomento come fatto nel piano giornaliero, il contrassegno <em>Da ristudiare</em> si toglie da solo e prosegue normalmente nei ripassi programmati.</li>
+      </ul>` },
   { v: "5.32", title: "Popup “Scaletta rapida” mentre leggi e “📋 Alla scaletta” (anche con trascinamento su PC)", html: `      <ul>
         <li><strong>Popup galleggiante 📋 Scaletta</strong>: in <em>Leggi</em> tocca <strong>📋 Scaletta</strong> per aprire un popup spostabile e riducibile a chip mentre continui a leggere gli appunti. Si salva in automatico nella sezione (oppure in una domanda d’esame collegata).</li>
         <li><strong>Trascinamento su PC (come Mappe e Trascina PDF)</strong>: seleziona del testo negli appunti o in un PDF e trascinalo col mouse direttamente sulla <em>Frase d’apertura</em>, su un <em>punto già presente</em> (aggiunge parole chiave separate da virgola) oppure nell’area <em>＋ Nuovo punto</em> (funziona anche trascinando sopra il chip minimizzato).</li>

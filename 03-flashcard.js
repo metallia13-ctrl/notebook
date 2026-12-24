@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['03-flashcard.js'] = '5.26';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['03-flashcard.js'] = '5.34';
 /* StudyHub Notebook — 03-flashcard.js
    Flashcard e ripasso: algoritmo di Anki, viste delle flashcard, ripasso, calendario, simulazione e modalità esame.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -50,6 +50,7 @@ function viewReview(onlyExam = false) {
       <div class="actions">
         ${due.length || dueAds.length ? '<button class="btn primary" data-act="start">Inizia il ripasso</button>' : ''}
         ${!due.length && !dueAds.length && dueTr.length ? `<a class="btn primary" href="#/allena/${dueTr[0].sec.id}/${dueTr[0].tr.id}/${Train.weakest(dueTr[0].tr)}">🎯 Inizia gli allenamenti</a>` : ''}
+        ${!due.length && !dueAds.length && (upcoming.length || upAds.length) ? '<button class="btn primary" type="button" data-act="rev-ahead" title="Oggi è libero: anticipa subito il prossimo ripasso in arrivo">⏮ Anticipa un ripasso</button>' : ''}
         <a class="btn" href="#/misto${onlyExam ? '/exam' : ''}" title="Mescola Cloze, Flashcard e Parole chiave di argomenti diversi (interleaving) per allenare la discriminazione">🔀 Sessione mista</a>
         ${due.length ? '<button class="btn" data-act="lite-start" title="Non riesci a ripetere? Rileggi le sezioni una dopo l’altra: per ognuna il ripasso vero torna domani">🌧 Ripasso leggero</button>' : ''}
         ${ex ? '' : '<button class="btn ghost" data-act="exam-new">Modalità esame</button>'}
@@ -79,7 +80,7 @@ function viewReview(onlyExam = false) {
     ${due.length ? `${dueAds.length ? '<h2 class="sub">Sezioni</h2>' : ''}<ul class="list">${due.map(s => sectionRow(s, { showNb: true, review: true })).join('')}</ul>` : ''}
     ${dueTr.length ? `<h2 class="sub">🎯 Allenamenti da ripassare</h2><p class="hint">Ognuno riparte dal livello che sai peggio.</p><ul class="list">${dueTr.map(x => Train.row(x)).join('')}</ul>` : ''}
     ${linked ? `<p class="hint">${linked} ${linked === 1 ? 'sezione è pianificata' : 'sezioni sono pianificate'} da StudyHub e non compaiono qui.</p>` : ''}
-    ${upcoming.length || upAds.length ? `<h2 class="sub">In arrivo</h2><ul class="list">${upAds.slice(0, 6).map(addonRow).join('')}${upcoming.map(s => sectionRow(s, { showNb: true })).join('')}</ul>` : ''}
+    ${upcoming.length || upAds.length ? `<div class="rv-up-head"><h2 class="sub">In arrivo</h2><button type="button" class="btn sm ghost" data-act="rev-ahead" title="Inizia subito il prossimo ripasso in arrivo senza aspettare domani">⏮ Anticipa il prossimo</button></div><ul class="list">${upAds.slice(0, 6).map(addonRow).join('')}${upcoming.map(s => sectionRow(s, { showNb: true, review: true })).join('')}</ul>` : ''}
     ${fresh.length ? `
       <details class="fresh">
         <summary>${fresh.length} ${fresh.length === 1 ? 'sezione mai pianificata' : 'sezioni mai pianificate'}</summary>
@@ -111,6 +112,14 @@ function viewReview(onlyExam = false) {
     state.fromReview = true;
     if (dueAds.length) go(`#/sec/${dueAds[0].sec.id}/addon/${dueAds[0].addon.id}`);
     else go(`#/sec/${due[0].id}/${defaultMode(due[0])}`);
+  });
+  on('[data-act="rev-ahead"]', 'click', () => {
+    state.fromReview = true;
+    if (upAds.length && (!upcoming.length || (upAds[0].addon.srs.due <= upcoming[0].srs.due))) {
+      go(`#/sec/${upAds[0].sec.id}/addon/${upAds[0].addon.id}`);
+    } else if (upcoming.length) {
+      go(`#/sec/${upcoming[0].id}/${defaultMode(upcoming[0])}`);
+    }
   });
 }
 

@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['05-clinica.js'] = '5.32';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['05-clinica.js'] = '5.35';
 /* StudyHub Notebook — 05-clinica.js
    Materie cliniche: glossario e note cliniche, diagnosi differenziale, sezioni speciali (microbiologia, atlanti, farmacologia, diario), score, domande d’esame, semeiotica, laboratorio, casi clinici.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -3715,7 +3715,7 @@ function eqSheet(x, preset = {}) {
       <div class="grid2">
         <label class="field"><span>Tag</span><input class="input" id="eqTags" value="${esc((r.tags || []).join(', '))}" placeholder="Es. orale, scritto"></label>
         <label class="field"><span>Difficoltà (per il piano di studio)</span><select class="input" id="eqDiff">
-          <option value="">Automatica (dalla lunghezza della sezione)</option>
+          <option value="">Automatica (densità + andamento reale)</option>
           ${[1, 2, 3].map(d => `<option value="${d}" ${+r.diff === d ? 'selected' : ''}>${EQ_DIFF[d][0].toUpperCase() + EQ_DIFF[d].slice(1)}</option>`).join('')}
         </select></label>
       </div>
@@ -3723,6 +3723,7 @@ function eqSheet(x, preset = {}) {
         <input type="search" class="input" id="eqSecQ" placeholder="＋ Collega una sezione: cerca per titolo o cartella…" aria-label="Cerca una sezione da collegare" autocomplete="off">
         <ul class="list pick-list sp-link-res sec-combo-res" id="eqSecRes" hidden></ul>
         <div class="eq-sugg" id="eqSugg" hidden></div></div>
+      <label class="check"><input type="checkbox" id="eqRestudy" ${r.restudy ? 'checked' : ''}><span>↺ Segna come <b>Da ristudiare da capo</b> (priorità massima e riparte da zero nel piano di preparazione)</span></label>
       <details class="eq-occ-box" ${isNew ? 'open' : ''}><summary>Quando è uscita (${occ.filter(o => o.date || o.year || o.src).length || 0})</summary><div id="eqOcc"></div><button class="btn sm ghost" type="button" data-eqx="occ">+ È uscita un’altra volta</button></details>
       ${!isNew && (r.stats?.ok || r.stats?.ko) ? `<p class="hint">Nell’allenamento: la sapevi ${r.stats.ok || 0} volte, non la sapevi ${r.stats.ko || 0}.</p>` : ''}
       <div class="modal-actions">
@@ -3823,7 +3824,22 @@ function eqSheet(x, preset = {}) {
         const keep = occ.filter(o => o.prof || o.year || o.date || o.src || o.text);
         Object.assign(r, { q, a: $('#eqAt', sh.el).value.trim(), notebookId: $('#eqNbS', sh.el).value || (r.subject ? '' : ''), cat: $('#eqCatI', sh.el).value.trim(), secIds, tags: parseTags($('#eqTags', sh.el).value), occ: keep.length ? keep : [{}] });
         const dv = +$('#eqDiff', sh.el).value;
+        const prevDiff = +r.diff || 0;
         if (dv >= 1 && dv <= 3) r.diff = dv; else delete r.diff;
+        if ((+r.diff || 0) !== prevDiff) delete r.diffDismissSig;
+        const wantRestudy = !!$('#eqRestudy', sh.el)?.checked;
+        if (wantRestudy && !r.restudy) {
+          r.restudy = Date.now();
+          const pk = eqSubjKey(r);
+          const pr = eqPrepOf(pk);
+          if (pr && pr.plan && (pr.plan.log?.[r.id] || pr.plan.away?.[r.id])) {
+            if (pr.plan.log) delete pr.plan.log[r.id];
+            if (pr.plan.away) delete pr.plan.away[r.id];
+            await saveLink(pr);
+          }
+        } else if (!wantRestudy && r.restudy) {
+          delete r.restudy;
+        }
         await saveLink(r);
         toast(isNew ? 'Domanda aggiunta' : 'Domanda salvata');
         sh.close(true);
@@ -4486,9 +4502,11 @@ function eqWeightFn(key) {
   const lastYear = Math.max(0, ...qs.flatMap(x => (x.occ || []).map(o => +eqYear(o) || 0)));
   return x => (x.occ || []).reduce((a, o) => a + (st?.recent !== false && lastYear && +eqYear(o) === lastYear ? 2 : 1), 0) || 1;
 }
+const isEqRestudy = x => !!(x && x.restudy);
 // quanto sei pronta su un argomento (0–1) e perché
 function eqReadiness(x, secs) {
   const why = [];
+  const restudy = isEqRestudy(x);
   let r = 0.15, known = false;
   const today = todayStr();
   secs.forEach(s => {
@@ -4510,15 +4528,19 @@ function eqReadiness(x, secs) {
       r = Math.max(r, Math.min(1, Math.max(0, v)));
     }
   });
-  if (secs.length && !known) why.unshift({ t: 'mai studiata', bad: true });
   if (!secs.length) why.unshift({ t: 'nessuna sezione collegata', bad: true });
+  else if (!known && !restudy) why.unshift({ t: 'mai studiata', bad: true });
   const ok = x.stats?.ok || 0, ko = x.stats?.ko || 0;
   if (ok + ko) {
     const ratio = ok / (ok + ko);
     r = known ? r * 0.6 + ratio * 0.4 : Math.max(r, ratio * 0.6);
     why.push({ t: ko > ok ? `la sbagli (✓${ok} ✗${ko})` : `la sai (✓${ok} ✗${ko})`, bad: ko > ok });
   }
-  return { r: Math.max(0, Math.min(1, r)), why, known: known || ok + ko > 0 };
+  if (restudy) {
+    why.unshift({ t: '↺ da ristudiare', bad: true });
+    return { r: 0.08, why, known: false, restudy: true };
+  }
+  return { r: Math.max(0, Math.min(1, r)), why, known: known || ok + ko > 0, restudy: false };
 }
 function eqPriorities(key) {
   const st = eqStructOf(key);
@@ -4529,8 +4551,177 @@ function eqPriorities(key) {
     const g = eqGuessSecs(x);
     const rd = eqReadiness(x, g.secs);
     const imp = w(x) / maxW;
-    return { x, secs: g.secs, guessed: g.guessed, ...rd, imp, p: imp * (1 - rd.r) };
+    return { x, secs: g.secs, guessed: g.guessed, ...rd, imp, p: imp * (1 - rd.r) + (rd.restudy ? 0.05 : 0) };
   }).sort((a, b) => b.p - a.p || eqFreq(b.x) - eqFreq(a.x));
+}
+
+// v5.33: segna uno o più argomenti come “Da ristudiare da capo” (o toglie il contrassegno),
+// azzerando il registro del piano di preparazione e opzionalmente rimettendo le sezioni collegate in ripasso oggi
+async function eqSetRestudy(key, items, on, { pinToday = false, resetSections = false } = {}) {
+  const list = (Array.isArray(items) ? items : [items]).filter(Boolean);
+  if (!list.length) return null;
+  const now = Date.now();
+  const today = todayStr();
+  const snapItems = list.map(x => ({ x, prev: x.restudy || 0 }));
+  const prep = eqPrepOf(key);
+  const prevPlan = prep && prep.plan ? JSON.parse(JSON.stringify(prep.plan)) : null;
+  const snapSecs = [];
+  const changedLinks = [];
+  const changedSecs = [];
+
+  for (const x of list) {
+    if (on) x.restudy = now;
+    else delete x.restudy;
+    x.updated = now;
+    changedLinks.push(x);
+  }
+  if (on && prep) {
+    prep.plan = prep.plan || {};
+    const log = prep.plan.log = prep.plan.log || {};
+    const away = prep.plan.away = prep.plan.away || {};
+    const pins = prep.plan.pins = prep.plan.pins || {};
+    for (const x of list) {
+      delete log[x.id];
+      delete away[x.id];
+      if (pinToday) pins[x.id] = today;
+    }
+    prep.updated = now;
+    changedLinks.push(prep);
+  }
+  if (on && resetSections) {
+    const seen = new Set();
+    for (const x of list) {
+      for (const s of eqGuessSecs(x).secs) {
+        if (!s || s.studyhub || seen.has(s.id)) continue;
+        seen.add(s.id);
+        snapSecs.push({ s, prevSrs: s.srs ? JSON.parse(JSON.stringify(s.srs)) : null });
+        const cur = s.srs || newSrs();
+        const nextSrsObj = { ...newSrs(), ...cur, due: today, interval: 0, reps: 0 };
+        delete nextSrsObj.fsrs;
+        s.srs = nextSrsObj;
+        s.updated = now;
+        changedSecs.push(s);
+      }
+    }
+  }
+  if (changedLinks.length) await DB.bulkPut('links', changedLinks);
+  if (changedSecs.length) {
+    await DB.bulkPut('sections', changedSecs);
+    updateBadge();
+  }
+  if (changedLinks.length || changedSecs.length) scheduleSync();
+
+  const undo = async () => {
+    const uNow = Date.now();
+    const uLinks = [];
+    for (const { x, prev } of snapItems) {
+      if (prev) x.restudy = prev; else delete x.restudy;
+      x.updated = uNow;
+      uLinks.push(x);
+    }
+    if (prep && prevPlan !== null) {
+      prep.plan = prevPlan;
+      prep.updated = uNow;
+      uLinks.push(prep);
+    }
+    if (uLinks.length) await DB.bulkPut('links', uLinks);
+    if (snapSecs.length) {
+      const uSecs = [];
+      for (const { s, prevSrs } of snapSecs) {
+        if (prevSrs) s.srs = prevSrs; else delete s.srs;
+        s.updated = uNow;
+        uSecs.push(s);
+      }
+      await DB.bulkPut('sections', uSecs);
+      updateBadge();
+    }
+    scheduleSync();
+  };
+  return { count: list.length, secsReset: changedSecs.length, undo };
+}
+
+// v5.33: selettore rapido (anche per intera categoria) per segnare più argomenti “Da ristudiare” in un colpo
+function prepRestudySheet(key, list) {
+  return new Promise(resolve => {
+    const cats = [...new Set(list.map(o => eqCat(o.x)))].sort((a, b) => a.localeCompare(b, 'it'));
+    const picked = new Set(list.filter(o => o.restudy).map(o => o.x.id));
+    const initiallyOn = new Set(picked);
+    const hasPlan = !!(eqPrepOf(key)?.date);
+    let catFilter = '';
+    const sh = openSheet(`
+      <h2>↺ Segna argomenti da ristudiare</h2>
+      <p class="sheet-sub">Seleziona gli argomenti che pensavi di aver studiato ma non ricordi bene: salgono subito in cima alle priorità e rientrano nel piano come <b>Da ristudiare da capo</b> (con ripassi a 1, 3, 7 e 14 giorni).</p>
+      <div class="eq-filters" style="margin:6px 0 8px">
+        <input type="search" class="input" id="prQ" placeholder="Cerca argomento o sezione…" aria-label="Cerca argomento">
+        ${cats.length > 1 ? `<select class="input" id="prCat" aria-label="Filtra per categoria"><option value="">Tutte le categorie</option>${cats.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select>` : ''}
+      </div>
+      <div class="inline" style="margin:0 0 8px">
+        <button type="button" class="btn sm ghost" data-prs="vis-on">Spunta visibili</button>
+        <button type="button" class="btn sm ghost" data-prs="vis-off">Togli visibili</button>
+        <span class="muted-inline" id="prCnt" style="margin-left:auto"></span>
+      </div>
+      <ul class="cand pick-list pr-list" id="prList"></ul>
+      <div class="pr-opts">
+        ${hasPlan ? '<label class="check"><input type="checkbox" id="prPinToday"><span>Metti i nuovi selezionati direttamente su <b>Oggi</b> nel piano</span></label>' : ''}
+        <label class="check"><input type="checkbox" id="prResetSecs"><span>Rimetti in ripasso oggi anche le <b>sezioni collegate</b> nel Notebook</span></label>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" data-prs="no">Annulla</button>
+        <button type="button" class="btn primary" data-prs="ok">Applica</button>
+      </div>`, { label: 'Segna argomenti da ristudiare', onClose: v => resolve(v || null) });
+
+    const listEl = $('#prList', sh.el);
+    const cntEl = $('#prCnt', sh.el);
+    const visibleItems = () => {
+      const q = ($('#prQ', sh.el)?.value || '').trim();
+      return list.filter(o => (!catFilter || eqCat(o.x) === catFilter) && (!q || matchTokens(`${o.x.q} ${eqCat(o.x)} ${o.secs.map(s => s.title).join(' ')}`, q)));
+    };
+    const paintCnt = () => {
+      cntEl.textContent = `${picked.size} ${picked.size === 1 ? 'selezionato' : 'selezionati'}`;
+    };
+    const draw = () => {
+      const rows = visibleItems();
+      listEl.innerHTML = rows.map(o => {
+        const st = o.restudy ? '↺ già da ristudiare' : o.r >= 0.7 ? 'pronto' : o.known ? 'in ripasso' : 'mai studiato';
+        return `<li><label class="check"><input type="checkbox" value="${o.x.id}" ${picked.has(o.x.id) ? 'checked' : ''}>
+          <span><span class="cand-f"><span class="eq-n">${eqFreq(o.x)}×</span> ${esc(o.x.q)}</span>
+          <span class="cand-b">${esc([eqCat(o.x) !== 'Senza categoria' ? eqCat(o.x) : '', st, o.secs.map(s => s.title).slice(0, 2).join(', ')].filter(Boolean).join(' · '))}</span></span>
+        </label></li>`;
+      }).join('') || '<li class="hint">Nessun argomento trovato.</li>';
+      paintCnt();
+    };
+    draw();
+    $('#prQ', sh.el)?.addEventListener('input', draw);
+    $('#prCat', sh.el)?.addEventListener('change', e => { catFilter = e.target.value; draw(); });
+    listEl.addEventListener('change', e => {
+      const cb = e.target.closest('input[type="checkbox"]');
+      if (!cb) return;
+      if (cb.checked) picked.add(cb.value); else picked.delete(cb.value);
+      paintCnt();
+    });
+    sh.el.addEventListener('click', async e => {
+      const b = e.target.closest('[data-prs]');
+      if (!b) return;
+      const a = b.dataset.prs;
+      if (a === 'no') { sh.close(null); return; }
+      if (a === 'vis-on' || a === 'vis-off') {
+        visibleItems().forEach(o => { if (a === 'vis-on') picked.add(o.x.id); else picked.delete(o.x.id); });
+        draw();
+        return;
+      }
+      if (a === 'ok') {
+        const toAdd = list.filter(o => picked.has(o.x.id) && !initiallyOn.has(o.x.id)).map(o => o.x);
+        const toRem = list.filter(o => !picked.has(o.x.id) && initiallyOn.has(o.x.id)).map(o => o.x);
+        const pinToday = !!$('#prPinToday', sh.el)?.checked;
+        const resetSections = !!$('#prResetSecs', sh.el)?.checked;
+        if (!toAdd.length && !toRem.length) { sh.close(null); return; }
+        let resAdd = null, resRem = null;
+        if (toAdd.length) resAdd = await eqSetRestudy(key, toAdd, true, { pinToday, resetSections });
+        if (toRem.length) resRem = await eqSetRestudy(key, toRem, false);
+        sh.close({ added: toAdd.length, removed: toRem.length, secsReset: resAdd?.secsReset || 0, resAdd, resRem });
+      }
+    });
+  });
 }
 /* ---------- v5.17: Tutti gli esami insieme ----------
    Nella Preparazione, la scheda “Tutti gli esami”: giorno per giorno, il lavoro
@@ -4607,6 +4798,7 @@ function prepDbHtml(key, list, plan) {
         if (prepDb.cat && eqCat(it.x) !== prepDb.cat) return false;
         if (prepDb.filter === 'today' && !todayIds.has(it.x.id)) return false;
         if (prepDb.filter === 'unlinked' && eqHasLinkedSec(it.x)) return false;
+        if (prepDb.filter === 'restudy' && !isEqRestudy(it.x)) return false;
         if (prepDb.prof && !(it.x.occ || []).some(o => o.prof === prepDb.prof && o.date === ex.date && foldAccents(o.src || '') === foldAccents(ex.src))) return false;
         return true;
       });
@@ -4656,6 +4848,7 @@ function prepDbHtml(key, list, plan) {
       if (prepDb.cat && eqCat(it.x) !== prepDb.cat) return false;
       if (prepDb.filter === 'today' && !it.inToday) return false;
       if (prepDb.filter === 'unlinked' && it.linked) return false;
+      if (prepDb.filter === 'restudy' && !isEqRestudy(it.x)) return false;
       return matchTxt(`${it.text} ${it.x.q} ${it.x.a || ''} ${it.prof} ${it.src} ${it.date} ${eqCat(it.x)} ${it.oItem.secs.map(s => s.title).join(' ')}`);
     });
     if (prepDb.sort === 'freq') {
@@ -4681,12 +4874,14 @@ function prepDbHtml(key, list, plan) {
                 ${diffTopic ? `<span class="pdb-topic">Argomento: <b>${esc(it.x.q)}</b></span>` : ''}
                 ${meta.map(m => `<span>${esc(m)}</span>`).join('')}
                 ${it.inToday ? '<span class="pill soft">📅 Oggi nel piano</span>' : ''}
+                ${isEqRestudy(it.x) ? '<span class="eq-restudy-tag">↺ da ristudiare</span>' : ''}
                 ${!it.linked ? '<span class="eq-nosec-tag">⚠ senza sezione</span>' : ''}
               </p>
               ${it.oItem.secs.length ? `<p class="prep-secs">${eqOpenBtn(it.oItem.secs, '📖 ')}${it.oItem.guessed ? ' <small class="muted-inline">(trovata dal titolo)</small>' : ''}</p>` : ''}
               ${it.x.a ? `<p class="pdb-ans"><b>Traccia:</b> ${esc(it.x.a.slice(0, 220))}${it.x.a.length > 220 ? '…' : ''}</p>` : ''}
             </div>
             <div class="pdb-acts">
+              <button type="button" class="btn sm ${isEqRestudy(it.x) ? 'restudy-on' : 'ghost'}" data-prep-restudy="${it.x.id}" aria-pressed="${isEqRestudy(it.x)}" title="${isEqRestudy(it.x) ? 'Togli da “Da ristudiare”' : 'Segna come Da ristudiare da capo'}">↺${isEqRestudy(it.x) ? ' Da ristudiare' : ' Ristudia'}</button>
               <a class="btn sm ghost" href="#/viva/examq/${it.x.id}" title="Fatti interrogare su questa domanda">Interrogami</a>
               <button type="button" class="btn sm ghost" data-prep-edit="${it.x.id}" title="Modifica domanda o collega sezione">✎</button>
             </div>
@@ -4711,6 +4906,7 @@ function prepDbHtml(key, list, plan) {
       <div class="pdb-chips" role="group" aria-label="Filtri rapidi">
         <button type="button" class="sf-chip${prepDb.filter === 'all' ? ' on' : ''}" data-pdb-flt="all">Tutte (${allOccs.length})</button>
         ${todayIds.size ? `<button type="button" class="sf-chip${prepDb.filter === 'today' ? ' on' : ''}" data-pdb-flt="today">📅 Oggi nel piano (${allOccs.filter(i => i.inToday).length})</button>` : ''}
+        ${allOccs.some(i => isEqRestudy(i.x)) ? `<button type="button" class="sf-chip${prepDb.filter === 'restudy' ? ' on' : ''}" data-pdb-flt="restudy">↺ Da ristudiare (${allOccs.filter(i => isEqRestudy(i.x)).length})</button>` : ''}
         ${allOccs.some(i => !i.linked) ? `<button type="button" class="sf-chip${prepDb.filter === 'unlinked' ? ' on' : ''}" data-pdb-flt="unlinked">⚠ Senza sezione (${allOccs.filter(i => !i.linked).length})</button>` : ''}
       </div>
       <div class="eq-filters">
@@ -4765,11 +4961,11 @@ function prepAllHtml(key) {
     </button>`).join('');
   const grp = x => {
     const r = x.r, p = x.p;
-    const label = p.eve ? 'vigilia' : p.sim ? (p.noSim ? 'punti deboli' : 'simulazione') : p.buf ? 'margine' : '';
+    const label = p.eve ? 'vigilia' : p.sim ? (p.noSim ? 'ripasso pre-esame' : 'simulazione') : p.pre ? 'ripasso pre-esame' : p.buf ? 'margine' : '';
     return `<div class="pa-grp pa-c${r.c}">
       <div class="pa-grp-h"><i class="pa-dot"></i><b>${esc(r.name)}</b>${label ? ` <span class="muted-inline">${label}</span>` : ''}
         <button class="btn sm ghost" type="button" data-pa-go="${encodeURIComponent(r.key)}" data-pa-i="${p.i}">Apri nel piano</button></div>
-      ${p.items.length ? `<ul class="pa-items">${p.items.map(it => `<li class="${it.done ? 'done' : ''}"><span class="plan-kind ${it.type === 'new' ? 'k-new' : ''}">${PLAN_KIND[it.type]}</span> ${it.type === 'sim' ? 'Esame orale completo' : esc(it.o.x.q)}${it.done ? ' ✓' : ''}</li>`).join('')}</ul>` : '<p class="hint">Niente in programma.</p>'}
+      ${p.items.length ? `<ul class="pa-items">${p.items.map(it => `<li class="${it.done ? 'done' : ''}"><span class="plan-kind ${it.restudy ? 'k-restudy' : it.type === 'new' ? 'k-new' : ''}">${it.restudy && it.type === 'new' ? 'Da ristudiare' : PLAN_KIND[it.type]}</span> ${it.type === 'sim' ? 'Esame orale completo' : esc(it.o.x.q)}${it.done ? ' ✓' : ''}</li>`).join('')}</ul>` : '<p class="hint">Niente in programma.</p>'}
     </div>`;
   };
   const selTitle = sel.i === 0 ? `Oggi, ${planLongLabel(sel.date)}` : sel.i === 1 ? `Domani, ${planLongLabel(sel.date)}` : planLongLabel(sel.date);
@@ -4789,28 +4985,34 @@ function prepAllHtml(key) {
 }
 function viewExamPrep(key) {
   if (!key || !eqOfSubj(key).length) { setView('<div class="empty"><p>Nessuna domanda per questa materia.</p><a class="btn primary" href="#/examq">Domande d’esame</a></div>'); return; }
-  const prep = eqPrepOf(key);
-  const date = prep?.date || '';
-  const days = date ? dayDiff(todayStr(), date) : null;
-  const list = eqPriorities(key);
-  const ready = list.filter(o => o.r >= 0.7).length;
-  const never = list.filter(o => !o.known && o.secs.length).length;
-  const nosec = list.filter(o => !o.known && !o.secs.length).length;
-  const noSecAll = list.filter(o => !o.secs.length);
-  const noLinkAll = list.filter(o => !eqHasLinkedSec(o.x));
-  const onlyGuessedCount = Math.max(0, noLinkAll.length - noSecAll.length);
-  const totalRealQs = eqOfSubj(key).reduce((a, x) => a + eqFreq(x), 0);
-  const todo = list.length - ready;
-  const perDay = days && days > 0 ? Math.ceil(todo / Math.max(1, days - Math.min(3, Math.floor(days / 5)))) : 0;
   const lvl = o => (o.r >= 0.7 ? 'ok' : o.r >= 0.4 ? 'mid' : 'ko');
   let showAll = false;
-  let onlyNoSec = false;
+  let listFilter = 'all'; // 'all' | 'restudy' | 'nosec'
   if (prepAll.on) prepAll.tab = 'all';
   const render = () => {
+    const prep = eqPrepOf(key);
+    const date = prep?.date || '';
+    const days = date ? dayDiff(todayStr(), date) : null;
+    const list = eqPriorities(key);
+    const restudyAll = list.filter(o => o.restudy);
+    const ready = list.filter(o => o.r >= 0.7).length;
+    const never = list.filter(o => !o.known && !o.restudy && o.secs.length).length;
+    const nosec = list.filter(o => !o.known && !o.restudy && !o.secs.length).length;
+    const noSecAll = list.filter(o => !o.secs.length);
+    const noLinkAll = list.filter(o => !eqHasLinkedSec(o.x));
+    const onlyGuessedCount = Math.max(0, noLinkAll.length - noSecAll.length);
+    const totalRealQs = eqOfSubj(key).reduce((a, x) => a + eqFreq(x), 0);
+    const todo = list.length - ready;
+    const perDay = days && days > 0 ? Math.ceil(todo / Math.max(1, days - Math.min(3, Math.floor(days / 5)))) : 0;
+    const diffMap = eqDiffMap(list);
+    const diffSuggAll = list.filter(o => diffMap.get(o.x.id)?.suggest);
+    if (listFilter === 'restudy' && !restudyAll.length) listFilter = 'all';
+    if (listFilter === 'nosec' && !noLinkAll.length) listFilter = 'all';
+    if (listFilter === 'diffSugg' && !diffSuggAll.length) listFilter = 'all';
     const tab = prepAll.tab || 'one';
-    const filteredList = onlyNoSec ? noLinkAll : list;
+    const filteredList = listFilter === 'restudy' ? restudyAll : listFilter === 'nosec' ? noLinkAll : listFilter === 'diffSugg' ? diffSuggAll : list;
     const shown = showAll ? filteredList : filteredList.slice(0, 40);
-    const plan = eqStudyPlan(list, eqPrepOf(key));
+    const plan = eqStudyPlan(list, prep);
     const pd = plan ? plan.perDay : perDay;
     // v4.72: il ritmo di partenza, per capire quando sei rimasta indietro e usare un giorno di margine
     const pr = eqPrepOf(key);
@@ -4823,7 +5025,7 @@ function viewExamPrep(key) {
     setView(`
       <div class="back-row"><a class="back" href="#/examq">Domande d’esame</a></div>
       <header class="page-head"><div><h1>Preparazione all’esame</h1><p class="lede">${ledeTxt}</p></div>
-        <div class="inline"><a class="btn primary" href="#/viva/exam/${encodeURIComponent(key)}">Esame orale</a>${nbById(key) ? `<a class="btn" href="#/graph/${key}">Mappa dei collegamenti</a>` : ''}<button class="btn ghost" type="button" data-act="prep-pack" title="Sezioni, scalette, flashcard e schemi da un file .json">Importa pacchetto</button></div></header>
+        <div class="inline"><a class="btn primary" href="#/viva/exam/${encodeURIComponent(key)}">Esame orale</a><button class="btn" type="button" data-act="prep-diff-triage" title="Imposta rapidamente 🟢 Facile, 🟡 Media, 🔴 Difficile o Auto per ogni argomento o categoria">⚖ Difficoltà${diffSuggAll.length ? ` (${diffSuggAll.length})` : ''}</button><button class="btn" type="button" data-act="prep-restudy-pick" title="Scegli uno o più argomenti (o un’intera categoria) da ristudiare da capo">↺ Segna da ristudiare</button>${nbById(key) ? `<a class="btn ghost" href="#/graph/${key}">Mappa dei collegamenti</a>` : ''}<button class="btn ghost" type="button" data-act="prep-pack" title="Sezioni, scalette, flashcard e schemi da un file .json">Importa pacchetto</button></div></header>
       <div class="seg prep-tabs" role="tablist" aria-label="Quale vista">
         <button type="button" role="tab" data-prep-tab="one" aria-selected="${tab === 'one'}">${esc(eqSubjLabel(key))}</button>
         <button type="button" role="tab" data-prep-tab="db" aria-selected="${tab === 'db'}">💬 Domande reali (${totalRealQs})</button>
@@ -4836,12 +5038,35 @@ function viewExamPrep(key) {
         </div>
         <ul class="prep-stats">
           <li><b>${ready}</b> ${ready === 1 ? 'argomento pronto' : 'argomenti pronti'}</li>
-          <li><b>${Math.max(0, todo - never - nosec)}</b> da rivedere</li>
+          <li><b>${Math.max(0, todo - never - nosec - restudyAll.length)}</b> da rivedere</li>
+          ${restudyAll.length ? `<li class="prep-stat-restudy"><b>${restudyAll.length}</b> ${restudyAll.length === 1 ? 'argomento da ristudiare da capo' : 'argomenti da ristudiare da capo'}</li>` : ''}
           <li><b>${never}</b> ${never === 1 ? 'mai studiato' : 'mai studiati'}</li>
           ${noSecAll.length ? `<li><b>${noSecAll.length}</b> senza nessuna sezione collegata</li>` : ''}
           ${pd ? `<li class="prep-plan">Per arrivarci con qualche giorno di margine: circa <b>${pd}</b> ${pd === 1 ? 'argomento' : 'argomenti'} al giorno${plan ? ': il piano qui sotto ti dice quali' : ', in quest’ordine'}.</li>` : ''}
         </ul>
       </div>
+      ${diffSuggAll.length ? `
+        <div class="eq-sugg-banner" role="status">
+          <div class="eq-warn-txt">
+            <strong>💡 ${diffSuggAll.length} ${diffSuggAll.length === 1 ? 'argomento potrebbe essere più difficile del previsto' : 'argomenti potrebbero essere più difficili del previsto'}</strong>
+            <span>In base ai tuoi errori, voti o esitazioni recenti: puoi accettare il rialzo con un clic o ignorarlo (resterà come l’hai impostato tu).</span>
+          </div>
+          <div class="eq-warn-acts">
+            <button type="button" class="btn sm ${listFilter === 'diffSugg' ? 'primary' : ''}" data-act="prep-diffsugg-flt">${listFilter === 'diffSugg' ? 'Mostra tutti' : `Vedi suggerimenti (${diffSuggAll.length})`}</button>
+            <button type="button" class="btn sm ghost" data-act="prep-diff-triage">⚖ Apri Difficoltà</button>
+          </div>
+        </div>` : ''}
+      ${restudyAll.length ? `
+        <div class="eq-restudy-banner" role="status">
+          <div class="eq-warn-txt">
+            <strong>↺ ${restudyAll.length} ${restudyAll.length === 1 ? 'argomento segnato da ristudiare da capo' : 'argomenti segnati da ristudiare da capo'}</strong>
+            <span>Sono stati rimessi in cima alle priorità e nel piano come studio completo (poi ripassi a 1, 3, 7 e 14 giorni).</span>
+          </div>
+          <div class="eq-warn-acts">
+            <button type="button" class="btn sm ${listFilter === 'restudy' ? 'primary' : ''}" data-act="prep-restudy-flt">${listFilter === 'restudy' ? 'Mostra tutti' : `Vedi da ristudiare (${restudyAll.length})`}</button>
+            <button type="button" class="btn sm ghost" data-act="prep-restudy-pick">↺ Gestisci elenco</button>
+          </div>
+        </div>` : ''}
       ${noLinkAll.length ? `
         <div class="eq-warn-banner" role="status">
           <div class="eq-warn-txt">
@@ -4849,23 +5074,24 @@ function viewExamPrep(key) {
             <span>${noSecAll.length && onlyGuessedCount ? `Più altre ${onlyGuessedCount} abbinate solo dal titolo. ` : ''}Le sezioni archiviate vengono rimosse in automatico; collega quelle nuove con un clic.</span>
           </div>
           <div class="eq-warn-acts">
-            <button type="button" class="btn sm ${onlyNoSec ? 'primary' : ''}" data-act="prep-nosec-tog">${onlyNoSec ? 'Mostra tutti gli argomenti' : `Vedi senza sezione (${noLinkAll.length})`}</button>
+            <button type="button" class="btn sm ${listFilter === 'nosec' ? 'primary' : ''}" data-act="prep-nosec-tog">${listFilter === 'nosec' ? 'Mostra tutti gli argomenti' : `Vedi senza sezione (${noLinkAll.length})`}</button>
             <button type="button" class="btn sm ghost" data-act="prep-rescan">🔗 Riscansiona sezioni</button>
           </div>
         </div>` : ''}
       ${plan ? planHtml(key, plan) : days === null ? '<p class="hint plan-none">Metti la data dell’esame: ti preparo il piano giorno per giorno.</p>' : ''}
-      ${plan ? `<h2 class="prep-h2">${onlyNoSec ? `Domande senza sezione collegata (${noLinkAll.length})` : 'Tutti gli argomenti, per priorità'}</h2>` : ''}
-      <p class="hint">La priorità mette insieme quanto esce un argomento (gli appelli dell’ultimo anno contano il doppio) e quanto sei indietro: sezione mai studiata, ripasso in ritardo, voti dell’interrogazione, domande segnate “non la sapevo”, flashcard mai fatte. Tocca <b>💬 Domande reali</b> per leggere le formulazioni esatte del database Telegram.</p>
+      ${plan ? `<h2 class="prep-h2">${listFilter === 'restudy' ? `Argomenti da ristudiare da capo (${restudyAll.length})` : listFilter === 'nosec' ? `Domande senza sezione collegata (${noLinkAll.length})` : listFilter === 'diffSugg' ? `Suggerimenti di difficoltà (${diffSuggAll.length})` : 'Tutti gli argomenti, per priorità'}</h2>` : ''}
+      <p class="hint">La priorità mette insieme quanto esce un argomento (gli appelli dell’ultimo anno contano il doppio) e quanto sei indietro. Tocca <b>↺ Ristudia</b> su qualsiasi argomento (qui o nel piano) per rimetterlo da capo come da studiare, oppure <b>💬 Domande reali</b> per leggere il database Telegram.</p>
       <ol class="prep-list">${shown.map(o => `
-        <li class="prep-row lv-${lvl(o)}">
+        <li class="prep-row lv-${lvl(o)}${o.restudy ? ' is-restudy' : ''}">
           <span class="prep-bar" title="Pronta al ${Math.round(o.r * 100)}%"><i style="height:${Math.max(6, Math.round(o.r * 100))}%"></i></span>
           <div class="prep-main">
-            <p class="prep-q"><span class="eq-n" title="Volte che è uscita">${eqFreq(o.x)}×</span> ${esc(o.x.q)}</p>
+            <p class="prep-q"><span class="eq-n" title="Volte che è uscita">${eqFreq(o.x)}×</span> ${esc(o.x.q)} ${prepDiffBadgeHtml(o.x, diffMap.get(o.x.id))}</p>
             <p class="prep-why">${eqCat(o.x) !== 'Senza categoria' ? `<span class="muted-inline">${esc(eqCat(o.x))}</span> ` : ''}${o.why.map(w => `<span class="chip ${w.bad ? 'bad' : 'good'}">${esc(w.t)}</span>`).join(' ')}</p>
             ${o.secs.length ? `<p class="prep-secs">${eqOpenBtn(o.secs, '📖 ')}${o.guessed ? ' <small class="muted-inline">(trovata dal titolo)</small>' : ''}</p>` : ''}
             ${prepRealQsHtml(o.x)}
           </div>
           <div class="prep-acts">
+            <button type="button" class="btn sm ${o.restudy ? 'restudy-on' : 'ghost'}" data-prep-restudy="${o.x.id}" aria-pressed="${!!o.restudy}" title="${o.restudy ? 'Segnato da ristudiare: tocca per toglierlo' : 'Segna come Da ristudiare da capo (torna in cima e riparte nel piano)'}">${o.restudy ? '↺ Da ristudiare' : '↺ Ristudia'}</button>
             <a class="btn sm" href="#/viva/examq/${o.x.id}" title="Il professore ti fa questa domanda">Interrogami</a>
             <button class="btn sm ${outlineOf(o.x) ? '' : 'ghost'}" type="button" data-prep-ol="${o.x.id}" title="La frase d’apertura e i punti nell’ordine in cui dirli">${outlineOf(o.x) ? 'Scaletta ✓' : 'Scaletta'}</button>
             <a class="btn sm ghost" href="#/scaletta/eq/${o.x.id}" title="Ripeti a voce seguendo solo la scaletta">▶ Ripeti</a>
@@ -4881,7 +5107,120 @@ function viewExamPrep(key) {
       render();
       pageScrollTo(0);
     });
+    const handleRestudyClick = async (id, { pinToday = false } = {}) => {
+      const x = examQs().find(r => r.id === id);
+      if (!x) return;
+      const turnOn = !isEqRestudy(x);
+      const res = await eqSetRestudy(key, [x], turnOn, { pinToday });
+      if (!res) return;
+      const y = pageScrollY();
+      render();
+      pageScrollTo(y);
+      toast(
+        turnOn
+          ? (pinToday ? `“${x.q.slice(0, 42)}” segnato da ristudiare su Oggi` : `“${x.q.slice(0, 42)}” segnato da ristudiare da capo`)
+          : `“${x.q.slice(0, 42)}” tolto da “Da ristudiare”`,
+        '',
+        { label: 'Annulla', fn: async () => { await res.undo(); const yy = pageScrollY(); render(); pageScrollTo(yy); } }
+      );
+    };
+    const handleDiffClick = async id => {
+      const x = examQs().find(r => r.id === id);
+      if (!x) return;
+      const curAuto = (diffMap.get(id) || { d: 2 }).d;
+      const prevDiff = x.diff || 0;
+      const prevDismiss = x.diffDismissSig || '';
+      let nextDiff = 0;
+      if (!prevDiff) nextDiff = curAuto === 3 ? 1 : curAuto + 1;
+      else if (prevDiff === 1) nextDiff = 2;
+      else if (prevDiff === 2) nextDiff = 3;
+      else nextDiff = 0;
+      if (nextDiff) x.diff = nextDiff; else delete x.diff;
+      delete x.diffDismissSig;
+      await saveLink(x);
+      const y = pageScrollY();
+      render();
+      pageScrollTo(y);
+      const msg = nextDiff === 3
+        ? '🔴 Difficoltà: difficile (più margine pre-esame e ripassi più fitti)'
+        : nextDiff ? `${EQ_DIFF_DOT[nextDiff]} Difficoltà: ${EQ_DIFF[nextDiff]}` : 'Difficoltà: automatica (densità + andamento)';
+      toast(msg, '', {
+        label: 'Annulla',
+        fn: async () => {
+          if (prevDiff) x.diff = prevDiff; else delete x.diff;
+          if (prevDismiss) x.diffDismissSig = prevDismiss; else delete x.diffDismissSig;
+          await saveLink(x); const yy = pageScrollY(); render(); pageScrollTo(yy);
+        }
+      });
+    };
+    const handleDiffAccept = async (id, toLevel) => {
+      const x = examQs().find(r => r.id === id);
+      if (!x) return;
+      const prevDiff = x.diff || 0;
+      const prevDismiss = x.diffDismissSig || '';
+      x.diff = Math.min(3, Math.max(1, +toLevel || 3));
+      delete x.diffDismissSig;
+      await saveLink(x);
+      const y = pageScrollY();
+      render();
+      pageScrollTo(y);
+      toast(`${EQ_DIFF_DOT[x.diff]} Aggiornato a ${EQ_DIFF[x.diff]}: piano e ripassi ricalcolati`, '', {
+        label: 'Annulla',
+        fn: async () => {
+          if (prevDiff) x.diff = prevDiff; else delete x.diff;
+          if (prevDismiss) x.diffDismissSig = prevDismiss; else delete x.diffDismissSig;
+          await saveLink(x); const yy = pageScrollY(); render(); pageScrollTo(yy);
+        }
+      });
+    };
+    const handleDiffDismiss = async (id, sig) => {
+      const x = examQs().find(r => r.id === id);
+      if (!x) return;
+      x.diffDismissSig = sig || '1';
+      await saveLink(x);
+      const y = pageScrollY();
+      render();
+      pageScrollTo(y);
+      toast(`Ok, resta ${EQ_DIFF[+x.diff || 1]} (ti avviserò solo se compaiono nuovi errori)`);
+    };
+    on('[data-act="prep-diff-triage"]', 'click', async () => {
+      const res = await prepDiffTriageSheet(key, list, diffMap);
+      if (!res) return;
+      const y = pageScrollY();
+      render();
+      pageScrollTo(y);
+      toast(`Difficoltà aggiornata su ${res.count} ${res.count === 1 ? 'argomento' : 'argomenti'}`, '', {
+        label: 'Annulla',
+        fn: async () => { await res.undo(); const yy = pageScrollY(); render(); pageScrollTo(yy); }
+      });
+    });
+    on('[data-act="prep-diffsugg-flt"]', 'click', () => {
+      listFilter = listFilter === 'diffSugg' ? 'all' : 'diffSugg';
+      showAll = listFilter !== 'all';
+      render();
+      if (listFilter === 'diffSugg') $('.prep-list')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
     on('[data-act="prep-pack"]', 'click', () => eqImportPack(key));
+    on('[data-act="prep-restudy-pick"]', 'click', async () => {
+      const res = await prepRestudySheet(key, list);
+      if (!res) return;
+      const y = pageScrollY();
+      render();
+      pageScrollTo(y);
+      const bits = [
+        res.added ? `${res.added} ${res.added === 1 ? 'argomento segnato' : 'argomenti segnati'} da ristudiare` : '',
+        res.removed ? `${res.removed} ${res.removed === 1 ? 'tolto' : 'tolti'}` : '',
+        res.secsReset ? `${res.secsReset} ${res.secsReset === 1 ? 'sezione rimessa' : 'sezioni rimesse'} in ripasso oggi` : ''
+      ].filter(Boolean).join(' · ');
+      toast(bits || 'Elenco aggiornato', '', {
+        label: 'Annulla',
+        fn: async () => {
+          if (res.resAdd) await res.resAdd.undo();
+          if (res.resRem) await res.resRem.undo();
+          const yy = pageScrollY(); render(); pageScrollTo(yy);
+        }
+      });
+    });
     if (tab === 'all') {
       $('.pa-sec')?.addEventListener('click', e => {
         const d = e.target.closest('[data-pa-day]');
@@ -4923,6 +5262,8 @@ function viewExamPrep(key) {
       $('#pdbQ')?.addEventListener('input', e => { prepDb.q = e.target.value; rerenderKeepFocus('pdbQ'); });
       [['#pdbCat', 'cat'], ['#pdbProf', 'prof'], ['#pdbYear', 'year'], ['#pdbSort', 'sort']].forEach(([sel, k]) => $(sel)?.addEventListener('change', e => { prepDb[k] = e.target.value; rerenderKeepFocus(); }));
       $('.pdb-sec')?.addEventListener('click', async e => {
+        const rs = e.target.closest('[data-prep-restudy]');
+        if (rs) { await handleRestudyClick(rs.dataset.prepRestudy); return; }
         const b = e.target.closest('[data-prep-edit]');
         if (!b) return;
         const x = examQs().find(r => r.id === b.dataset.prepEdit);
@@ -4930,11 +5271,17 @@ function viewExamPrep(key) {
       });
       return;
     }
-    on('[data-act="prep-nosec-tog"]', 'click', () => {
-      onlyNoSec = !onlyNoSec;
-      showAll = onlyNoSec;
+    on('[data-act="prep-restudy-flt"]', 'click', () => {
+      listFilter = listFilter === 'restudy' ? 'all' : 'restudy';
+      showAll = listFilter !== 'all';
       render();
-      if (onlyNoSec) $('.prep-list')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (listFilter === 'restudy') $('.prep-list')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    on('[data-act="prep-nosec-tog"]', 'click', () => {
+      listFilter = listFilter === 'nosec' ? 'all' : 'nosec';
+      showAll = listFilter !== 'all';
+      render();
+      if (listFilter === 'nosec') $('.prep-list')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
     on('[data-act="prep-rescan"]', 'click', async () => {
       if (await eqRescanSheet(noLinkAll.map(o => o.x))) route();
@@ -4962,17 +5309,55 @@ function viewExamPrep(key) {
         }
         const ol = e.target.closest('[data-prep-ol]');
         if (ol) { const x = examQs().find(r => r.id === ol.dataset.prepOl); if (x && await outlineSheet(x)) { const y = pageScrollY(); render(); pageScrollTo(y); } return; }
+        const rs = e.target.closest('[data-prep-restudy]');
+        if (rs) {
+          const canPinToday = !!(plan && plan.plan[0] && !plan.plan[0].sim && !plan.plan[0].eve && planSel.i === 0);
+          await handleRestudyClick(rs.dataset.prepRestudy, { pinToday: canPinToday });
+          return;
+        }
+        const daBtn = e.target.closest('[data-diff-accept]');
+        if (daBtn) { const [id, to] = daBtn.dataset.diffAccept.split(':'); await handleDiffAccept(id, +to); return; }
+        const ddBtn = e.target.closest('[data-diff-dismiss]');
+        if (ddBtn) { await handleDiffDismiss(ddBtn.dataset.diffDismiss, ddBtn.dataset.diffSig); return; }
+        const dfBtn = e.target.closest('[data-prep-diff]');
+        if (dfBtn) { await handleDiffClick(dfBtn.dataset.prepDiff); return; }
         const ed = e.target.closest('[data-prep-edit]');
         if (ed) { const x = examQs().find(r => r.id === ed.dataset.prepEdit); if (x && await eqSheet(x)) route(); return; }
-        const again = () => { const y = window.scrollY; render(); window.scrollTo(0, y); };
+        const again = () => { const y = pageScrollY(); render(); pageScrollTo(y); };
+        const advOne = e.target.closest('[data-plan-adv-one]');
+        if (advOne) {
+          const [tKind, qId] = advOne.dataset.planAdvOne.split(':');
+          await planAdvanceOne(key, qId, tKind);
+          planSel.key = key;
+          planSel.i = 0;
+          again();
+          return;
+        }
+        const advDay = e.target.closest('[data-plan-adv-day]');
+        if (advDay) {
+          const idx = +advDay.dataset.planAdvDay;
+          if (await planAdvanceDay(key, plan, idx)) {
+            planSel.key = key;
+            planSel.i = 0;
+            again();
+          }
+          return;
+        }
         const sw = e.target.closest('[data-plan-swap]');
         if (sw) { if (await planSwapFlow(key, list, sw.dataset.planSwap)) again(); return; }
         const ad = e.target.closest('[data-plan-add]');
         if (ad) { if (await planAddFlow(key, list, ad.dataset.planAdd)) again(); return; }
         const pa = e.target.closest('[data-plan-act]');
         if (pa) {
-          if (pa.dataset.planAct === 'pp') { if (await planPostponeFlow(key)) again(); }
+          if (pa.dataset.planAct === 'adv') {
+            if (await planAdvanceFlow(key, plan)) { planSel.key = key; planSel.i = 0; again(); }
+          }
+          else if (pa.dataset.planAct === 'adv-undo') { await planAdvanceUndo(key); again(); }
+          else if (pa.dataset.planAct === 'pp') { if (await planPostponeFlow(key)) again(); }
           else if (pa.dataset.planAct === 'pp-undo') { await planPostponeUndo(key); again(); }
+          else if (pa.dataset.planAct === 'pre') {
+            if (await planPreDaysFlow(key, plan)) again();
+          }
           else if (pa.dataset.planAct === 'tog') {
             const on2 = eqPrepOf(key)?.plan?.together === false;
             await planSave(key, p2 => { if (on2) delete p2.together; else p2.together = false; });
@@ -4990,11 +5375,19 @@ function viewExamPrep(key) {
       pl.addEventListener('change', e => {
         const c = e.target.closest('[data-plan-chk]');
         if (!c) return;
-        const y = window.scrollY;
-        planToggle(key, c.dataset.planChk, () => { render(); window.scrollTo(0, y); });
+        const y = pageScrollY();
+        planToggle(key, c.dataset.planChk, () => { render(); pageScrollTo(y); });
       });
     }
     $('.prep-list')?.addEventListener('click', async e => {
+      const daBtn = e.target.closest('[data-diff-accept]');
+      if (daBtn) { const [id, to] = daBtn.dataset.diffAccept.split(':'); await handleDiffAccept(id, +to); return; }
+      const ddBtn = e.target.closest('[data-diff-dismiss]');
+      if (ddBtn) { await handleDiffDismiss(ddBtn.dataset.diffDismiss, ddBtn.dataset.diffSig); return; }
+      const dfBtn = e.target.closest('[data-prep-diff]');
+      if (dfBtn) { await handleDiffClick(dfBtn.dataset.prepDiff); return; }
+      const rs = e.target.closest('[data-prep-restudy]');
+      if (rs) { await handleRestudyClick(rs.dataset.prepRestudy); return; }
       const ol = e.target.closest('[data-prep-ol]');
       if (ol) { const x = examQs().find(r => r.id === ol.dataset.prepOl); if (x && await outlineSheet(x)) render(); return; }
       const b = e.target.closest('[data-prep-edit]');
@@ -5027,6 +5420,31 @@ function eqPrepBanner(nbId) {
    un giorno, i ripassi arretrati tornano a oggi.
    ===================================================================== */
 const PLAN_STEPS = [1, 3, 7, 14];
+// v5.34: intervalli tarati sulla difficoltà (i più difficili hanno ripassi più fitti e margine anticipato)
+const PLAN_STEPS_BY_DIFF = {
+  1: [2, 6, 14],
+  2: [1, 3, 7, 14],
+  3: [1, 2, 4, 7, 11]
+};
+function planDefaultPreDays(days) {
+  if (days >= 21) return 5;
+  if (days >= 14) return 4;
+  if (days >= 9) return 3;
+  if (days >= 5) return 2;
+  if (days >= 3) return 1;
+  return 0;
+}
+function planPreDaysOf(prep, days) {
+  const custom = prep && prep.plan && Number.isInteger(+prep.plan.preDays) ? +prep.plan.preDays : null;
+  const raw = custom !== null && custom >= 0 ? custom : planDefaultPreDays(days);
+  return Math.max(0, Math.min(Math.max(0, days - 1), raw));
+}
+const planAdvOf = prep => {
+  const adv = prep && prep.plan && prep.plan.adv;
+  return adv && adv.date === todayStr()
+    ? { rev: Array.isArray(adv.rev) ? adv.rev : [], nw: Array.isArray(adv.nw) ? adv.nw : [] }
+    : { rev: [], nw: [] };
+};
 const planLogOf = prep => (prep && prep.plan && prep.plan.log) || {};
 const planSel = { key: '', i: 0 };
 /* v4.71: difficoltà, argomenti simili, scelte tue e Rimanda
@@ -5043,21 +5461,336 @@ const EQ_DIFF_W = { 1: 0.65, 2: 1, 3: 1.6 };
 const planPinsOf = prep => (prep && prep.plan && prep.plan.pins) || {};
 const planAwayOf = prep => (prep && prep.plan && prep.plan.away) || {};
 const planPpOf = prep => { const pp = prep && prep.plan && prep.plan.pp; return pp && pp.date === todayStr() ? pp : null; };
+const EQ_DIFF_DOT = { 1: '🟢', 2: '🟡', 3: '🔴' };
 const eqSizeOf = o => o.secs.reduce((a, s) => a + String(s.md || '').replace(/[#*_=>`|[\]()!-]+/g, ' ').split(/\s+/).filter(Boolean).length, 0);
-// la difficoltà di ogni argomento della lista: la tua, o stimata confrontando la lunghezza delle sezioni
+
+// v5.35: valutazione ibrida della difficoltà (1: densità di nozioni + 2: andamento reale FSRS/Cloze/errori/orale)
+// Se hai impostato tu la difficoltà (Triage 4), resta la tua; l’algoritmo propone un rialzo SOLO verso l’alto
+// quando rileva pattern chiari di errori o tentennamenti (e ricorda “Ignora” finché non arrivano nuovi segnali).
+function eqFluencyIndex() {
+  const rec = state.links.find(l => l.id === '_fluency');
+  const arr = (rec && Array.isArray(rec.list)) ? rec.list : [];
+  const byKey = new Map();
+  const byTitle = new Map();
+  for (const e of arr) {
+    if (!e || typeof e.score !== 'number') continue;
+    if (e.key) {
+      if (!byKey.has(e.key)) byKey.set(e.key, []);
+      byKey.get(e.key).push(e);
+    }
+    const nt = foldAccents(String(e.title || '')).replace(/[^a-z0-9]+/g, ' ').trim();
+    if (nt.length >= 4) {
+      if (!byTitle.has(nt)) byTitle.set(nt, []);
+      byTitle.get(nt).push(e);
+    }
+  }
+  return { byKey, byTitle };
+}
+
+function eqAnalyzeDiff(o, fluIdx = null) {
+  const x = o.x || {};
+  const secs = Array.isArray(o.secs) ? o.secs : [];
+  let words = 0, clozes = 0, kws = 0, tables = 0, imgs = 0, cardsN = 0;
+  let maxSecD = 0, secFails = 0, weakN = 0, lastViva = null, cardLapses = 0, maxCardD = 0;
+  const fluHits = [];
+  const fluSeen = new Set();
+  const addFlu = list => {
+    (list || []).forEach(e => {
+      const k = e.at || `${e.d}|${e.score}`;
+      if (!fluSeen.has(k)) { fluSeen.add(k); fluHits.push(e); }
+    });
+  };
+  if (fluIdx) {
+    addFlu(fluIdx.byKey.get(`eq:${x.id}`));
+    const nq = foldAccents(String(x.q || '')).replace(/[^a-z0-9]+/g, ' ').trim();
+    if (nq.length >= 4) addFlu(fluIdx.byTitle.get(nq));
+  }
+
+  for (const s of secs) {
+    const md = String(s.md || '');
+    words += md.replace(/[#*_=>`|[\]()!-]+/g, ' ').split(/\s+/).filter(Boolean).length;
+    clozes += typeof clozeOf === 'function' ? clozeOf(s) : 0;
+    if (typeof keywordsOf === 'function') kws += keywordsOf(md).length;
+    tables += (md.match(/\n\s*\|[\s:|-]+\|/g) || []).length;
+    if (typeof imageRefs === 'function') imgs += imageRefs(md).length;
+    const cs = typeof cardsOfSection === 'function' ? cardsOfSection(s.id) : [];
+    cardsN += cs.length;
+    for (const c of cs) {
+      if ((c.srs?.lapses || 0) >= 2) cardLapses++;
+      const cd = +c.srs?.fsrs?.d || 0;
+      if (cd > maxCardD) maxCardD = cd;
+    }
+    const sd = +s.srs?.fsrs?.d || 0;
+    if (sd > maxSecD) maxSecD = sd;
+    secFails += (s.srs?.history || []).slice(-5).filter(h => h && h.q < 3).length;
+    if (typeof czWeakOf === 'function') weakN += czWeakOf(s).length;
+    const vh = s.vivaHist || [];
+    if (vh.length) {
+      const v = +vh[vh.length - 1].v;
+      if (Number.isFinite(v)) lastViva = lastViva === null ? v : Math.min(lastViva, v);
+    }
+    if (fluIdx) {
+      addFlu(fluIdx.byKey.get(`sec:${s.id}`));
+      const nt = foldAccents(String(s.title || '')).replace(/[^a-z0-9]+/g, ' ').trim();
+      if (nt.length >= 4) addFlu(fluIdx.byTitle.get(nt));
+    }
+  }
+  const varsN = typeof eqVariants === 'function' ? eqVariants(x).length : 0;
+  const notions = clozes + kws * 0.7 + tables * 5 + imgs * 2 + cardsN * 0.6 + Math.max(0, varsN - 1) * 1.2;
+  const wordPts = words <= 220 ? 0.8 : words <= 550 ? 2.0 : words <= 1050 ? 3.2 : 4.2;
+  const notionPts = Math.min(5.8, notions * 0.22);
+  const densScore = wordPts + notionPts;
+  let densD = 2;
+  if (!secs.length) {
+    densD = varsN >= 4 ? 3 : 2;
+  } else if (densScore >= 6.8 || clozes >= 20 || (tables >= 2 && words >= 450) || words >= 1300) {
+    densD = 3;
+  } else if (densScore <= 3.0 && words <= 320 && clozes <= 5 && tables === 0 && varsN <= 2) {
+    densD = 1;
+  }
+  const densBits = [];
+  if (clozes >= 6) densBits.push(`${clozes} cloze`);
+  if (kws >= 5) densBits.push(`${kws} 🔑`);
+  if (tables) densBits.push(`${tables} ${tables === 1 ? 'tabella' : 'tabelle'}`);
+  if (cardsN >= 4) densBits.push(`${cardsN} flashcard`);
+  if (words) densBits.push(`${words} parole`);
+  if (varsN >= 3) densBits.push(`${varsN} formulazioni`);
+
+  let warnPts = 0;
+  let goodPts = 0;
+  const warnBits = [];
+  const goodBits = [];
+
+  if (isEqRestudy(x)) {
+    warnPts += 3;
+    warnBits.push('da ristudiare');
+  }
+  const ok = x.stats?.ok || 0, ko = x.stats?.ko || 0;
+  if (ko >= 2 && ko > ok) {
+    warnPts += ko >= 3 ? 3 : 2;
+    warnBits.push(`errori ✓${ok} ✗${ko}`);
+  } else if (ko === 0 && ok >= 3) {
+    goodPts += 2;
+    goodBits.push(`sempre ok (✓${ok})`);
+  }
+  if (maxSecD >= 7.2) {
+    warnPts += 2;
+    warnBits.push(`FSRS D=${maxSecD.toFixed(1)}`);
+  } else if (maxSecD >= 6.4) {
+    warnPts += 1;
+    warnBits.push(`FSRS D=${maxSecD.toFixed(1)}`);
+  } else if (maxSecD > 0 && maxSecD <= 4.2 && secFails === 0) {
+    goodPts += 1.5;
+  }
+  if (secFails >= 2) {
+    warnPts += 2;
+    warnBits.push(`${secFails} ripassi mancati`);
+  }
+  if (cardLapses >= 2 || maxCardD >= 7.5) {
+    warnPts += 2;
+    warnBits.push(cardLapses >= 2 ? `${cardLapses} flashcard ostiche` : `flashcard D=${maxCardD.toFixed(1)}`);
+  }
+  if (weakN >= 2) {
+    warnPts += 2;
+    warnBits.push(`${weakN} punti rossi/arancio`);
+  } else if (weakN === 1) {
+    warnPts += 1;
+    warnBits.push('1 punto rosso/arancio');
+  }
+  if (lastViva !== null) {
+    if (lastViva < 18) { warnPts += 3; warnBits.push(`Interrogami ${lastViva}/30`); }
+    else if (lastViva < 22) { warnPts += 2; warnBits.push(`Interrogami ${lastViva}/30`); }
+    else if (lastViva >= 27) { goodPts += 1.5; goodBits.push(`Interrogami ${lastViva}/30`); }
+  }
+  let fluBad = 0;
+  if (fluHits.length) {
+    fluHits.sort((a, b) => (b.at || 0) - (a.at || 0));
+    const recentFlu = fluHits.slice(0, 2);
+    const worst = recentFlu.reduce((w, e) => (!w || e.score < w.score ? e : w), null);
+    fluBad = recentFlu.filter(e => e.score < 55 || (e.pauses || 0) >= 3 || (e.start || 0) >= 8).length;
+    if (fluBad > 0 && worst) {
+      warnPts += (worst.score < 48 || (worst.pauses || 0) >= 4 || fluBad >= 2) ? 2 : 1.5;
+      warnBits.push(`esitazioni orale (${worst.score}/100)`);
+    } else if (worst && worst.score >= 80 && !(worst.pauses > 0)) {
+      goodPts += 1;
+    }
+  }
+
+  let autoD = densD;
+  if (warnPts >= 3 || (densD === 2 && warnPts >= 2.5)) autoD = 3;
+  else if (warnPts >= 2) autoD = Math.max(densD, 2);
+  else if (warnPts === 0 && goodPts >= 2.5) autoD = Math.max(1, densD - 1);
+
+  const whyParts = [...warnBits.slice(0, 2), ...goodBits.slice(0, 1), ...densBits.slice(0, 2)];
+  const why = whyParts.slice(0, 3).join(' · ') || 'stima base';
+
+  const own = +x.diff;
+  const isManual = own >= 1 && own <= 3;
+  const d = isManual ? own : autoD;
+
+  // Suggerimento prudente: SOLO verso l'alto (mai da rosso verso giallo/verde) e SOLO su segnali reali di fatica
+  let suggest = null;
+  if (isManual && own < 3) {
+    const perfTarget = warnPts >= 3 ? 3 : warnPts >= 2 ? 2 : 0;
+    if (perfTarget > own) {
+      const sig = `rs:${isEqRestudy(x) ? 1 : 0}|ko:${ko}|fd:${Math.floor(maxSecD * 2)}|sf:${secFails}|cl:${cardLapses}|wk:${weakN}|vv:${lastViva ?? ''}|fl:${fluBad}`;
+      if (x.diffDismissSig !== sig) {
+        suggest = { to: perfTarget, why: warnBits.slice(0, 3).join(' · '), sig };
+      }
+    }
+  }
+
+  return { d, auto: !isManual, autoD, why, suggest, warnPts };
+}
+
 function eqDiffMap(list) {
-  const sizes = list.filter(o => o.secs.length).map(eqSizeOf).sort((a, b) => a - b);
-  const q = f => sizes.length ? sizes[Math.min(sizes.length - 1, Math.floor(f * sizes.length))] : 0;
-  const lo = q(0.33), hi = q(0.78);
+  const fluIdx = eqFluencyIndex();
   const m = new Map();
-  list.forEach(o => {
-    const own = +o.x.diff;
-    if (own >= 1 && own <= 3) { m.set(o.x.id, { d: own, auto: false }); return; }
-    if (!o.secs.length || sizes.length < 4) { m.set(o.x.id, { d: 2, auto: true }); return; }
-    const sz = eqSizeOf(o);
-    m.set(o.x.id, { d: sz <= lo ? 1 : sz >= hi ? 3 : 2, auto: true });
-  });
+  list.forEach(o => m.set(o.x.id, eqAnalyzeDiff(o, fluIdx)));
   return m;
+}
+
+function prepDiffBadgeHtml(x, df, { showSuggest = true } = {}) {
+  const d = (df && df.d) || 2;
+  const auto = !df || df.auto;
+  const why = df && df.why ? ` (${df.why})` : '';
+  const tip = auto
+    ? `Difficoltà automatica${why}: tocca per cambiarla`
+    : `Difficoltà scelta da te${why}: tocca per cambiarla o tornare ad automatica`;
+  const sugg = showSuggest && df && df.suggest;
+  return `<span class="diff-wrap"><button type="button" class="plan-diff plan-diff-btn d${d}${auto ? ' is-auto' : ''}" data-prep-diff="${x.id}" title="${esc(tip)}">${EQ_DIFF_DOT[d]} ${EQ_DIFF[d]}${auto ? '' : ' ✓'}</button>${sugg ? `<span class="diff-sugg" title="Segnali rilevati: ${esc(sugg.why)}"><button type="button" class="diff-sugg-ok" data-diff-accept="${x.id}:${sugg.to}" title="Alza a ${EQ_DIFF[sugg.to]} (${esc(sugg.why)})">↑ ${EQ_DIFF[sugg.to]}?</button><button type="button" class="diff-sugg-no" data-diff-dismiss="${x.id}" data-diff-sig="${esc(sugg.sig)}" title="Ignora e mantieni ${EQ_DIFF[d]} (ricomparirà solo con nuovi errori)" aria-label="Ignora suggerimento">×</button></span>` : ''}</span>`;
+}
+
+// v5.35: Triage rapido difficoltà (Proposta 4) — imposta 🟢/🟡/🔴/Auto in 30 secondi (anche per intera categoria)
+function prepDiffTriageSheet(key, list, diffMap) {
+  return new Promise(resolve => {
+    const cats = [...new Set(list.map(o => eqCat(o.x)))].sort((a, b) => a.localeCompare(b, 'it'));
+    const draft = new Map(list.map(o => [o.x.id, (+o.x.diff >= 1 && +o.x.diff <= 3) ? +o.x.diff : 0]));
+    const orig = new Map(draft);
+    const suggCount = list.filter(o => diffMap.get(o.x.id)?.suggest).length;
+    let catFilter = '';
+    let onlySugg = false;
+
+    const sh = openSheet(`
+      <h2>⚖ Difficoltà degli argomenti</h2>
+      <p class="sheet-sub">Seleziona tu il peso (<b>🟢 facile</b>, <b>🟡 media</b>, <b>🔴 difficile</b>) oppure lascia <b>Auto</b> (densità + andamento reale). I <b>difficili</b> ricevono più margine prima dell’esame e ripassi più fitti.</p>
+      <div class="eq-filters" style="margin:6px 0 8px">
+        <input type="search" class="input" id="dtQ" placeholder="Cerca argomento…" aria-label="Cerca argomento">
+        ${cats.length > 1 ? `<select class="input" id="dtCat" aria-label="Filtra per categoria"><option value="">Tutte le categorie</option>${cats.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select>` : ''}
+      </div>
+      <div class="inline dt-bulk">
+        <span class="muted-inline">Visibili →</span>
+        <button type="button" class="btn sm ghost" data-dt-bulk="1">🟢 Facile</button>
+        <button type="button" class="btn sm ghost" data-dt-bulk="2">🟡 Media</button>
+        <button type="button" class="btn sm ghost" data-dt-bulk="3">🔴 Difficile</button>
+        <button type="button" class="btn sm ghost" data-dt-bulk="0">Auto</button>
+        ${suggCount ? `<button type="button" class="btn sm ghost" data-dt-sugg aria-pressed="false" style="margin-left:auto">💡 Suggeriti (${suggCount})</button>` : ''}
+      </div>
+      <ul class="list dt-list" id="dtList"></ul>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" data-dt="no">Annulla</button>
+        <button type="button" class="btn primary" data-dt="ok">Salva</button>
+      </div>`, { label: 'Difficoltà degli argomenti', onClose: v => resolve(v || null) });
+
+    const listEl = $('#dtList', sh.el);
+    const visibleItems = () => {
+      const q = ($('#dtQ', sh.el)?.value || '').trim();
+      return list.filter(o => {
+        if (catFilter && eqCat(o.x) !== catFilter) return false;
+        if (onlySugg && !diffMap.get(o.x.id)?.suggest) return false;
+        return !q || matchTokens(`${o.x.q} ${eqCat(o.x)} ${o.secs.map(s => s.title).join(' ')}`, q);
+      });
+    };
+    const draw = () => {
+      const rows = visibleItems();
+      listEl.innerHTML = rows.map(o => {
+        const cur = draft.get(o.x.id) || 0;
+        const df = diffMap.get(o.x.id) || { d: 2, autoD: 2, why: '' };
+        const sugg = df.suggest;
+        return `<li class="dt-row" data-dtid="${o.x.id}">
+          <div class="dt-main">
+            <span class="dt-t"><span class="eq-n">${eqFreq(o.x)}×</span> ${esc(o.x.q)}</span>
+            <span class="dt-sub">${esc([eqCat(o.x) !== 'Senza categoria' ? eqCat(o.x) : '', `auto: ${EQ_DIFF[df.autoD]}`, df.why].filter(Boolean).join(' · '))}</span>
+            ${sugg ? `<span class="dt-sugg-line">💡 Suggerito <b>${EQ_DIFF_DOT[sugg.to]} ${EQ_DIFF[sugg.to]}</b> (${esc(sugg.why)})</span>` : ''}
+          </div>
+          <div class="dt-pills" role="group" aria-label="Difficoltà">
+            <button type="button" class="dt-p d1${cur === 1 ? ' on' : ''}" data-dtv="1" aria-pressed="${cur === 1}" title="Facile">🟢</button>
+            <button type="button" class="dt-p d2${cur === 2 ? ' on' : ''}" data-dtv="2" aria-pressed="${cur === 2}" title="Media">🟡</button>
+            <button type="button" class="dt-p d3${cur === 3 ? ' on' : ''}" data-dtv="3" aria-pressed="${cur === 3}" title="Difficile">🔴</button>
+            <button type="button" class="dt-p d0${cur === 0 ? ' on' : ''}" data-dtv="0" aria-pressed="${cur === 0}" title="Automatica (${EQ_DIFF[df.autoD]})">Auto</button>
+          </div>
+        </li>`;
+      }).join('') || '<li class="hint">Nessun argomento trovato.</li>';
+    };
+    draw();
+    $('#dtQ', sh.el)?.addEventListener('input', draw);
+    $('#dtCat', sh.el)?.addEventListener('change', e => { catFilter = e.target.value; draw(); });
+    sh.el.addEventListener('click', async e => {
+      const sg = e.target.closest('[data-dt-sugg]');
+      if (sg) {
+        onlySugg = !onlySugg;
+        sg.classList.toggle('on', onlySugg);
+        sg.setAttribute('aria-pressed', String(onlySugg));
+        draw();
+        return;
+      }
+      const bk = e.target.closest('[data-dt-bulk]');
+      if (bk) {
+        const v = +bk.dataset.dtBulk;
+        visibleItems().forEach(o => draft.set(o.x.id, v));
+        draw();
+        return;
+      }
+      const pv = e.target.closest('[data-dtv]');
+      if (pv) {
+        const row = pv.closest('[data-dtid]');
+        if (!row) return;
+        const id = row.dataset.dtid;
+        draft.set(id, +pv.dataset.dtv);
+        const cur = draft.get(id);
+        $$('[data-dtv]', row).forEach(b => {
+          const on = +b.dataset.dtv === cur;
+          b.classList.toggle('on', on);
+          b.setAttribute('aria-pressed', String(on));
+        });
+        return;
+      }
+      const b = e.target.closest('[data-dt]');
+      if (!b) return;
+      if (b.dataset.dt === 'no') { sh.close(null); return; }
+      const changed = [];
+      const snap = [];
+      const now = Date.now();
+      for (const o of list) {
+        const nextV = draft.get(o.x.id) || 0;
+        const prevV = orig.get(o.x.id) || 0;
+        if (nextV === prevV) continue;
+        snap.push({ x: o.x, prevDiff: o.x.diff || 0, prevDismiss: o.x.diffDismissSig || '' });
+        if (nextV) o.x.diff = nextV; else delete o.x.diff;
+        delete o.x.diffDismissSig;
+        o.x.updated = now;
+        changed.push(o.x);
+      }
+      if (!changed.length) { sh.close(null); return; }
+      await DB.bulkPut('links', changed);
+      scheduleSync();
+      sh.close({
+        count: changed.length,
+        undo: async () => {
+          const uNow = Date.now();
+          const uRecs = [];
+          for (const it of snap) {
+            if (it.prevDiff) it.x.diff = it.prevDiff; else delete it.x.diff;
+            if (it.prevDismiss) it.x.diffDismissSig = it.prevDismiss; else delete it.x.diffDismissSig;
+            it.x.updated = uNow;
+            uRecs.push(it.x);
+          }
+          await DB.bulkPut('links', uRecs);
+          scheduleSync();
+        }
+      });
+    });
+  });
 }
 const EQ_SIM_STOP = new Set(['il', 'lo', 'la', 'le', 'gli', 'un', 'una', 'del', 'dei', 'di', 'da', 'in', 'su', 'per', 'con', 'tra', 'fra', 'ed', 'e', 'o']);
 const eqSimWords = t => foldAccents(String(t || '')).replace(/[^a-z0-9]+/g, ' ').split(' ').filter(w => w.length >= 3 && !EQ_STOP.has(w) && !EQ_SIM_STOP.has(w));
@@ -5119,43 +5852,70 @@ function eqStudyPlan(list, prep) {
   const today = todayStr();
   const days = dayDiff(today, date);
   if (days <= 0) return null;
-  const eve = days >= 3;
   // v5.18: il lavoro degli esami che vengono prima (o lo stesso giorno), giorno per giorno
   const ext = planExt(prep, days);
-  let simN = days >= 10 ? 2 : days >= 5 ? 1 : 0;
-  // v5.19: la tua simulazione non nello stesso giorno della simulazione o dell’esame di un altro: se serve, un giorno prima
+  // v5.34: finestra di ripasso generale pre-esame (zero nuovi, configurabile con Pre-esame: Xg)
+  const preDaysCustom = prep && prep.plan && Number.isInteger(+prep.plan.preDays) ? +prep.plan.preDays : null;
+  let preDays = planPreDaysOf(prep, days);
+  const eve = days >= 3 && preDays >= 1;
   const extBusy = i => !!ext && (ext.sim.has(i) || ext.block.has(i));
-  const simDays = n => { const out = []; for (let i = days - n; i < days; i++) if (!(eve && i === days - 1)) out.push(i); return out; };
-  if (ext && simN && simDays(simN).length) while (simDays(simN).every(extBusy) && days - simN > 3) simN++;
-  const studyN = days - simN;
+  const preRange = n => { const out = []; for (let i = days - n; i < days; i++) if (!(eve && i === days - 1)) out.push(i); return out; };
+  if (ext && preDays && preRange(preDays).length && preDaysCustom === null) {
+    while (preRange(preDays).every(extBusy) && days - preDays > 3) preDays++;
+  }
+  const studyN = Math.max(1, days - preDays);
   const log = planLogOf(prep);
   const pins = planPinsOf(prep), away = planAwayOf(prep), pp = planPpOf(prep);
+  const adv = planAdvOf(prep);
+  const advRevSet = new Set(adv.rev);
+  const advNwSet = new Set(adv.nw);
   const diff = eqDiffMap(list);
-  const wOf = o => EQ_DIFF_W[(diff.get(o.x.id) || { d: 2 }).d];
-  const plan = Array.from({ length: days }, (_, i) => ({ i, date: addDays(today, i), sim: i >= studyN, eve: eve && i === days - 1, items: [] }));
+  const dOf = o => (diff.get(o.x.id) || { d: 2 }).d;
+  const wOf = o => EQ_DIFF_W[dOf(o)];
+  const stepsOf = o => PLAN_STEPS_BY_DIFF[dOf(o)] || PLAN_STEPS;
+  const plan = Array.from({ length: days }, (_, i) => ({
+    i, date: addDays(today, i),
+    pre: i >= studyN && !(eve && i === days - 1),
+    sim: false,
+    eve: eve && i === days - 1,
+    items: []
+  }));
+  // Sceglie i giorni con simulazione orale all'interno della finestra pre-esame (1 o 2 giorni non occupati da altri esami)
+  const preList = plan.filter(p => p.pre);
+  const wantSim = preList.length >= 3 ? 2 : preList.length >= 1 ? 1 : 0;
+  const freePre = preList.filter(p => !extBusy(p.i));
+  const simPicks = [];
+  if (wantSim === 1 && freePre.length) simPicks.push(freePre[freePre.length - 1]);
+  else if (wantSim >= 2 && freePre.length) {
+    simPicks.push(freePre[0]);
+    if (freePre.length > 1) simPicks.push(freePre[freePre.length - 1]);
+  }
+  simPicks.forEach(p => { p.sim = true; });
+  const simN = simPicks.length;
   const extW = ext ? ext.load : new Array(days).fill(0);
   const extBlock = ext ? ext.block : new Set();
   const push = (i, it) => {
-    // il giorno di un altro esame: i ripassi passano al giorno dopo (non quelli fatti o messi da te)
-    if (extBlock.has(i) && !it.done && !it.pinned && it.type !== 'ol') { while (i < days - 1 && extBlock.has(i)) i++; }
+    // il giorno di un altro esame: i ripassi passano al giorno dopo (non quelli fatti, messi da te o anticipati)
+    if (extBlock.has(i) && !it.done && !it.pinned && !it.advanced && it.type !== 'ol') { while (i < days - 1 && extBlock.has(i)) i++; }
     // Rimanda: i ripassi di oggi vanno a domani, oppure tutti i ripassi slittano di un giorno
-    if (pp && pp.what === 'all' && it.type === 'rev' && !it.done) {
+    if (pp && pp.what === 'all' && it.type === 'rev' && !it.done && !it.advanced) {
       if (pp.how === 'shift') i = Math.min(days - 1, i + 1);
       else if (i === 0) i = Math.min(days - 1, 1);
     }
     if (i < 0 || i >= days) return;
-    if (plan[i].eve && !it.done && it.type !== 'ol') return;
+    if (plan[i].eve && !it.done && !it.advanced && it.type !== 'ol') return;
     if (plan[i].items.some(o => o.o && it.o && o.o.x.id === it.o.x.id)) return;
     plan[i].items.push(it);
   };
-  // i ripassi dopo l’ultimo studio: n = volte che l’hai già studiato, at = quando
+  // i ripassi dopo l’ultimo studio: intervalli tarati sulla difficoltà (i difficili hanno ripassi più fitti)
   const chain = (o, n, at) => {
-    let i = at + PLAN_STEPS[Math.min(Math.max(n, 1) - 1, PLAN_STEPS.length - 1)];
+    const steps = stepsOf(o);
+    let i = at + steps[Math.min(Math.max(n, 1) - 1, steps.length - 1)];
     if (i < 0) i = 0;
     while (i < days) {
       push(i, { o, type: 'rev' });
       n++;
-      i += PLAN_STEPS[Math.min(n - 1, PLAN_STEPS.length - 1)];
+      i += steps[Math.min(n - 1, steps.length - 1)];
     }
   };
   const fresh = [], ready = [];
@@ -5167,34 +5927,48 @@ function eqStudyPlan(list, prep) {
     const hist = [...new Set((log[o.x.id] || []).filter(d => d <= today))].sort();
     const past = hist.filter(d => d < today);
     if (hist.includes(today)) {
-      if (!past.length) { newToday++; newW[0] += wOf(o); newOn[0].push(o); if ((diff.get(o.x.id) || {}).d === 3) hardOn[0]++; }
-      push(0, { o, type: past.length ? 'rev' : 'new', done: true });
+      if (!past.length) { newToday++; newW[0] += wOf(o); newOn[0].push(o); if (dOf(o) === 3) hardOn[0]++; }
+      push(0, { o, type: past.length ? 'rev' : 'new', done: true, restudy: !!o.restudy });
       chain(o, hist.length, 0);
-    } else if (past.length) chain(o, past.length, dayDiff(today, past[past.length - 1]));
-    else if (o.r >= 0.7 && !pins[o.x.id]) ready.push(o);
-    else fresh.push(o);
+    } else if (o.restudy) {
+      fresh.push(o);
+    } else if (past.length) {
+      if (advRevSet.has(o.x.id)) {
+        push(0, { o, type: 'rev', advanced: true });
+        chain(o, past.length + 1, 0);
+      } else {
+        chain(o, past.length, dayDiff(today, past[past.length - 1]));
+      }
+    } else if (o.r >= 0.7 && !pins[o.x.id] && !advNwSet.has(o.x.id)) {
+      if (advRevSet.has(o.x.id)) {
+        push(0, { o, type: 'rev', advanced: true });
+      } else {
+        ready.push(o);
+      }
+    } else {
+      fresh.push(o);
+    }
   });
-  // --- gli argomenti nuovi: prima quelli che hai messo tu, poi gli altri pareggiando carico e somiglianze
+  // --- gli argomenti nuovi: prima quelli anticipati/messi da te, poi gli altri pareggiando carico, somiglianze e margine per i difficili
   const noNewToday = pp && pp.how === 'day';
   const firstDay = noNewToday && studyN > 1 ? 1 : 0;
-  // v4.72: giorni di margine. Ogni 5 giorni uno senza argomenti nuovi (contati dalla data dell’esame,
-  // così restano fermi): se salti un giorno, il piano consuma un margine invece di caricare tutti gli altri
+  // v4.72: giorni di margine intermedi (uno ogni 5 giorni senza argomenti nuovi)
   const bufOn = !(prep.plan && prep.plan.buffer === false);
   let bufDays = [];
   if (bufOn && studyN >= 8) bufDays = plan.filter(p => p.i < studyN - 1 && p.i >= firstDay && (days - p.i) >= 6 && (days - p.i - 6) % 5 === 0).map(p => p.i);
   const bufAll = bufDays.length;
   const okDay = (o, d) => d >= firstDay && d < studyN && !bufSet.has(d) && !extBlock.has(d) && !(away[o.x.id] || []).includes(plan[d].date);
   const dayOf = new Map();
-  const place = (o, d) => { dayOf.set(o.x.id, d); newW[d] += wOf(o); newOn[d].push(o); if ((diff.get(o.x.id) || {}).d === 3) hardOn[d]++; };
-  const pinned = fresh.filter(o => pins[o.x.id]);
-  const free = fresh.filter(o => !pins[o.x.id]);
+  const place = (o, d) => { dayOf.set(o.x.id, d); newW[d] += wOf(o); newOn[d].push(o); if (dOf(o) === 3) hardOn[d]++; };
+  const advFresh = fresh.filter(o => advNwSet.has(o.x.id));
+  const pinned = fresh.filter(o => !advNwSet.has(o.x.id) && pins[o.x.id]);
+  const free = fresh.filter(o => !advNwSet.has(o.x.id) && !pins[o.x.id]);
+  advFresh.forEach(o => place(o, 0));
   pinned.forEach(o => place(o, Math.max(firstDay, Math.min(studyN - 1, dayDiff(today, pins[o.x.id])))));
-  const totalW = fresh.reduce((a, o) => a + wOf(o), 0) + newW.reduce((a, v) => a + v, 0) - pinned.reduce((a, o) => a + wOf(o), 0);
+  const fixedW = [...advFresh, ...pinned].reduce((a, o) => a + wOf(o), 0);
+  const totalW = fresh.reduce((a, o) => a + wOf(o), 0) + newW.reduce((a, v) => a + v, 0) - fixedW;
   const rawCap = nBuf => totalW / Math.max(1, studyN - firstDay - nBuf);
   const capBase = rawCap(bufDays.length);
-  // se sei rimasta indietro rispetto al ritmo di partenza, i margini più vicini diventano giorni di studio:
-  // uno per ogni giorno di studio che manca per tornare a quel ritmo
-  // il ritmo vale per questa data e per questo elenco di domande: se ne aggiungi, si riparte da capo
   const rate = prep.plan && prep.plan.rateFor === date && prep.plan.rateN === list.length ? +prep.plan.rate || 0 : 0;
   if (rate > 0) {
     const need = Math.round(totalW / rate - (studyN - firstDay - bufDays.length));
@@ -5203,40 +5977,47 @@ function eqStudyPlan(list, prep) {
   const bufSet = new Set(bufDays);
   const studyAvail = Math.max(1, studyN - firstDay - bufDays.length);
   const cap = Math.max(1, rawCap(bufDays.length));
-  // v5.18: con gli altri esami il carico di un giorno è il tuo più il loro, e la misura di un giorno pieno li comprende
   let extSum = 0, extOff = 0;
   for (let d = firstDay; d < studyN; d++) { if (bufSet.has(d)) continue; if (extBlock.has(d)) extOff++; else extSum += extW[d]; }
   const capMix = ext ? Math.max(1, (totalW + extSum) / Math.max(1, studyAvail - extOff)) : cap;
   const dayW = d => newW[d] + extW[d];
-  const nHard = fresh.filter(o => (diff.get(o.x.id) || {}).d === 3).length;
-  const hardMax = Math.max(1, Math.ceil(nHard / studyAvail));
+  // v5.34: gli argomenti difficili finiscono di essere studiati con 1–3 giorni di anticipo extra prima della fase pre-esame
+  const hardMargin = studyN >= 10 ? 3 : studyN >= 6 ? 2 : studyN >= 4 ? 1 : 0;
+  const hardLimit = Math.max(firstDay + 1, studyN - hardMargin);
+  const hardAvail = Math.max(1, [...Array(hardLimit - firstDay)].filter((_, idx) => !bufSet.has(firstDay + idx)).length);
+  const nHard = fresh.filter(o => dOf(o) === 3).length;
+  const hardMax = Math.max(1, Math.ceil(nHard / hardAvail));
   let ptr = firstDay;
   const full = d => dayW(d) >= capMix * 0.95;
-  free.forEach(o => {
+  // I difficili scelgono prima così si assicurano i giorni più lontani dall'esame (mantenendo la priorità relativa)
+  const freeOrdered = [...free.filter(o => dOf(o) === 3), ...free.filter(o => dOf(o) !== 3)];
+  freeOrdered.forEach(o => {
+    const w = wOf(o), hard = dOf(o) === 3;
+    const lim = hard ? hardLimit : studyN;
     while (ptr < studyN - 1 && (full(ptr) || bufSet.has(ptr))) ptr++;
-    const w = wOf(o), hard = (diff.get(o.x.id) || {}).d === 3;
+    const basePtr = hard ? Math.min(ptr, lim - 1) : ptr;
     const score = d => {
       if (!okDay(o, d)) return Infinity;
-      let s = Math.abs(d - ptr) * 2 + dayW(d) / capMix;
+      let s = Math.abs(d - basePtr) * 2 + dayW(d) / capMix;
       if (dayW(d) > 0 && dayW(d) + w > capMix * 1.2) s += 100;
-      // due argomenti simili nello stesso giorno sono peggio di un giorno un po’ più pieno
       if (newOn[d].some(x => eqSimilar(x.x.q, o.x.q))) s += 120;
       if ((newOn[d - 1] || []).some(x => eqSimilar(x.x.q, o.x.q)) || (newOn[d + 1] || []).some(x => eqSimilar(x.x.q, o.x.q))) s += 3;
       if (hard && hardOn[d] >= hardMax) s += 25;
+      if (hard && d >= hardLimit) s += 70 + (d - hardLimit) * 20;
       return s;
     };
     let best = -1, bs = Infinity;
-    for (let d = ptr; d < Math.min(studyN, ptr + 4); d++) { const sc = score(d); if (sc < bs) { bs = sc; best = d; } }
-    // troppo pieno o con un argomento simile: cerco in tutti i giorni (v4.72: con i margini ci sono meno giorni vicini)
+    const searchStart = hard ? firstDay : basePtr;
+    const searchEnd = hard ? lim : Math.min(studyN, basePtr + 4);
+    for (let d = searchStart; d < searchEnd; d++) { const sc = score(d); if (sc < bs) { bs = sc; best = d; } }
     if (bs >= 45 || best < 0) for (let d = firstDay; d < studyN; d++) { const sc = score(d); if (sc < bs) { bs = sc; best = d; } }
-    if (best < 0) best = Math.max(firstDay, Math.min(studyN - 1, ptr));
+    if (best < 0) best = Math.max(firstDay, Math.min(lim - 1, basePtr));
     if (best >= 0 && bufSet.has(best) && bs === Infinity) { let d = best; while (d < studyN - 1 && bufSet.has(d)) d++; best = d; }
     place(o, best);
   });
-  // Rimanda “fai slittare tutto”: ogni nuovo un giorno più avanti; quelli che escono dall’ultimo giorno
-  // di studio si sistemano nei giorni meno carichi, lontano dagli argomenti simili
+  // Rimanda “fai slittare tutto”: ogni nuovo un giorno più avanti
   if (pp && pp.how === 'shift' && studyN > 1) {
-    const keep = fresh.filter(o => pins[o.x.id]);
+    const keep = fresh.filter(o => pins[o.x.id] || advNwSet.has(o.x.id));
     newW.fill(0); hardOn.fill(0); newOn.forEach(a => a.splice(0));
     list.forEach(o => { const h = log[o.x.id] || []; if (h.includes(today) && !h.some(d => d < today)) { newW[0] += wOf(o); newOn[0].push(o); } });
     keep.forEach(o => place(o, dayOf.get(o.x.id)));
@@ -5254,34 +6035,47 @@ function eqStudyPlan(list, prep) {
   }
   fresh.forEach(o => {
     const d = dayOf.get(o.x.id);
-    push(d, { o, type: 'new', pinned: !!pins[o.x.id] });
+    const isAdv = advNwSet.has(o.x.id);
+    push(d, { o, type: 'new', restudy: !!o.restudy, pinned: !!(pins[o.x.id] || isAdv), advanced: isAdv });
     chain(o, 1, d);
   });
   // quelli che sai già: un ripasso veloce ciascuno, sparsi sui giorni di studio
   ready.forEach((o, k) => push(Math.min(studyN - 1, Math.floor(((k + 0.5) * studyN) / ready.length)), { o, type: 'rev' }));
-  // ultimi giorni: simulazione d’esame e i punti più deboli tra quelli che escono di più
-  const weak = [...list].filter(o => o.r < 0.4).sort((a, b) => b.imp - a.imp);
+  // v5.34: finestra di ripasso generale pre-esame — simulazioni + ripasso mirato di tutti i difficili, da ristudiare e punti deboli
+  const preTargets = [...list]
+    .filter(o => dOf(o) === 3 || o.restudy || o.r < 0.45)
+    .sort((a, b) => ((dOf(b) === 3 ? 2 : 0) + (b.restudy ? 2 : 0) + b.imp) - ((dOf(a) === 3 ? 2 : 0) + (a.restudy ? 2 : 0) + a.imp));
   let wk = 0;
-  plan.filter(p => p.sim && !p.eve).forEach(p => {
+  preList.forEach(p => {
     const busy = ext && ext.block.has(p.i) ? 'exam' : ext && ext.sim.has(p.i) ? 'sim' : '';
-    if (busy) p.noSim = busy;
-    else p.items.unshift({ type: 'sim', done: (log._sim || []).includes(p.date) && p.i === 0 });
-    // il giorno della simulazione di un altro esame solo un paio di punti deboli; quello del suo esame niente
-    const maxWeak = busy === 'exam' ? 0 : busy === 'sim' ? 2 : 4;
-    for (let n = 0; n < maxWeak && wk < weak.length; wk++) {
-      if (p.items.some(it => it.o && it.o.x.id === weak[wk].x.id)) continue;
-      p.items.push({ o: weak[wk], type: 'weak' });
+    if (p.sim) {
+      if (busy) p.noSim = busy;
+      else p.items.unshift({ type: 'sim', done: (log._sim || []).includes(p.date) && p.i === 0 });
+    }
+    const maxItems = busy === 'exam' ? 0 : busy === 'sim' ? 2 : p.sim ? 4 : 6;
+    for (let n = 0; n < maxItems && wk < preTargets.length; wk++) {
+      const cand = preTargets[wk];
+      if (p.items.some(it => it.o && it.o.x.id === cand.x.id)) continue;
+      if (advRevSet.has(cand.x.id) && !(log[cand.x.id] || []).includes(today)) {
+        push(0, { o: cand, type: 'rev', advanced: true });
+        continue;
+      }
+      p.items.push({ o: cand, type: cand.r < 0.4 || cand.restudy ? 'weak' : 'rev' });
       n++;
     }
   });
-  // vigilia: solo le scalette degli argomenti che escono di più
+  // vigilia: solo le scalette degli argomenti più importanti (con precedenza ai difficili)
   const lastDay = plan[days - 1];
-  if (lastDay.eve) [...list].sort((a, b) => b.imp - a.imp).slice(0, 10).forEach(o => push(days - 1, { o, type: 'ol', done: (log[o.x.id] || []).includes(lastDay.date) && lastDay.i === 0 }));
+  if (lastDay.eve) {
+    [...list]
+      .sort((a, b) => (b.imp + (dOf(b) === 3 ? 0.35 : 0)) - (a.imp + (dOf(a) === 3 ? 0.35 : 0)))
+      .slice(0, 10)
+      .forEach(o => push(days - 1, { o, type: 'ol', done: (log[o.x.id] || []).includes(lastDay.date) && lastDay.i === 0 }));
+  }
   plan.forEach(p => {
     const order = { sim: 0, new: 1, weak: 2, rev: 3, ol: 4 };
     p.items.sort((a, b) => (!!a.done === !!b.done ? 0 : a.done ? 1 : -1) || order[a.type] - order[b.type]);
-    p.items.forEach(it => { if (it.o) { const df = diff.get(it.o.x.id) || { d: 2, auto: true }; it.diff = df.d; it.diffAuto = df.auto; } });
-    // gli argomenti nuovi dello stesso giorno che si somigliano (succede solo se li metti tu)
+    p.items.forEach(it => { if (it.o) { const df = diff.get(it.o.x.id) || { d: 2, auto: true }; it.diff = df.d; it.diffAuto = df.auto; it.diffInfo = df; } });
     const nw = p.items.filter(it => it.type === 'new');
     nw.forEach(it => { const twin = nw.find(y => y !== it && eqSimilar(y.o.x.q, it.o.x.q)); if (twin) it.twin = twin.o.x.q; });
     p.load = p.items.reduce((a, it) => a + (it.type === 'new' ? EQ_DIFF_W[it.diff || 2] : it.type === 'sim' ? 1.5 : it.type === 'weak' ? 0.6 : it.type === 'ol' ? 0.15 : 0.3 * EQ_DIFF_W[it.diff || 2]), 0);
@@ -5292,7 +6086,8 @@ function eqStudyPlan(list, prep) {
   bufSet.forEach(i => { plan[i].buf = true; });
   const together = !(prep.plan && prep.plan.together === false);
   const before = prep.subjKey ? planBefore(prep) : [];
-  return { days, simN, studyN, perDay, plan, studied, fresh: fresh.length, ready: ready.length, pp, bufOn, buf: bufDays.length, bufUsed: bufAll - bufDays.length, capBase,
+  const advCount = adv.rev.length + adv.nw.length;
+  return { days, simN, preDays, preDaysCustom, hardMargin, studyN, perDay, plan, studied, fresh: fresh.length, ready: ready.length, pp, advCount, bufOn, buf: bufDays.length, bufUsed: bufAll - bufDays.length, capBase,
     date, together, extWho: ext ? ext.who : [], hasBefore: before.length > 0, after: prep.subjKey ? planAfter(prep).sort((a, b) => planOrd(a).localeCompare(planOrd(b))).map(l => ({ key: l.subjKey, name: eqSubjLabel(l.subjKey), date: l.date })) : [] };
 }
 const PLAN_KIND = { new: 'Da studiare', rev: 'Ripasso', weak: 'Punto debole', ol: 'Scaletta', sim: 'Simulazione' };
@@ -5329,12 +6124,15 @@ function planHtml(key, pl) {
   const sel = pl.plan[Math.min(planSel.i, pl.plan.length - 1)] || pl.plan[0];
   const todo = sel.items.filter(it => !it.done).length;
   const maxLoad = Math.max(1, ...pl.plan.map(p => p.load));
+  const nextNonEmpty = pl.plan.find(p => p.i > 0 && p.items.some(it => it.o && !it.done && it.type !== 'sim'));
   const strip = pl.plan.map(p => {
     const n = p.items.length, dn = p.items.filter(it => it.done).length;
-    return `<button type="button" class="plan-day ${p.i === sel.i ? 'sel' : ''} ${p.sim ? 'sim' : ''} ${p.eve ? 'eve' : ''} ${p.buf ? 'buf' : ''} ${p.i === 0 ? 'today' : ''}" data-plan-day="${p.i}" aria-pressed="${p.i === sel.i}">
+    const revN = p.items.filter(it => it.type === 'rev' || it.type === 'weak').length;
+    const newN = p.items.filter(it => it.type === 'new').length;
+    return `<button type="button" class="plan-day ${p.i === sel.i ? 'sel' : ''} ${p.sim ? 'sim' : ''} ${p.pre && !p.sim ? 'pre' : ''} ${p.eve ? 'eve' : ''} ${p.buf ? 'buf' : ''} ${p.i === 0 ? 'today' : ''}" data-plan-day="${p.i}" aria-pressed="${p.i === sel.i}">
       <b>${esc(planDayLabel(p.date, p.i))}</b>
       <span class="plan-load"><i style="width:${Math.round((p.load / maxLoad) * 100)}%"></i></span>
-      <small>${p.extExam ? `🎓 ${esc(p.extExam)}${p.items.filter(it => it.type === 'rev').length ? ` · ${p.items.filter(it => it.type === 'rev').length} rip.` : ''}` : p.eve ? 'vigilia' : p.sim ? (p.noSim ? 'punti deboli' : 'simulazione') : p.buf && !p.items.some(it => it.type === 'new') ? `margine · ${p.items.filter(it => it.type === 'rev').length} rip.` : `${p.items.filter(it => it.type === 'new').length} ${p.items.filter(it => it.type === 'new').length === 1 ? 'nuovo' : 'nuovi'} · ${p.items.filter(it => it.type === 'rev').length} rip.`}${p.i === 0 && dn ? ` · ${dn}✓` : ''}${!n && !p.extExam ? ' · libero' : ''}</small>
+      <small>${p.extExam ? `🎓 ${esc(p.extExam)}${revN ? ` · ${revN} rip.` : ''}` : p.eve ? 'vigilia' : p.sim ? (p.noSim ? `pre-esame · ${revN} rip.` : 'simulazione') : p.pre ? `pre-esame${revN ? ` · ${revN} rip.` : ''}` : p.buf && !newN ? `margine · ${revN} rip.` : `${newN} ${newN === 1 ? 'nuovo' : 'nuovi'} · ${revN} rip.`}${p.i === 0 && dn ? ` · ${dn}✓` : ''}${!n && !p.extExam ? ' · libero' : ''}</small>
     </button>`;
   }).join('');
   const isToday = sel.i === 0;
@@ -5344,42 +6142,63 @@ function planHtml(key, pl) {
       <div class="plan-tx"><span class="plan-kind">${PLAN_KIND.sim}</span> <b>Esame orale completo</b> <span class="muted-inline">domande come agli appelli veri, a voce e senza appunti</span></div>
       <div class="plan-acts"><a class="btn sm primary" href="#/viva/exam/${encodeURIComponent(key)}">Inizia</a></div></li>`;
     const o = it.o, s = o.secs[0];
-    return `<li class="plan-it t-${it.type} ${it.done ? 'done' : ''}">
+    const isRs = !!(it.restudy || o.restudy);
+    const kindTxt = isRs && it.type === 'new' ? 'Da ristudiare' : PLAN_KIND[it.type];
+    const canAdv = !isToday && !it.done && it.type !== 'ol';
+    return `<li class="plan-it t-${it.type}${isRs ? ' t-restudy' : ''} ${it.done ? 'done' : ''}">
       ${isToday ? `<label class="plan-chk"><input type="checkbox" data-plan-chk="${o.x.id}" ${it.done ? 'checked' : ''} aria-label="Fatto"></label>` : '<span class="plan-chk"></span>'}
-      <div class="plan-tx"><span class="plan-kind">${PLAN_KIND[it.type]}</span> ${s ? `<a href="#/sec/${s.id}/cloze" data-eq-open="${o.secs.map(z => z.id).join(',')}" title="${o.secs.length > 1 ? `Scegli quale delle ${o.secs.length} pagine aprire, in Cloze` : 'Apri in Cloze'}">${esc(o.x.q)}</a>${o.secs.length > 1 ? ` <small class="muted-inline">(${o.secs.length} pagine)</small>` : ''}` : `${esc(o.x.q)} <span class="eq-nosec-tag">⚠ senza sezione</span>`} <span class="eq-n" title="Volte che è uscita">${eqFreq(o.x)}×</span>
-        ${it.diff && it.diff !== 2 ? `<span class="plan-diff d${it.diff}" title="${it.diffAuto ? 'Stimata dalla lunghezza delle sezioni: la cambi con ✎' : 'Scelta da te'}">${EQ_DIFF[it.diff]}</span>` : ''}
-        ${it.pinned ? '<span class="plan-pin" title="L’hai messo tu in questo giorno">📌</span>' : ''}
+      <div class="plan-tx"><span class="plan-kind">${kindTxt}</span> ${s ? `<a href="#/sec/${s.id}/cloze" data-eq-open="${o.secs.map(z => z.id).join(',')}" title="${o.secs.length > 1 ? `Scegli quale delle ${o.secs.length} pagine aprire, in Cloze` : 'Apri in Cloze'}">${esc(o.x.q)}</a>${o.secs.length > 1 ? ` <small class="muted-inline">(${o.secs.length} pagine)</small>` : ''}` : `${esc(o.x.q)} <span class="eq-nosec-tag">⚠ senza sezione</span>`} <span class="eq-n" title="Volte che è uscita">${eqFreq(o.x)}×</span>
+        ${it.diff ? prepDiffBadgeHtml(o.x, it.diffInfo || { d: it.diff, auto: it.diffAuto }) : ''}
+        ${it.advanced ? '<span class="plan-adv-tag" title="Anticipato da un giorno successivo">⏮ anticipato</span>' : it.pinned ? '<span class="plan-pin" title="L’hai messo tu in questo giorno">📌</span>' : ''}
         ${it.twin ? `<span class="plan-twin" title="Argomenti simili nello stesso giorno si confondono facilmente">⚠ simile a “${esc(it.twin.length > 40 ? it.twin.slice(0, 39) + '…' : it.twin)}”</span>` : ''}
         ${prepRealQsHtml(o.x, { compact: true })}</div>
       <div class="plan-acts">
+        ${canAdv ? `<button class="btn sm" type="button" data-plan-adv-one="${it.type === 'new' ? 'new' : 'rev'}:${o.x.id}" title="Porta su Oggi così puoi farlo e spuntarlo subito">⏮ Oggi</button>` : ''}
         ${!s ? `<button class="btn sm" type="button" data-prep-edit="${o.x.id}" title="Collega una sezione a questa domanda">✎ Collega</button>` : ''}
+        ${it.type !== 'new' || it.done ? `<button class="btn sm ghost" type="button" data-prep-restudy="${o.x.id}" title="Non lo ricordi bene? Rimettilo come Da ristudiare da capo nel piano">↺ Ristudia</button>` : ''}
         ${it.type === 'new' && !it.done ? `<button class="btn sm ghost" type="button" data-plan-swap="${o.x.id}" title="Metti un altro argomento al suo posto o spostalo a un altro giorno">↔ Cambia</button>` : ''}
         ${it.type === 'ol' || it.type === 'rev' ? `<button class="btn sm ${outlineOf(o.x) ? '' : 'ghost'}" type="button" data-prep-ol="${o.x.id}">Scaletta</button><a class="btn sm ghost" href="#/scaletta/eq/${o.x.id}" title="Ripeti a voce seguendo solo la scaletta">▶ Ripeti</a>` : ''}
         ${it.type !== 'ol' ? `<a class="btn sm ghost" href="#/viva/examq/${o.x.id}">Interrogami</a>` : ''}
       </div></li>`;
   };
   const tip = sel.extExam ? `Il giorno dell’esame di ${esc(sel.extExam)}: in questo piano niente di nuovo, e i ripassi passano al giorno dopo.`
-    : sel.eve ? 'La vigilia: niente di nuovo. Ripeti a voce la frase d’apertura e i punti delle scalette, poi riposati.'
-    : sel.sim && sel.noSim ? `Oggi c’è la simulazione di ${esc(sel.extSim || 'un altro esame')}: qui solo un paio di punti deboli. La simulazione di questo esame è in un altro giorno.`
-    : sel.sim ? 'Giorno di simulazione: un esame orale completo, poi i punti deboli che escono di più.'
-    : sel.buf ? 'Giorno di margine: niente argomenti nuovi. Serve a recuperare se qualche giorno salta; se sei in pari, bastano i ripassi, o riposati.'
+    : sel.eve ? 'La vigilia: niente di nuovo. Ripeti a voce la frase d’apertura e i punti delle scalette (a partire dai più difficili), poi riposati.'
+    : sel.sim && sel.noSim ? `Oggi c’è la simulazione di ${esc(sel.extSim || 'un altro esame')}: qui ripasso pre-esame leggero. La simulazione di questo esame è in un altro giorno.`
+    : sel.sim ? 'Giorno pre-esame con simulazione: un esame orale completo, poi ripasso dei punti difficili e deboli.'
+    : sel.pre ? 'Ripasso generale pre-esame: zero argomenti nuovi, solo consolidamento degli argomenti difficili, dei punti deboli e dei ripassi.'
+    : sel.buf ? 'Giorno di margine: niente argomenti nuovi. Se hai voglia di studiare, usa ⏮ Anticipa per portare qui i ripassi o gli argomenti di domani.'
     : 'Prima gli argomenti nuovi (leggi la sezione, poi “Interrogami”), poi i ripassi: bastano la scaletta a voce e qualche flashcard.';
+  const selAdvItems = !isToday ? sel.items.filter(it => it.o && !it.done && it.type !== 'sim' && it.type !== 'ol') : [];
   return `<section class="plan" aria-label="Piano fino all’esame">
     <div class="plan-head"><h2>Piano fino all’esame</h2>
       <div class="inline plan-head-acts">
+        ${nextNonEmpty ? '<button class="btn sm primary" type="button" data-plan-act="adv" title="Porta su Oggi i ripassi (o gli argomenti nuovi) di domani o dei giorni dopo">⏮ Anticipa</button>' : ''}
+        ${pl.advCount ? `<button class="btn sm ghost" type="button" data-plan-act="adv-undo" title="Rimette nei giorni originali le voci anticipate oggi">Annulla anticipo (${pl.advCount})</button>` : ''}
         ${pl.pp ? `<span class="plan-pp">⏭ Oggi rimandato: ${pl.pp.what === 'all' ? 'nuovi e ripassi' : 'solo i nuovi'}, ${pl.pp.how === 'shift' ? 'tutto il piano slitta di un giorno' : 'solo quelli di oggi'}</span><button class="btn sm ghost" type="button" data-plan-act="pp-undo">Annulla</button>`
           : '<button class="btn sm" type="button" data-plan-act="pp" title="Oggi non ce la fai? Sposta gli argomenti di oggi (o tutto il piano) più avanti">⏭ Rimanda</button>'}
+        <button class="btn sm ghost" type="button" data-plan-act="pre" title="Quanti giorni prima dell’esame riservare al ripasso generale e alle simulazioni (zero argomenti nuovi)">Pre-esame: ${pl.preDays}g${pl.preDaysCustom === null ? '' : ' ✎'}</button>
         <button class="btn sm ghost" type="button" data-plan-act="buf" aria-pressed="${pl.bufOn}" title="Ogni 5 giorni un giorno senza argomenti nuovi, per recuperare i giorni che saltano">Margine: ${pl.bufOn ? 'sì' : 'no'}</button>
         ${pl.hasBefore ? `<button class="btn sm ghost" type="button" data-plan-act="tog" aria-pressed="${pl.together}" title="Il piano tiene conto del lavoro degli esami che vengono prima">Con gli altri esami: ${pl.together ? 'sì' : 'no'}</button>` : ''}
       </div>
-      <p class="hint">${pl.fresh} da studiare la prima volta (circa ${pl.perDay} al giorno), ${pl.ready} già pronti da ripassare${pl.simN ? `, ${pl.simN} ${pl.simN === 1 ? 'giorno' : 'giorni'} di simulazione` : ''}.${pl.bufOn && (pl.buf || pl.bufUsed) ? ` ${pl.buf ? `${pl.buf} ${pl.buf === 1 ? 'giorno' : 'giorni'} di margine, senza argomenti nuovi` : 'Nessun giorno di margine rimasto'}${pl.bufUsed ? ` (${pl.bufUsed} già ${pl.bufUsed === 1 ? 'usato' : 'usati'} per recuperare)` : ''}.` : ''} Ogni giorno mescola argomenti facili e difficili e tiene lontani quelli simili; con <b>↔ Cambia</b> scegli tu. Spunta quello che fai oggi: il resto del piano si sistema da solo.${planTogetherTxt(pl)}</p></div>
+      <p class="hint">${pl.fresh} da studiare (circa ${pl.perDay}/giorno), ${pl.ready} già pronti da ripassare${pl.preDays ? `, <b>${pl.preDays} ${pl.preDays === 1 ? 'giorno' : 'giorni'} pre-esame</b> di ripasso generale${pl.simN ? ` (con ${pl.simN} ${pl.simN === 1 ? 'simulazione' : 'simulazioni'})` : ''}` : ''}.${pl.hardMargin ? ` Gli argomenti <b>difficili</b> vengono studiati con ${pl.hardMargin} ${pl.hardMargin === 1 ? 'giorno' : 'giorni'} di margine extra prima della fase pre-esame e hanno ripassi più fitti (1, 2, 4, 7, 11g).` : ''}${pl.bufOn && (pl.buf || pl.bufUsed) ? ` ${pl.buf ? `${pl.buf} ${pl.buf === 1 ? 'giorno' : 'giorni'} di margine intermedi` : 'Nessun margine intermedio rimasto'}${pl.bufUsed ? ` (${pl.bufUsed} già ${pl.bufUsed === 1 ? 'usato' : 'usati'})` : ''}.` : ''}${planTogetherTxt(pl)}</p></div>
     <div class="plan-strip">${strip}</div>
     <div class="plan-sel">
       <p class="plan-title"><b>${esc(sel.i === 0 ? `Oggi, ${planLongLabel(sel.date)}` : sel.i === 1 ? `Domani, ${planLongLabel(sel.date)}` : planLongLabel(sel.date))}</b> <span class="muted-inline">${sel.items.length ? (isToday ? `${todo} da fare${sel.items.length - todo ? `, ${sel.items.length - todo} fatti` : ''}` : `${sel.items.length} ${sel.items.length === 1 ? 'cosa' : 'cose'}`) : 'niente in programma'}</span></p>
       <p class="hint plan-tip">${tip}</p>
+      ${isToday && (!sel.items.length || todo === 0) && nextNonEmpty ? `
+        <div class="plan-adv-box">
+          <span>${!sel.items.length ? 'Oggi è segnato libero, ma puoi portarti avanti:' : 'Hai finito tutto quello di oggi! Vuoi portarti avanti?'}</span>
+          <div class="inline">
+            <button type="button" class="btn sm primary" data-plan-adv-day="${nextNonEmpty.i}">⏮ Anticipa da ${esc(planDayLabel(nextNonEmpty.date, nextNonEmpty.i).toLowerCase())}</button>
+            <button type="button" class="btn sm ghost" data-plan-act="adv">Scegli cosa anticipare…</button>
+          </div>
+        </div>` : ''}
       ${sel.items.length ? `<ol class="plan-list">${sel.items.map(item).join('')}</ol>` : ''}
-      ${!sel.sim && !sel.eve && sel.i < (pl.studyN || pl.plan.length) ? `<button class="btn sm ghost plan-add" type="button" data-plan-add="${sel.date}">＋ Aggiungi un argomento a questo giorno</button>` : ''}
-      ${!isToday && sel.items.length ? '<p class="hint">Le caselle si spuntano solo nel giorno stesso: se fai qualcosa in anticipo, spuntala da “Oggi” quando arriva, o segnala con “Interrogami”.</p>' : ''}
+      <div class="inline plan-day-foot">
+        ${!sel.pre && !sel.sim && !sel.eve && sel.i < (pl.studyN || pl.plan.length) ? `<button class="btn sm ghost plan-add" type="button" data-plan-add="${sel.date}">＋ Aggiungi un argomento a questo giorno</button>` : ''}
+        ${selAdvItems.length ? `<button class="btn sm plan-add" type="button" data-plan-adv-day="${sel.i}">⏮ Anticipa tutto questo giorno a oggi (${selAdvItems.length})</button>` : ''}
+      </div>
+      ${!isToday && sel.items.length ? '<p class="hint">Usa <b>⏮ Oggi</b> su una voce (o il pulsante qui sopra) per spostarla su Oggi e poterla spuntare subito.</p>' : ''}
     </div>
   </section>`;
 }
@@ -5533,6 +6352,176 @@ async function planPostponeUndo(key) {
   });
   toast('Rimando annullato');
 }
+
+/* ---------- v5.34: Anticipa ripassi / argomenti dei giorni dopo + Giorni pre-esame ---------- */
+async function planAdvanceOne(key, id, kind = 'rev') {
+  const today = todayStr();
+  await planSave(key, pl2 => {
+    const cur = pl2.adv && pl2.adv.date === today
+      ? { date: today, rev: [...(pl2.adv.rev || [])], nw: [...(pl2.adv.nw || [])] }
+      : { date: today, rev: [], nw: [] };
+    if (kind === 'new') {
+      if (!cur.nw.includes(id)) cur.nw.push(id);
+      if (pl2.away && pl2.away[id]) pl2.away = { ...pl2.away, [id]: pl2.away[id].filter(d => d !== today) };
+    } else {
+      if (!cur.rev.includes(id)) cur.rev.push(id);
+    }
+    pl2.adv = cur;
+  });
+  toast(kind === 'new' ? 'Argomento anticipato su Oggi' : 'Ripasso anticipato su Oggi');
+}
+
+async function planAdvanceDay(key, pl, dayIdx) {
+  const day = pl && pl.plan && pl.plan[dayIdx];
+  if (!day) return false;
+  const revs = day.items.filter(it => it.o && !it.done && (it.type === 'rev' || it.type === 'weak')).map(it => it.o.x.id);
+  const nws = day.items.filter(it => it.o && !it.done && it.type === 'new').map(it => it.o.x.id);
+  if (!revs.length && !nws.length) { toast('Niente da anticipare in questo giorno'); return false; }
+  const today = todayStr();
+  await planSave(key, pl2 => {
+    const cur = pl2.adv && pl2.adv.date === today
+      ? { date: today, rev: [...(pl2.adv.rev || [])], nw: [...(pl2.adv.nw || [])] }
+      : { date: today, rev: [], nw: [] };
+    cur.rev = [...new Set([...cur.rev, ...revs])];
+    cur.nw = [...new Set([...cur.nw, ...nws])];
+    pl2.adv = cur;
+  });
+  const tot = revs.length + nws.length;
+  toast(`${tot} ${tot === 1 ? 'voce anticipata' : 'voci anticipate'} su Oggi da ${planDayLabel(day.date, day.i).toLowerCase()}`);
+  return true;
+}
+
+function planAdvanceFlow(key, pl) {
+  return new Promise(resolve => {
+    const futureDays = (pl && pl.plan ? pl.plan : []).filter(p => p.i > 0 && p.items.some(it => it.o && !it.done && it.type !== 'sim' && it.type !== 'ol'));
+    if (!futureDays.length) { toast('Non ci sono ripassi o argomenti futuri da anticipare'); resolve(false); return; }
+    let selDayIdx = futureDays[0].i;
+    const picked = new Set(); // 'rev:<id>' | 'new:<id>'
+    const dayItemsOf = idx => {
+      const p = pl.plan[idx];
+      return p ? p.items.filter(it => it.o && !it.done && it.type !== 'sim' && it.type !== 'ol') : [];
+    };
+    const keyOfIt = it => `${it.type === 'new' ? 'new' : 'rev'}:${it.o.x.id}`;
+    const seedDay = (idx, filter = 'rev') => {
+      picked.clear();
+      const its = dayItemsOf(idx);
+      const revs = its.filter(it => it.type !== 'new');
+      const use = filter === 'rev' ? (revs.length ? revs : its) : filter === 'new' ? its.filter(it => it.type === 'new') : its;
+      use.forEach(it => picked.add(keyOfIt(it)));
+    };
+    seedDay(selDayIdx, 'rev');
+
+    const sh = openSheet(`
+      <h2>⏮ Anticipa su Oggi</h2>
+      <p class="sheet-sub">Porta su <b>Oggi</b> i ripassi o gli argomenti dei prossimi giorni: potrai farli e spuntarli subito, e il resto del piano si aggiorna da solo.</p>
+      <label class="field"><span>Da quale giorno anticipare?</span>
+        <select class="input" id="advDaySel">${futureDays.map(p => {
+          const rN = p.items.filter(it => it.o && !it.done && (it.type === 'rev' || it.type === 'weak')).length;
+          const nN = p.items.filter(it => it.o && !it.done && it.type === 'new').length;
+          return `<option value="${p.i}">${esc(p.i === 1 ? `Domani, ${planLongLabel(p.date)}` : planLongLabel(p.date))} (${[rN ? `${rN} rip.` : '', nN ? `${nN} nuovi` : ''].filter(Boolean).join(' · ')})</option>`;
+        }).join('')}</select></label>
+      <div class="inline" style="margin:6px 0 8px">
+        <button type="button" class="btn sm ghost" data-advq="rev">Solo ripassi</button>
+        <button type="button" class="btn sm ghost" data-advq="new">Solo nuovi</button>
+        <button type="button" class="btn sm ghost" data-advq="all">Tutto il giorno</button>
+        <button type="button" class="btn sm ghost" data-advq="none">Nessuno</button>
+      </div>
+      <ul class="cand pick-list pr-list" id="advList"></ul>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" data-advx="no">Annulla</button>
+        <button type="button" class="btn primary" data-advx="ok">Anticipa su Oggi</button>
+      </div>`, { label: 'Anticipa su Oggi', onClose: v => resolve(!!v) });
+
+    const listEl = $('#advList', sh.el);
+    const okBtn = $('[data-advx="ok"]', sh.el);
+    const draw = () => {
+      const its = dayItemsOf(selDayIdx);
+      listEl.innerHTML = its.map(it => {
+        const k = keyOfIt(it);
+        const tag = it.type === 'new' ? (it.restudy ? 'Da ristudiare' : 'Da studiare') : PLAN_KIND[it.type];
+        return `<li><label class="check"><input type="checkbox" value="${esc(k)}" ${picked.has(k) ? 'checked' : ''}>
+          <span><span class="cand-f"><span class="plan-kind">${tag}</span> ${esc(it.o.x.q)}</span>
+          <span class="cand-b">${EQ_DIFF[it.diff || 2]} · ${eqFreq(it.o.x)}×</span></span>
+        </label></li>`;
+      }).join('') || '<li class="hint">Nessuna voce disponibile in questo giorno.</li>';
+      okBtn.disabled = !picked.size;
+      okBtn.textContent = picked.size ? `Anticipa su Oggi (${picked.size})` : 'Anticipa su Oggi';
+    };
+    draw();
+    $('#advDaySel', sh.el).addEventListener('change', e => {
+      selDayIdx = +e.target.value;
+      seedDay(selDayIdx, 'rev');
+      draw();
+    });
+    listEl.addEventListener('change', e => {
+      const cb = e.target.closest('input[type="checkbox"]');
+      if (!cb) return;
+      if (cb.checked) picked.add(cb.value); else picked.delete(cb.value);
+      okBtn.disabled = !picked.size;
+      okBtn.textContent = picked.size ? `Anticipa su Oggi (${picked.size})` : 'Anticipa su Oggi';
+    });
+    sh.el.addEventListener('click', async e => {
+      const q = e.target.closest('[data-advq]');
+      if (q) {
+        const mode = q.dataset.advq;
+        if (mode === 'none') picked.clear();
+        else seedDay(selDayIdx, mode);
+        draw();
+        return;
+      }
+      const b = e.target.closest('[data-advx]');
+      if (!b) return;
+      if (b.dataset.advx === 'no') { sh.close(false); return; }
+      const revs = [], nws = [];
+      picked.forEach(k => {
+        const [t, id] = k.split(':');
+        if (t === 'new') nws.push(id); else revs.push(id);
+      });
+      const today = todayStr();
+      await planSave(key, pl2 => {
+        const cur = pl2.adv && pl2.adv.date === today
+          ? { date: today, rev: [...(pl2.adv.rev || [])], nw: [...(pl2.adv.nw || [])] }
+          : { date: today, rev: [], nw: [] };
+        cur.rev = [...new Set([...cur.rev, ...revs])];
+        cur.nw = [...new Set([...cur.nw, ...nws])];
+        pl2.adv = cur;
+      });
+      const tot = revs.length + nws.length;
+      toast(`${tot} ${tot === 1 ? 'voce anticipata' : 'voci anticipate'} su Oggi`);
+      sh.close(true);
+    });
+  });
+}
+
+async function planAdvanceUndo(key) {
+  await planSave(key, pl2 => { delete pl2.adv; });
+  toast('Anticipi di oggi annullati');
+}
+
+async function planPreDaysFlow(key, pl) {
+  const days = pl ? pl.days : 14;
+  const maxOpt = Math.max(1, Math.min(7, days - 1));
+  const def = planDefaultPreDays(days);
+  const cur = pl && pl.preDaysCustom !== null ? pl.preDaysCustom : -1;
+  const opts = [
+    { key: 'auto', label: `Automatico (${def} ${def === 1 ? 'giorno' : 'giorni'} per questa data)`, cur: cur === -1 },
+    ...Array.from({ length: maxOpt }, (_, i) => i + 1).map(n => ({
+      key: String(n),
+      label: `${n} ${n === 1 ? 'giorno' : 'giorni'} prima dell’esame (zero nuovi, solo ripasso e simulazioni)`,
+      cur: cur === n
+    })),
+    { key: '0', label: 'Nessun giorno pre-esame (studia fino all’ultimo giorno)', cur: cur === 0 }
+  ];
+  const pick = await actionSheet('Giorni di margine pre-esame', opts);
+  if (pick === null) return false;
+  await planSave(key, pl2 => {
+    if (pick === 'auto') delete pl2.preDays;
+    else pl2.preDays = +pick;
+    delete pl2.rate; delete pl2.rateFor; delete pl2.rateN;
+  });
+  toast(pick === 'auto' ? `Pre-esame automatico (${def}g)` : `Pre-esame impostato a ${pick} ${+pick === 1 ? 'giorno' : 'giorni'}`);
+  return true;
+}
 async function planToggle(key, id, onDone) {
   const rec = eqPrepOf(key);
   if (!rec) return;
@@ -5540,9 +6529,18 @@ async function planToggle(key, id, onDone) {
   rec.plan = rec.plan || {};
   const log = rec.plan.log = rec.plan.log || {};
   const cur = new Set(log[id] || []);
-  if (cur.has(today)) cur.delete(today); else cur.add(today);
+  const checking = !cur.has(today);
+  if (checking) cur.add(today); else cur.delete(today);
   if (cur.size) log[id] = [...cur].sort(); else delete log[id];
   await saveLink(rec);
+  if (checking && id !== '_sim') {
+    const x = examQs().find(r => r.id === id);
+    if (x && x.restudy) {
+      delete x.restudy;
+      await saveLink(x);
+      toast('Ristudiato! Ora prosegue con i ripassi a 1, 3, 7 e 14 giorni');
+    }
+  }
   onDone();
 }
 

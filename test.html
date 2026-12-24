@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="nb-ver" content="5.13">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Notebook – Test automatici (v5.32)</title>
+  <title>Notebook – Test automatici (v5.35)</title>
   <style>
     :root { font-family: system-ui, -apple-system, sans-serif; color-scheme: dark light; }
     body { max-width: 900px; margin: 24px auto; padding: 0 16px 60px; line-height: 1.5; background: #0f172a; color: #e2e8f0; }
@@ -362,6 +362,113 @@
     test('olAppendKeyword aggiunge parole chiave con due punti o virgola a seconda del punto', () => {
       eq(olAppendKeyword('Giro dentato', 'fascia dentata'), 'Giro dentato: fascia dentata');
       eq(olAppendKeyword('Giro dentato: fascia dentata', 'ilo dell’ippocampo'), 'Giro dentato: fascia dentata, ilo dell’ippocampo');
+    });
+
+    suite('11. Argomenti “Da ristudiare” in Preparazione all’esame (v5.33)');
+    test('eqReadiness porta a bassa prontezza (0.08) e priorità alta un argomento segnato Da ristudiare', () => {
+      const sec = { id: 's_ok', title: 'Cervelletto', md: 'ok', srs: { history: [{ date: todayStr(), q: 5 }], due: addDays(todayStr(), 10) } };
+      const qNorm = { id: 'q_ok', kind: 'examq', q: 'Cervelletto', stats: { ok: 4, ko: 0 } };
+      const qRestudy = { ...qNorm, restudy: Date.now() };
+      const r1 = eqReadiness(qNorm, [sec]);
+      const r2 = eqReadiness(qRestudy, [sec]);
+      assert(r1.r >= 0.7 && r1.known, 'Senza restudy deve risultare pronto');
+      assert(r2.r < 0.2 && !r2.known && r2.restudy, 'Con restudy deve scendere a bassa prontezza');
+      assert(r2.why[0] && r2.why[0].t.includes('ristudiare'), 'Il primo motivo deve essere “da ristudiare”');
+    });
+    test('eqStudyPlan rimette in fresh (Da ristudiare) un argomento anche se era già nel log passato', () => {
+      const prevLinks = state.links;
+      const q = { id: 'q_rs', kind: 'examq', notebookId: 'nb_rs', q: 'Ippocampo', restudy: Date.now(), occ: [{ year: '2026' }] };
+      const prep = { id: 'p_rs', kind: 'examprep', subjKey: 'nb_rs', date: addDays(todayStr(), 12), plan: { log: { q_rs: [addDays(todayStr(), -5)] } } };
+      state.links = [q, prep];
+      const list = eqPriorities('nb_rs');
+      const pl = eqStudyPlan(list, prep);
+      state.links = prevLinks;
+      eq(pl.fresh, 1, 'L’argomento da ristudiare deve entrare tra gli argomenti fresh');
+      const found = pl.plan.flatMap(d => d.items).find(it => it.o && it.o.x.id === 'q_rs' && it.type === 'new');
+      assert(!!found && found.restudy, 'Deve comparire nel piano come type=new con restudy=true');
+    });
+
+    suite('12. Anticipo ripassi, margine pre-esame e priorità difficili (v5.34)');
+    test('planDefaultPreDays e preDays personalizzato riservano giorni pre-esame senza argomenti nuovi', () => {
+      eq(planDefaultPreDays(25), 5);
+      eq(planDefaultPreDays(15), 4);
+      eq(planDefaultPreDays(10), 3);
+      const prevLinks = state.links;
+      const qs = Array.from({ length: 8 }, (_, i) => ({ id: `q_p${i}`, kind: 'examq', notebookId: 'nb_pre', q: `Argomento ${i}`, occ: [{ year: '2026' }] }));
+      const prep = { id: 'pr_pre', kind: 'examprep', subjKey: 'nb_pre', date: addDays(todayStr(), 16), plan: { preDays: 5 } };
+      state.links = [...qs, prep];
+      const pl = eqStudyPlan(eqPriorities('nb_pre'), prep);
+      state.links = prevLinks;
+      eq(pl.preDays, 5);
+      eq(pl.studyN, 11);
+      const newsInPre = pl.plan.slice(pl.studyN).flatMap(d => d.items).filter(it => it.type === 'new');
+      eq(newsInPre.length, 0, 'Nessun argomento nuovo nei giorni pre-esame');
+    });
+    test('Gli argomenti difficili (diff=3) finiscono prima del margine extra e hanno ripassi più fitti', () => {
+      const prevLinks = state.links;
+      const qs = [
+        { id: 'q_h1', kind: 'examq', notebookId: 'nb_hd', q: 'Tronco encefalico', diff: 3, occ: [{ year: '2026' }] },
+        { id: 'q_e1', kind: 'examq', notebookId: 'nb_hd', q: 'Introduzione', diff: 1, occ: [{ year: '2026' }] }
+      ];
+      const prep = { id: 'pr_hd', kind: 'examprep', subjKey: 'nb_hd', date: addDays(todayStr(), 20), plan: { buffer: false, preDays: 4 } };
+      state.links = [...qs, prep];
+      const pl = eqStudyPlan(eqPriorities('nb_hd'), prep);
+      state.links = prevLinks;
+      assert(pl.hardMargin >= 3, 'Su 16 giorni di studio deve esserci almeno 3g di margine extra per i difficili');
+      const hNewDay = pl.plan.find(d => d.items.some(it => it.o?.x.id === 'q_h1' && it.type === 'new'))?.i;
+      assert(hNewDay !== undefined && hNewDay < pl.studyN - pl.hardMargin, `Difficile piazzato al giorno ${hNewDay}, limite ${pl.studyN - pl.hardMargin}`);
+      const hRevs = pl.plan.filter(d => d.items.some(it => it.o?.x.id === 'q_h1' && (it.type === 'rev' || it.type === 'weak'))).length;
+      const eRevs = pl.plan.filter(d => d.items.some(it => it.o?.x.id === 'q_e1' && it.type === 'rev')).length;
+      assert(hRevs > eRevs, `Difficile deve avere più ripassi del facile (${hRevs} vs ${eRevs})`);
+    });
+    test('prep.plan.adv.rev anticipa il ripasso di domani su Oggi rimuovendolo da domani', () => {
+      const prevLinks = state.links;
+      const q = { id: 'q_adv1', kind: 'examq', notebookId: 'nb_adv', q: 'Nervo trigemino', occ: [{ year: '2026' }] };
+      const prepBase = { id: 'pr_adv', kind: 'examprep', subjKey: 'nb_adv', date: addDays(todayStr(), 12), plan: { log: { q_adv1: [todayStr() === addDays(todayStr(), 0) ? addDays(todayStr(), -2) : ''] } } };
+      // Studiato 2 giorni fa con media (step 1 = 1g → già scaduto? No, proviamo 2 ripassi: 4g fa e 2g fa -> prossimo tra 3g = domani!)
+      prepBase.plan.log.q_adv1 = [addDays(todayStr(), -4), addDays(todayStr(), -2)];
+      state.links = [q, prepBase];
+      const plBefore = eqStudyPlan(eqPriorities('nb_adv'), prepBase);
+      assert(plBefore.plan[1].items.some(it => it.o?.x.id === 'q_adv1' && it.type === 'rev'), 'Prima dell’anticipo il ripasso deve essere su Domani');
+      assert(!plBefore.plan[0].items.some(it => it.o?.x.id === 'q_adv1'), 'Prima dell’anticipo Oggi non ha quel ripasso');
+      prepBase.plan.adv = { date: todayStr(), rev: ['q_adv1'], nw: [] };
+      const plAfter = eqStudyPlan(eqPriorities('nb_adv'), prepBase);
+      state.links = prevLinks;
+      const onToday = plAfter.plan[0].items.find(it => it.o?.x.id === 'q_adv1' && it.type === 'rev');
+      assert(!!onToday && onToday.advanced, 'Dopo l’anticipo il ripasso deve essere su Oggi con advanced=true');
+      assert(!plAfter.plan[1].items.some(it => it.o?.x.id === 'q_adv1'), 'Domani non deve più avere il doppione');
+    });
+
+    suite('13. Difficoltà ibrida (densità + andamento) e proposte di rialzo (v5.35)');
+    test('eqAnalyzeDiff distingue una sezione corta ma densa di cloze/tabelle da una corta semplice', () => {
+      const simpleSec = { id: 'sd1', title: 'Intro', md: 'Breve testo introduttivo di poche parole senza tabelle né cloze.' };
+      const denseMd = Array.from({ length: 22 }, (_, i) => `- ==termine ${i}== e {{k|chiave ${i}}}`).join('\n') + '\n| A | B |\n|---|---|\n| 1 | 2 |';
+      const denseSec = { id: 'sd2', title: 'Recettori', md: denseMd };
+      const r1 = eqAnalyzeDiff({ x: { id: 'q1', q: 'Intro', occ: [{}] }, secs: [simpleSec] });
+      const r2 = eqAnalyzeDiff({ x: { id: 'q2', q: 'Recettori', occ: [{}] }, secs: [denseSec] });
+      eq(r1.d, 1, 'Sezione corta semplice deve essere facile (1)');
+      eq(r2.d, 3, 'Sezione densissima di cloze/chiavi/tabella deve essere difficile (3)');
+    });
+    test('Scelta manuale verde (1) resta 1 ma genera suggerimento verso l’alto con errori/FSRS, rispettando Ignora fino a nuovi errori', () => {
+      const sec = { id: 'sd3', title: 'Talamo', md: 'Testo base', srs: { fsrs: { s: 4, d: 7.8 }, history: [{ date: todayStr(), q: 1 }, { date: todayStr(), q: 1 }] } };
+      const x = { id: 'q3', q: 'Talamo', diff: 1, stats: { ok: 1, ko: 3 }, occ: [{}] };
+      const r1 = eqAnalyzeDiff({ x, secs: [sec] });
+      eq(r1.d, 1, 'La scelta manuale verde deve restare 1 finché non accetti');
+      assert(!r1.auto, 'Deve risultare manuale');
+      assert(r1.suggest && r1.suggest.to === 3, 'Deve suggerire rialzo a 3 (difficile)');
+      x.diffDismissSig = r1.suggest.sig;
+      const r2 = eqAnalyzeDiff({ x, secs: [sec] });
+      eq(r2.suggest, null, 'Dopo Ignora con gli stessi dati il suggerimento sparisce');
+      x.stats.ko = 4;
+      const r3 = eqAnalyzeDiff({ x, secs: [sec] });
+      assert(r3.suggest && r3.suggest.to === 3, 'Con un nuovo errore il suggerimento deve ricomparire');
+    });
+    test('Scelta manuale rossa (3) non genera mai suggerimenti verso il basso anche se va tutto bene', () => {
+      const sec = { id: 'sd4', title: 'Tronco', md: 'Testo', srs: { fsrs: { s: 20, d: 3.1 }, history: [{ date: todayStr(), q: 5 }] }, vivaHist: [{ d: todayStr(), v: 30 }] };
+      const x = { id: 'q4', q: 'Tronco', diff: 3, stats: { ok: 5, ko: 0 }, occ: [{}] };
+      const r = eqAnalyzeDiff({ x, secs: [sec] });
+      eq(r.d, 3);
+      eq(r.suggest, null, 'Mai suggerire di abbassare un argomento segnato difficile dall’utente');
     });
 
     // Render risultati
