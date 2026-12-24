@@ -8,7 +8,7 @@
 
 :root {
   /* v5.13: la versione di questo file (l’app controlla che tutti i file siano della stessa) */
-  --nb-css-ver: '5.35';
+  --nb-css-ver: '5.36';
   --ui-font: "Bricolage Grotesque", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono-font: ui-monospace, "Cascadia Code", Consolas, monospace;
   --r-sm: 8px;
@@ -9651,4 +9651,64 @@ html.kb-open .oldock.is-min { display: none !important; }
 @media (max-width: 560px) {
   .dt-row { flex-direction: column; align-items: stretch; }
   .dt-pills { justify-content: flex-end; }
+}
+
+/* =====================================================================
+   v5.36: Scelta Versione ridotta / Completa in modalità Presenta
+   ===================================================================== */
+.pres-pick-card {
+  display: grid;
+  place-items: center;
+}
+.pres-pick {
+  max-width: 640px;
+  width: 100%;
+  text-align: center;
+}
+.pres-pick h2 {
+  font-size: clamp(1.35rem, 2.2vw + 0.7rem, 1.95rem);
+  margin: 0 0 8px;
+}
+.pres-pick-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 20px 0 14px;
+}
+@media (max-width: 560px) {
+  .pres-pick-grid { grid-template-columns: 1fr; }
+}
+.pres-pick-opt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 20px 16px;
+  border: 1.5px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, transform 0.12s;
+}
+.pres-pick-opt:hover,
+.pres-pick-opt:focus-visible {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  transform: translateY(-1px);
+  outline: none;
+}
+.pres-pick-opt.is-pref {
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--line));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+.pres-pick-ic { font-size: 1.8rem; line-height: 1; }
+.pres-pick-opt strong { font-size: 1.05rem; }
+.pres-pick-opt > span:last-child { font-size: 0.85rem; color: var(--muted); line-height: 1.35; }
+.btn.pres-red-on {
+  background: color-mix(in srgb, var(--warn, #d97706) 20%, var(--surface));
+  border-color: var(--warn, #d97706);
+  color: var(--warn, #d97706);
+  font-weight: 700;
 }

@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['05-clinica.js'] = '5.35';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['05-clinica.js'] = '5.36';
 /* StudyHub Notebook — 05-clinica.js
    Materie cliniche: glossario e note cliniche, diagnosi differenziale, sezioni speciali (microbiologia, atlanti, farmacologia, diario), score, domande d’esame, semeiotica, laboratorio, casi clinici.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -9490,14 +9490,15 @@ function presChunk(slide) {
 // v4.65: le diapositive delle sezioni usano gli stessi blocchi della Prima passata
 // (voci, paragrafi, tabelle) e si dividono o uniscono come lì; la divisione si salva
 // nella sezione (presCustom). Se non l’hai mai cambiata parte da quella della Prima passata.
-const presCustomOf = sec => sec.presCustom || sec.fpCustom || null;
-const presModelOf = sec => buildFirstPassModel({ ...sec, fpCustom: presCustomOf(sec) });
+const presCustomOf = (sec, reduced = false) => (reduced ? (sec.presCustomRed || null) : (sec.presCustom || sec.fpCustom || null));
+const presMdOf = (sec, reduced = false) => (reduced && typeof hasParaExtra === 'function' && hasParaExtra(sec) ? extractSectionMd(sec, { reduced: true }) : String(sec?.md || ''));
+const presModelOf = (sec, reduced = false) => buildFirstPassModel({ ...sec, md: presMdOf(sec, reduced), fpCustom: presCustomOf(sec, reduced) });
 // v4.99: titoli scelti da te per le diapositive (sec.presTitles), legati alla prima parte della diapositiva
 const presTitleKey = md => { const t = String(md || '').replace(/\s+/g, ' ').trim().slice(0, 300); let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return `t${(h >>> 0).toString(36)}`; };
 const presTitlesOf = sec => (sec && sec.presTitles && typeof sec.presTitles === 'object' ? sec.presTitles : {});
 const presCleanTitle = t => String(t || '').replace(/\s+/g, ' ').replace(/^[\s\-–•*:;,.]+|[\s:;,.–-]+$/g, '').replace(/\*\*|__|==/g, '').trim().slice(0, 140);
-function presSlidesFromSec(sec, { withSecCrumb = false } = {}) {
-  const model = presModelOf(sec);
+function presSlidesFromSec(sec, { withSecCrumb = false, reduced = false } = {}) {
+  const model = presModelOf(sec, reduced);
   const custom = presTitlesOf(sec);
   const seen = new Map();
   return model.chunks.map((c, ci) => {
@@ -9528,10 +9529,10 @@ function presSlidesFromSec(sec, { withSecCrumb = false } = {}) {
   });
 }
 // cambia la divisione delle diapositive di una sezione; restituisce l’atomo da cui ripartire
-async function presSetCuts(sec, fn, preset = 'custom') {
-  const model = presModelOf(sec);
+async function presSetCuts(sec, fn, preset = 'custom', reduced = false) {
+  const model = presModelOf(sec, reduced);
   const cuts = normalizeCuts(fn(model), model.atoms.length);
-  sec.presCustom = { atomCount: model.atoms.length, preset, cuts };
+  sec[reduced ? 'presCustomRed' : 'presCustom'] = { atomCount: model.atoms.length, preset, cuts };
   await saveSection(sec);
 }
 function presSlidesFromMap(sec, map) {
@@ -9546,11 +9547,15 @@ function presSlidesFromMap(sec, map) {
   (map.sheets || []).forEach((sh, i) => walk(sh.root, (map.sheets || []).length > 1 ? [sh.title || `Foglio ${i + 1}`] : []));
   return slides.flatMap(presChunk);
 }
-function presSource(kind, a, b) {
+function presSource(kind, a, b, { reduced = false } = {}) {
+  const secExtraCount = s => (typeof hasParaExtra === 'function' && hasParaExtra(s) ? analyzeSectionExtras(s).extraRoots.length : 0);
   if (kind === 'sec') {
     const sec = secById(a);
     if (!sec) return null;
-    return { title: sec.title, back: `#/sec/${sec.id}/read`, backLabel: sec.title, secs: [sec], slides: presSlidesFromSec(sec), gradeSec: sec };
+    const extraCount = secExtraCount(sec);
+    const hasExtra = extraCount > 0;
+    const useRed = !!(reduced && hasExtra);
+    return { title: sec.title, back: `#/sec/${sec.id}/read`, backLabel: sec.title, secs: [sec], slides: presSlidesFromSec(sec, { reduced: useRed }), gradeSec: sec, hasExtra, extraCount, reduced: useRed };
   }
   if (kind === 'grp') {
     const nb = nbById(a);
@@ -9558,15 +9563,18 @@ function presSource(kind, a, b) {
     if (!g) return null;
     const ids = groupTreeIds(nb, g);
     const secs = nbReadingOrder(nb).filter(s => ids.has(s.groupId) && String(s.md || '').trim());
+    const extraCount = secs.reduce((acc, s) => acc + secExtraCount(s), 0);
+    const hasExtra = extraCount > 0;
+    const useRed = !!(reduced && hasExtra);
     const slides = [];
-    secs.forEach(s => { const sl = presSlidesFromSec(s, { withSecCrumb: true }); if (sl.length) { sl[0].newSec = s.title; slides.push(...sl); } });
-    return { title: g.name, back: `#/nb/${nb.id}/${g.id}`, backLabel: g.name, secs, slides };
+    secs.forEach(s => { const sl = presSlidesFromSec(s, { withSecCrumb: true, reduced: useRed }); if (sl.length) { sl[0].newSec = s.title; slides.push(...sl); } });
+    return { title: g.name, back: `#/nb/${nb.id}/${g.id}`, backLabel: g.name, secs, slides, hasExtra, extraCount, reduced: useRed };
   }
   if (kind === 'map') {
     const sec = secById(a);
     const map = sec && mapsOf(sec).find(m => m.id === b);
     if (!map) return null;
-    return { title: map.name || sec.title, back: `#/sec/${sec.id}/map`, backLabel: sec.title, secs: [sec], slides: presSlidesFromMap(sec, map), gradeSec: sec };
+    return { title: map.name || sec.title, back: `#/sec/${sec.id}/map`, backLabel: sec.title, secs: [sec], slides: presSlidesFromMap(sec, map), gradeSec: sec, hasExtra: false, extraCount: 0, reduced: false };
   }
   return null;
 }
@@ -9586,19 +9594,96 @@ function viewPresent(kind, a, b) {
   presRerender = false;
   if (!again || !presState || presState.key !== key) {
     // entrando (anche tornando dopo aver modificato gli appunti) rifaccio le diapositive;
-    // se era la stessa presentazione, riprendo dalla diapositiva dov’eri
-    const src = presSource(kind, a, b);
-    if (!src) return notFound('Questa presentazione');
+    // se la sezione/cartella ha paragrafi “In più”, chiedo prima se presentare la versione ridotta o completa
+    const srcFull = presSource(kind, a, b, { reduced: false });
+    if (!srcFull) return notFound('Questa presentazione');
     let mode = 'show';
     try { mode = localStorage.getItem('nb-pres-mode') || 'show'; } catch { /* niente */ }
     const old = presState && presState.key === key && !presState.done && !presState.onlyWeak ? presState : null;
-    const at = old ? Math.max(0, src.slides.findIndex(x => x.key === (old.list[old.i] || {}).key)) : 0;
-    presState = { key, src, all: src.slides, list: src.slides, i: at, step: 0, mode, phase: 'ask', rated: old ? old.rated : {}, done: false, onlyWeak: false };
+    let askVersion = false;
+    let counts = null;
+    let prefRed = false;
+    if (srcFull.hasExtra) {
+      const srcRed = presSource(kind, a, b, { reduced: true });
+      if (srcRed && srcRed.slides.length) {
+        askVersion = true;
+        counts = { red: srcRed.slides.length, full: srcFull.slides.length, extraCount: srcFull.extraCount };
+        prefRed = kind === 'sec' && typeof getSectionReduced === 'function' ? getSectionReduced(srcFull.secs[0]) : true;
+      }
+    }
+    const at = old && !askVersion ? Math.max(0, srcFull.slides.findIndex(x => x.key === (old.list[old.i] || {}).key)) : 0;
+    presState = {
+      key, src: srcFull, all: srcFull.slides, list: srcFull.slides, i: at, step: 0, mode, phase: 'ask',
+      rated: old && !askVersion ? old.rated : {}, done: false, onlyWeak: false,
+      reduced: false, askVersion, counts, prefRed
+    };
   }
   const P = presState;
   const src = P.src;
   document.body.classList.add('pres-on');
   offs.push(() => document.body.classList.remove('pres-on'));
+  const rerender = () => { presRerender = true; viewPresent(kind, a, b); const c = $('#presCard'); if (c) c.focus({ preventScroll: true }); };
+  // v5.36: schermata rapida di scelta Versione ridotta vs Versione completa
+  if (P.askVersion && P.counts) {
+    const { red, full, extraCount } = P.counts;
+    const pickVer = useRed => {
+      const nsrc = presSource(kind, a, b, { reduced: !!useRed });
+      if (!nsrc) return;
+      P.reduced = !!nsrc.reduced;
+      P.askVersion = false;
+      P.src = nsrc;
+      P.all = nsrc.slides;
+      P.list = nsrc.slides;
+      P.i = 0;
+      P.step = 0;
+      P.phase = 'ask';
+      P.rated = {};
+      P.done = false;
+      P.onlyWeak = false;
+      rerender();
+    };
+    setView(`
+      <div class="pres" id="pres">
+        <div class="pres-top">
+          <a class="pres-x" href="${src.back}" aria-label="Esci dalla presentazione" title="Esci (Esc)">✕</a>
+          <span class="pres-name">${esc(src.title)}</span>
+        </div>
+        <article class="pres-card is-end pres-pick-card" id="presCard" tabindex="0">
+          <div class="pres-pick">
+            <h2>Quale versione vuoi presentare?</h2>
+            <p class="pres-end-sub">${kind === 'grp' ? 'In questa cartella ci sono' : 'In questa sezione ci sono'} <strong>${extraCount === 1 ? '1 paragrafo “In più”' : `${extraCount} paragrafi “In più”`}</strong> (approfondimenti non indispensabili per passare l’esame).</p>
+            <div class="pres-pick-grid">
+              <button type="button" class="pres-pick-opt${P.prefRed ? ' is-pref' : ''}" data-pr-ver="reduced">
+                <span class="pres-pick-ic" aria-hidden="true">✂️</span>
+                <strong>Versione ridotta</strong>
+                <span>${red} ${red === 1 ? 'diapositiva' : 'diapositive'} · solo l’essenziale per l’esame</span>
+              </button>
+              <button type="button" class="pres-pick-opt${!P.prefRed ? ' is-pref' : ''}" data-pr-ver="full">
+                <span class="pres-pick-ic" aria-hidden="true">📄</span>
+                <strong>Versione completa</strong>
+                <span>${full} ${full === 1 ? 'diapositiva' : 'diapositive'} · inclusi tutti i paragrafi in più</span>
+              </button>
+            </div>
+            <p class="hint">Potrai passare da una versione all’altra in qualsiasi momento dalla barra in alto. <span class="kbd-hint">(Tasti 1 / 2 · Esc per uscire)</span></p>
+          </div>
+        </article>
+      </div>`);
+    $('#pres')?.addEventListener('click', e => {
+      const b = e.target.closest('[data-pr-ver]');
+      if (!b) return;
+      pickVer(b.dataset.prVer === 'reduced');
+    });
+    const onPickKey = e => {
+      if ($('#modalRoot').children.length) return;
+      if (e.key === 'Escape') { e.preventDefault(); go(src.back); }
+      else if (e.key === '1' || e.key.toLowerCase() === 'r') { e.preventDefault(); pickVer(true); }
+      else if (e.key === '2' || e.key.toLowerCase() === 'c') { e.preventDefault(); pickVer(false); }
+    };
+    document.addEventListener('keydown', onPickKey);
+    offs.push(() => document.removeEventListener('keydown', onPickKey));
+    setTimeout(() => $('[data-pr-ver]', $('#pres'))?.focus({ preventScroll: true }), 30);
+    return;
+  }
   const weakKeys = new Set(src.secs.flatMap(s => Object.keys(presWeakOf(s))));
   const weakInList = src.slides.filter(s => weakKeys.has(s.key));
   if (!src.slides.length) {
@@ -9620,8 +9705,8 @@ function viewPresent(kind, a, b) {
     <div class="pres-split">
       <div class="pres-presets" role="group" aria-label="Come dividere tutta la sezione">
         <span class="hint">Tutta la sezione:</span>
-        ${[['headings', 'Per titoli', 'Una diapositiva per ogni titolo'], ['auto', 'Standard', 'Gruppi di 3–4 punti'], ['items', 'Ogni voce', 'Una diapositiva per ogni voce principale']].map(([k, l, t]) => `<button type="button" class="btn sm ghost ${secOf && presCustomOf(secOf) && presCustomOf(secOf).preset === k ? 'on' : !presCustomOf(secOf || {}) && k === 'auto' ? 'on' : ''}" data-pr-preset="${k}" title="${t}">${l}</button>`).join('')}
-        ${secOf && secOf.fpCustom && secOf.presCustom ? '<button type="button" class="btn sm ghost" data-pr-preset="fp" title="Usa la stessa divisione dei blocchi della Prima passata">Come la Prima passata</button>' : ''}
+        ${[['headings', 'Per titoli', 'Una diapositiva per ogni titolo'], ['auto', 'Standard', 'Gruppi di 3–4 punti'], ['items', 'Ogni voce', 'Una diapositiva per ogni voce principale']].map(([k, l, t]) => `<button type="button" class="btn sm ghost ${secOf && presCustomOf(secOf, P.reduced) && presCustomOf(secOf, P.reduced).preset === k ? 'on' : !presCustomOf(secOf || {}, P.reduced) && k === 'auto' ? 'on' : ''}" data-pr-preset="${k}" title="${t}">${l}</button>`).join('')}
+        ${!P.reduced && secOf && secOf.fpCustom && secOf.presCustom ? '<button type="button" class="btn sm ghost" data-pr-preset="fp" title="Usa la stessa divisione dei blocchi della Prima passata">Come la Prima passata</button>' : ''}
       </div>
       <p class="hint">${s.atoms.length > 1 ? 'Tocca <strong>✂️ Dividi qui</strong> tra due parti per farne due diapositive (si salva nella sezione):' : 'Questa diapositiva è già una sola voce: puoi unirla a quella vicina.'}</p>
       ${s.atoms.map((md, k) => `${k > 0 ? `<button type="button" class="fp-cut-btn" data-pr-cut="${k}"><span>✂️ Dividi qui</span></button>` : ''}<div class="fp-atom-box notes">${s.steps[k]}</div>`).join('')}
@@ -9659,9 +9744,10 @@ function viewPresent(kind, a, b) {
     <div class="pres" id="pres">
       <div class="pres-top">
         <a class="pres-x" href="${src.back}" aria-label="Esci dalla presentazione" title="Esci (Esc)">✕</a>
-        <span class="pres-name">${esc(src.title)}${P.onlyWeak ? ' · da rivedere' : ''}</span>
+        <span class="pres-name">${esc(src.title)}${P.reduced ? ' · ridotta' : ''}${P.onlyWeak ? ' · da rivedere' : ''}</span>
         ${showLeft && !P.done ? `<span class="pres-left">${P.i + 1} / ${P.list.length}</span>` : ''}
         <span class="pres-sp"></span>
+        ${src.hasExtra ? `<button type="button" class="btn sm ${P.reduced ? 'pres-red-on' : 'ghost'}" data-pr="toggle-ver" aria-pressed="${P.reduced}" title="${P.reduced ? 'Stai presentando la versione ridotta: tocca per passare a quella completa' : 'Stai presentando la versione completa: tocca per passare a quella ridotta'}">${P.reduced ? '✂️<span class="pres-btn-l"> Ridotta</span>' : '📄<span class="pres-btn-l"> Completa</span>'}</button>` : ''}
         <span class="seg sm" role="group" aria-label="Modo">
           <button type="button" data-pr-mode="show" aria-pressed="${!explain}" title="I punti compaiono uno alla volta">Presenta</button>
           <button type="button" data-pr-mode="explain" aria-pressed="${explain}" title="Vedi solo il titolo, spieghi a voce, poi controlli">Spiega prima</button>
@@ -9685,7 +9771,6 @@ function viewPresent(kind, a, b) {
   hydrateImages($('#presCard'));
   $('.pres-step.is-new')?.scrollIntoView({ block: 'nearest' });
   if (P.done && src.gradeSec && $('#presGrade')) gradeBar(src.gradeSec, $('#presGrade'), { mode: 'oral', lite: explain ? ['half'] : ['read'] });
-  const rerender = () => { presRerender = true; viewPresent(kind, a, b); const c = $('#presCard'); if (c) c.focus({ preventScroll: true }); };
   // v4.99: il titolo della diapositiva: scritto da te o preso da una frase selezionata
   const setSlideTitle = async (sl, t) => {
     const sec = secById(sl.secId);
@@ -9696,7 +9781,7 @@ function viewPresent(kind, a, b) {
     if (Object.keys(next).length) sec.presTitles = next; else delete sec.presTitles;
     await saveSection(sec);
     // le diapositive si rifanno con il nuovo titolo, restando su questa
-    const fresh = presSource(kind, a, b);
+    const fresh = presSource(kind, a, b, { reduced: P.reduced });
     if (fresh) {
       const pos = P.i;
       P.src = fresh; P.all = fresh.slides;
@@ -9842,22 +9927,22 @@ function viewPresent(kind, a, b) {
     const ps = e.target.closest('[data-pr-preset]');
     if ((cut || mg || ps) && secOf) {
       let target = s.a0;
-      if (cut) { const at = s.a0 + +cut.dataset.prCut; await presSetCuts(secOf, m => [...m.cuts, at]); toast('Diapositiva divisa in due'); }
+      if (cut) { const at = s.a0 + +cut.dataset.prCut; await presSetCuts(secOf, m => [...m.cuts, at], 'custom', P.reduced); toast('Diapositiva divisa in due'); }
       else if (mg) {
         const o = sib(+mg.dataset.prMerge);
         if (!o) return;
         const cutAtom = +mg.dataset.prMerge < 0 ? s.a0 : o.a0;
         target = Math.min(s.a0, o.a0);
-        await presSetCuts(secOf, m => m.cuts.filter(c => c !== cutAtom));
+        await presSetCuts(secOf, m => m.cuts.filter(c => c !== cutAtom), 'custom', P.reduced);
         toast('Diapositive unite');
       } else {
         const pk = ps.dataset.prPreset;
-        if (pk === 'fp') { secOf.presCustom = { ...secOf.fpCustom }; await saveSection(secOf); }
-        else await presSetCuts(secOf, m => computePresetCuts(m.atoms, pk), pk);
+        if (pk === 'fp' && !P.reduced) { secOf.presCustom = { ...secOf.fpCustom }; await saveSection(secOf); }
+        else await presSetCuts(secOf, m => computePresetCuts(m.atoms, pk), pk, P.reduced);
         toast(pk === 'fp' ? 'Divisione come nella Prima passata' : `Divisione: ${({ headings: 'per titoli', auto: 'standard', items: 'ogni voce' })[pk]}`);
       }
       // rifaccio le diapositive e resto sullo stesso punto della sezione
-      const nsrc = presSource(...presArgs);
+      const nsrc = presSource(...presArgs, { reduced: P.reduced });
       if (!nsrc) return;
       P.src = nsrc;
       P.all = nsrc.slides;
@@ -9871,6 +9956,25 @@ function viewPresent(kind, a, b) {
     const b = e.target.closest('[data-pr]');
     if (!b || b.disabled) return;
     const k = b.dataset.pr;
+    const switchVersion = useRed => {
+      const nsrc = presSource(...presArgs, { reduced: !!useRed });
+      if (!nsrc || !nsrc.slides.length) { toast('Nessuna diapositiva in questa versione', 'err'); return; }
+      const curKey = (P.list[P.i] || {}).key || '';
+      P.reduced = !!nsrc.reduced;
+      P.src = nsrc;
+      P.all = nsrc.slides;
+      P.list = nsrc.slides;
+      P.onlyWeak = false;
+      P.done = false;
+      P.split = false;
+      const keepIdx = curKey ? nsrc.slides.findIndex(x => x.key === curKey) : -1;
+      P.i = keepIdx >= 0 ? keepIdx : 0;
+      P.step = 0;
+      P.phase = 'ask';
+      rerender();
+      toast(P.reduced ? `✂️ Versione ridotta (${nsrc.slides.length} diapositive)` : `📄 Versione completa (${nsrc.slides.length} diapositive)`);
+    };
+    if (k === 'toggle-ver') { switchVersion(!P.reduced); return; }
     if (k === 'split') { P.split = !P.split; rerender(); return; }
     if (k === 'next') next();
     else if (k === 'prev') prev();
@@ -9883,6 +9987,7 @@ function viewPresent(kind, a, b) {
     } else if (k === 'menu') {
       const opts = [
         { key: 'toc', label: '☰ Vai a una diapositiva…' },
+        ...(src.hasExtra ? [{ key: 'ver', label: P.reduced ? '📄 Passa alla versione completa' : '✂️ Passa alla versione ridotta' }] : []),
         ...(weakInList.length && !P.onlyWeak ? [{ key: 'weak', label: `Solo quelle da rivedere (${weakInList.length})` }] : []),
         ...(P.onlyWeak ? [{ key: 'all', label: 'Torna a tutte le diapositive' }] : []),
         { key: 'left', label: showLeft ? 'Nascondi quante ne mancano' : 'Mostra quante ne mancano' },
@@ -9891,6 +9996,7 @@ function viewPresent(kind, a, b) {
       ];
       const ch = await actionSheet('Presentazione', opts);
       if (!ch) return;
+      if (ch === 'ver') { switchVersion(!P.reduced); return; }
       if (ch === 'toc') {
         const to = await actionSheet('Vai a…', P.list.map((x, i) => ({ key: String(i), label: `${x.crumbs.length ? `${x.crumbs[x.crumbs.length - 1]} › ` : ''}${presPlain(x.title)}${x.more ? ' (continua)' : ''}` })));
         if (to !== null && to !== undefined && to !== '') { P.done = false; goSlide(+to); }

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="nb-ver" content="5.13">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Notebook – Test automatici (v5.35)</title>
+  <title>Notebook – Test automatici (v5.36)</title>
   <style>
     :root { font-family: system-ui, -apple-system, sans-serif; color-scheme: dark light; }
     body { max-width: 900px; margin: 24px auto; padding: 0 16px 60px; line-height: 1.5; background: #0f172a; color: #e2e8f0; }
@@ -469,6 +469,21 @@
       const r = eqAnalyzeDiff({ x, secs: [sec] });
       eq(r.d, 3);
       eq(r.suggest, null, 'Mai suggerire di abbassare un argomento segnato difficile dall’utente');
+    });
+
+    suite('14. Presenta: versione ridotta vs completa (v5.36)');
+    test('presSlidesFromSec genera meno diapositive e nasconde i paragrafi In più quando reduced=true', () => {
+      const sec = {
+        id: 'ps_t1',
+        title: 'Cervelletto',
+        md: '## Anatomia\n- Lobo anteriore\n- Lobo posteriore\n## Dettaglio da lode\n- Approfondimento istologico extra\n## Funzioni\n- Coordinazione motoria',
+        paraExtra: { '2:dettaglio da lode#1': 1 }
+      };
+      const full = presSlidesFromSec(sec, { reduced: false });
+      const red = presSlidesFromSec(sec, { reduced: true });
+      assert(full.some(sl => sl.title.includes('Dettaglio da lode') || sl.atoms.join(' ').includes('Approfondimento')), 'La versione completa deve includere il paragrafo In più');
+      assert(!red.some(sl => sl.title.includes('Dettaglio da lode') || sl.atoms.join(' ').includes('Approfondimento')), 'La versione ridotta deve escludere il paragrafo In più');
+      assert(red.length > 0 && red.length < full.length, `Ridotta (${red.length}) deve avere meno diapositive della completa (${full.length})`);
     });
 
     // Render risultati

@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.35';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.36';
 /* StudyHub Notebook — 06-app.js
    L’app intorno: impostazioni, StudyHub, link, guida, aiuto e tutorial, pagina Altro, Affianca, blocco note, Riprendi, protezione dei dati, avvio.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -1863,6 +1863,10 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.36", title: "Modalità Presenta: scelta tra Versione ridotta e Completa", html: `      <ul>
+        <li><strong>Scelta rapida all’apertura di ▶ Presenta</strong>: quando una sezione (o una cartella) contiene paragrafi segnati <em>⭐ In più</em>, prima di partire ti chiede se presentare la <strong>✂️ Versione ridotta</strong> (solo l’essenziale per l’esame) oppure la <strong>📄 Versione completa</strong>, mostrandoti subito il numero di diapositive di ciascuna.</li>
+        <li><strong>Cambio al volo durante la presentazione</strong>: dalla barra in alto (o dal menu ☰) puoi passare in qualsiasi momento tra <em>✂️ Ridotta</em> e <em>📄 Completa</em>. Le eventuali divisioni personalizzate delle diapositive in versione ridotta restano separate da quelle della versione completa.</li>
+      </ul>` },
   { v: "5.35", title: "Difficoltà intelligente (densità + andamento reale), Triage rapido e proposte di rialzo", html: `      <ul>
         <li><strong>Stima automatica ibrida (senza percentili forzati)</strong>: quando non imposti tu la difficoltà, l’app combina <em>densità di nozioni</em> (Cloze, 🔑 parole chiave, tabelle, immagini, flashcard, varianti d’esame e parole) con il tuo <em>andamento reale</em> (difficoltà FSRS, errori, punti rossi/arancio nel Cloze, voti di Interrogami ed esitazioni in Scioltezza all’orale).</li>
         <li><strong>⚖ Triage rapido difficoltà</strong>: in cima a <em>Preparazione all’esame</em> tocca <strong>⚖ Difficoltà</strong> per impostare in pochi secondi 🟢 Facile, 🟡 Media, 🔴 Difficile o Auto su ogni argomento — oppure su un’intera categoria in un colpo solo.</li>
