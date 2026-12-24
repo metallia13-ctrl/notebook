@@ -8,7 +8,7 @@
 
 :root {
   /* v5.13: la versione di questo file (l’app controlla che tutti i file siano della stessa) */
-  --nb-css-ver: '5.36';
+  --nb-css-ver: '5.37';
   --ui-font: "Bricolage Grotesque", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono-font: ui-monospace, "Cascadia Code", Consolas, monospace;
   --r-sm: 8px;
@@ -9711,4 +9711,143 @@ html.kb-open .oldock.is-min { display: none !important; }
   border-color: var(--warn, #d97706);
   color: var(--warn, #d97706);
   font-weight: 700;
+}
+
+/* =====================================================================
+   v5.37: Separazione domande d’esame + rivalutazione database + dubbi
+   ===================================================================== */
+.eq-li > .eq-split-b { flex: 0 0 auto; order: 1; }
+.eqsp-inputs { display: grid; gap: 8px; margin: 10px 0 8px; }
+.eqsp-trow { display: flex; align-items: flex-start; gap: 8px; }
+.eqsp-tcol { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.eqsp-merge-hint { font-size: 0.78rem; color: var(--accent); font-weight: 600; }
+.eqsp-badge {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-top: 5px;
+  border-radius: 50%;
+  font: 800 0.82rem/1 var(--ui-font);
+}
+.eqsp-badge.sm { width: 22px; height: 22px; margin-top: 0; font-size: 0.72rem; }
+.eqsp-badge.c0, .eqsp-pill.c0, .eqsp-b.c0.on { background: color-mix(in srgb, #38bdf8 22%, var(--surface)); color: #38bdf8; border-color: #38bdf8; }
+.eqsp-badge.c1, .eqsp-pill.c1, .eqsp-b.c1.on { background: color-mix(in srgb, #4ade80 22%, var(--surface)); color: #22c55e; border-color: #22c55e; }
+.eqsp-badge.c2, .eqsp-pill.c2, .eqsp-b.c2.on { background: color-mix(in srgb, #c084fc 22%, var(--surface)); color: #a855f7; border-color: #a855f7; }
+.eqsp-badge.c3, .eqsp-pill.c3, .eqsp-b.c3.on { background: color-mix(in srgb, #fb923c 22%, var(--surface)); color: #f97316; border-color: #f97316; }
+:root[data-theme="light"] .eqsp-badge.c0, :root[data-theme="light"] .eqsp-pill.c0, :root[data-theme="light"] .eqsp-b.c0.on { color: #0284c7; border-color: #0284c7; }
+:root[data-theme="light"] .eqsp-badge.c1, :root[data-theme="light"] .eqsp-pill.c1, :root[data-theme="light"] .eqsp-b.c1.on { color: #15803d; border-color: #15803d; }
+
+.eqsp-sum {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 10px;
+}
+.eqsp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 0.8rem;
+}
+.eqsp-pill.is-off { background: var(--surface-2); color: var(--muted); }
+.eqsp-warn { margin: 6px 0 10px; }
+.eqsp-ok-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 0 10px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--good, #16a34a) 40%, var(--line));
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--good, #16a34a) 9%, var(--surface));
+  font-size: 0.85rem;
+}
+.eqsp-occs {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  max-height: 44vh;
+  overflow-y: auto;
+  display: grid;
+  gap: 7px;
+}
+.eqsp-occ {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px 10px;
+  align-items: center;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+.eqsp-occ.is-doubt {
+  border-color: color-mix(in srgb, var(--warn, #d97706) 60%, var(--line));
+  border-left: 4px solid var(--warn, #d97706);
+  background: color-mix(in srgb, var(--warn, #d97706) 8%, var(--surface));
+}
+.eqsp-occ.is-disc { opacity: 0.58; }
+.eqsp-occ-txt { min-width: 0; display: grid; gap: 3px; }
+.eqsp-q { margin: 0; font-size: 0.9rem; line-height: 1.35; overflow-wrap: anywhere; }
+.eqsp-meta {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 0.77rem;
+  color: var(--muted);
+}
+.eqsp-why-d { color: var(--warn, #d97706); font-weight: 700; }
+.eqsp-why-a { color: var(--good, #16a34a); font-weight: 600; }
+.eqsp-why-u { color: var(--accent); font-weight: 600; }
+.eqsp-occ-btns { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; justify-content: flex-end; }
+.eqsp-b {
+  min-width: 30px;
+  height: 29px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font: 700 0.78rem/1 var(--ui-font);
+  cursor: pointer;
+}
+.eqsp-b:hover { color: var(--text); border-color: var(--muted); }
+.eqsp-b.is-both.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.eqsp-b.is-drop.on { background: var(--danger-soft); color: var(--danger); border-color: var(--danger); }
+
+.eqsp-secs-box {
+  margin: 4px 0 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+.eqsp-secs-box summary { cursor: pointer; font-weight: 700; font-size: 0.88rem; }
+.eqsp-secs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+.eqsp-sec-col {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.eqsp-sec-h { display: flex; align-items: center; gap: 6px; font-size: 0.84rem; margin-bottom: 4px; }
+@media (max-width: 580px) {
+  .eqsp-occ { grid-template-columns: 1fr; }
+  .eqsp-occ-btns { justify-content: flex-start; }
 }

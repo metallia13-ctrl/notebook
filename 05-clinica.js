@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['05-clinica.js'] = '5.36';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['05-clinica.js'] = '5.37';
 /* StudyHub Notebook — 05-clinica.js
    Materie cliniche: glossario e note cliniche, diagnosi differenziale, sezioni speciali (microbiologia, atlanti, farmacologia, diario), score, domande d’esame, semeiotica, laboratorio, casi clinici.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -3482,9 +3482,9 @@ Data Appello | Anno | Studente (Telegram) | Domanda Originale (Testo Esatto) | A
 - Data Appello: la data dell’esame in formato GG/MM/AAAA (se manca, quella del messaggio).
 - Studente (Telegram): il nome di chi racconta.
 - Domanda Originale: il testo come l’ha scritto lo studente.
-- Argomento Normalizzato: lo stesso nome per le domande uguali scritte in modi diversi (per esempio “archicorteccia” e “archipallio” → “Formazione dell’ippocampo”).
+- Argomento Normalizzato: lo stesso nome per le domande uguali scritte in modi diversi (per esempio “archicorteccia” e “archipallio” → “Formazione dell’ippocampo”). NON accorpare mai argomenti distinti in un’unica voce (es. tieni separati “Nuclei dei nervi oculomotori” e “Via ottica”): se uno studente ha ricevuto due argomenti nella stessa frase, crea due righe separate.
 - Macro-Categoria: la parte del programma (per esempio “Tronco encefalico e nervi cranici”), sempre con gli stessi nomi.
-Non inventare domande: solo quelle raccontate nei messaggi.`;
+Se hai dubbi su come dividere o accorpare alcune domande, elencale prima chiedendomi come preferisco considerarle. Non inventare domande: solo quelle raccontate nei messaggi.`;
 // numeri di Excel che sono date (giorni dal 1900)
 const xlDate = v => { const n = +v; if (!/^\d{5}(\.\d+)?$/.test(String(v)) || n < 20000 || n > 80000) return String(v || '').trim(); const d = new Date(Date.UTC(1899, 11, 30) + n * 86400000); return d.toISOString().slice(0, 10); };
 // date italiane (27/04/2026) o di Excel → 2026-04-27
@@ -3534,7 +3534,7 @@ function eqMeta(x) {
 }
 
 /* ---------- Pagina delle domande d’esame ---------- */
-const eqState = { q: '', nb: '', prof: '', year: '', cat: '', sort: 'freq', onlyUnlinked: false };
+const eqState = { q: '', nb: '', prof: '', year: '', cat: '', sort: 'freq', onlyUnlinked: false, onlyCompound: false };
 function eqFiltered() {
   const toks = foldAccents(eqState.q).split(/\s+/).filter(Boolean);
   let list = examQs().filter(x => (!eqState.nb || eqSubjKey(x) === eqState.nb)
@@ -3542,6 +3542,7 @@ function eqFiltered() {
     && (!eqState.prof || (x.occ || []).some(o => o.prof === eqState.prof))
     && (!eqState.year || (x.occ || []).some(o => eqYear(o) === eqState.year))
     && (!eqState.onlyUnlinked || !eqHasLinkedSec(x))
+    && (!eqState.onlyCompound || eqLooksCompound(x))
     && (!toks.length || toks.every(t => foldAccents(`${x.q} ${x.a || ''} ${eqCat(x)} ${(x.tags || []).join(' ')} ${eqVariants(x).join(' ')} ${eqLiveSecs(x).map(s => s.title).join(' ')}`).includes(t))));
   const last = x => (x.occ || []).map(o => o.date || o.year || '').sort().pop() || '';
   const bad = x => (x.stats?.ko || 0) - (x.stats?.ok || 0) * 0.5;
@@ -3577,6 +3578,8 @@ function viewExamQ(p1, p2) {
   const st = eqState.nb ? eqStructOf(eqState.nb) : null;
   const unlinkedList = inSubj.filter(x => !eqHasLinkedSec(x));
   if (!unlinkedList.length && eqState.onlyUnlinked) eqState.onlyUnlinked = false;
+  const compoundList = inSubj.filter(x => eqLooksCompound(x));
+  if (!compoundList.length && eqState.onlyCompound) eqState.onlyCompound = false;
   setView(`
     <header class="page-head">
       <div><h1>Domande d’esame</h1><p class="lede">${all.length ? `${all.length} argomenti, ${all.reduce((a, x) => a + eqFreq(x), 0)} domande raccontate. ` : ''}Quelle uscite agli esami: le stesse domande si sommano, così vedi cosa chiedono di più.</p></div>
@@ -3601,6 +3604,7 @@ function viewExamQ(p1, p2) {
           <button class="btn ghost" type="button" data-act="eq-struct">${st ? 'Struttura dell’esame' : 'Imposta la struttura dell’esame'}</button>
           <button class="btn ghost" type="button" data-act="eq-real">Un appello vero</button>
           <button class="btn ghost" type="button" data-act="eq-rescan" title="Scansiona tutti i notebook per collegare automaticamente le sezioni correlate">🔗 Riscansiona sezioni</button>
+          ${compoundList.length ? `<button class="btn ${eqState.onlyCompound ? 'primary' : 'ghost'}" type="button" data-act="eq-compound-tog" title="Mostra le domande che sembrano accorpare più argomenti da separare">✂️ Da separare (${compoundList.length})</button>` : ''}
           <button class="btn ghost" type="button" data-act="eq-export">Scarica in Excel</button>
         </div>
         ${st ? `<p class="hint eq-st-sum">${esc(eqSubjLabel(eqState.nb))}: ${st.parts.map(p => `${esc(p.name)} (${p.n})`).join(' · ')}${st.notes ? ` · ${esc(st.notes.slice(0, 120))}` : ''}</p>` : ''}
@@ -3630,7 +3634,7 @@ function viewExamQ(p1, p2) {
     box.innerHTML = list.slice(0, 400).map(x => {
       const vars = eqVariants(x);
       return `
-      <li class="eq-li">${(() => { const ls = eqLiveSecs(x); return ls.length ? `<button type="button" class="btn sm ghost eq-open" data-eq-open="${ls.map(z => z.id).join(',')}" title="${ls.length > 1 ? `Apri una delle ${ls.length} pagine collegate, in Cloze` : 'Apri la pagina collegata, in Cloze'}" aria-label="Apri l’argomento in Cloze">📖${ls.length > 1 ? ` ${ls.length}` : ''}</button>` : ''; })()}<button type="button" class="row" data-eq="${x.id}">
+      <li class="eq-li">${(() => { const ls = eqLiveSecs(x); const cmp = eqLooksCompound(x); return `${cmp ? `<button type="button" class="btn sm ghost eq-split-b" data-eq-split="${x.id}" title="Questa voce sembra accorpare più argomenti: tocca per separarla e rivalutare il database" aria-label="Separa argomento">✂️</button>` : ''}${ls.length ? `<button type="button" class="btn sm ghost eq-open" data-eq-open="${ls.map(z => z.id).join(',')}" title="${ls.length > 1 ? `Apri una delle ${ls.length} pagine collegate, in Cloze` : 'Apri la pagina collegata, in Cloze'}" aria-label="Apri l’argomento in Cloze">📖${ls.length > 1 ? ` ${ls.length}` : ''}</button>` : ''}`; })()}<button type="button" class="row" data-eq="${x.id}">
         <span class="eq-n" title="Volte che è uscita">${eqFreq(x)}×</span>
         <span class="row-main">
           <span class="row-title eq-q">${esc(x.q)}${!eqHasLinkedSec(x) ? ' <span class="eq-nosec-tag">⚠ senza sezione</span>' : ''}</span>
@@ -3656,6 +3660,7 @@ function viewExamQ(p1, p2) {
   on('[data-act="eq-struct"]', 'click', async () => { const k = await eqPickSubject('Struttura dell’esame: quale materia?'); if (k && await eqStructSheet(k)) route(); });
   on('[data-act="eq-rescan"]', 'click', async () => { if (await eqRescanSheet(eqFiltered())) route(); });
   on('[data-act="eq-unlinked-tog"]', 'click', () => { eqState.onlyUnlinked = !eqState.onlyUnlinked; route(); });
+  on('[data-act="eq-compound-tog"]', 'click', () => { eqState.onlyCompound = !eqState.onlyCompound; route(); });
   on('[data-act="eq-rescan-unlinked"]', 'click', async () => { if (await eqRescanSheet(unlinkedList)) route(); });
   on('[data-act="eq-export"]', 'click', async () => {
     const list = eqFiltered();
@@ -3670,6 +3675,13 @@ function viewExamQ(p1, p2) {
     toast('File Excel pronto: una riga per ogni volta che una domanda è uscita, come il modello');
   });
   $('#eqList')?.addEventListener('click', async e => {
+    const sp = e.target.closest('[data-eq-split]');
+    if (sp) {
+      e.stopPropagation();
+      const x = examQs().find(r => r.id === sp.dataset.eqSplit);
+      if (x && await eqSplitSheet(x)) route();
+      return;
+    }
     const b = e.target.closest('[data-eq]');
     if (!b) return;
     const x = examQs().find(r => r.id === b.dataset.eq);
@@ -3728,6 +3740,7 @@ function eqSheet(x, preset = {}) {
       ${!isNew && (r.stats?.ok || r.stats?.ko) ? `<p class="hint">Nell’allenamento: la sapevi ${r.stats.ok || 0} volte, non la sapevi ${r.stats.ko || 0}.</p>` : ''}
       <div class="modal-actions">
         ${isNew ? '' : '<button class="btn ghost danger" type="button" data-eqx="del">Elimina</button>'}
+        ${isNew ? '' : '<button class="btn" type="button" data-eqx="split" title="Separa questa voce in 2 o più argomenti distinti e rivaluta tutte le domande del database">✂️ Separa</button>'}
         ${!isNew && eqHasLinkedSec(r) ? `<button class="btn" type="button" data-eqx="open" title="Apri la pagina collegata in Cloze">📖 Apri l’argomento</button>` : ''}
         ${isNew ? '' : `<button class="btn" type="button" data-eqx="outline" title="La frase d’apertura e i punti nell’ordine in cui dirli">${outlineOf(r) ? 'Scaletta ✓' : 'Scaletta per l’orale'}</button>`}
         <button class="btn ghost" type="button" data-eqx="no">Annulla</button>
@@ -3810,6 +3823,7 @@ function eqSheet(x, preset = {}) {
       const k = b.dataset.eqx;
       if (k === 'no') sh.close(false);
       if (k === 'outline') { sh.close(false); await outlineSheet(r); route(); return; }
+      if (k === 'split') { sh.close(false); if (await eqSplitSheet(r)) route(); return; }
       if (k === 'open') { const ids = secIds.map(id => eqResolveLiveSec(id)?.id).filter(Boolean); sh.close(false); setTimeout(() => eqOpenSecs(ids), 60); return; }
       if (k === 'occ') { readOcc(); occ.push({ prof: occ[occ.length - 1]?.prof || '', year: String(new Date().getFullYear()), date: '', src: '', text: '' }); drawOcc(); }
       if (k === 'del') {
@@ -3846,6 +3860,711 @@ function eqSheet(x, preset = {}) {
       }
     });
     setTimeout(() => (isNew ? $('#eqQt', sh.el) : null)?.focus(), 40);
+  });
+}
+
+
+/* =====================================================================
+   v5.37: Separazione domande d’esame + rivalutazione del database reale
+   Permette di dividere un argomento accorpato (es. “Nuclei dei nervi
+   oculomotori e via ottica”) in 2+ argomenti distinti, riassegnando ogni
+   singola domanda reale (occ) e ogni sezione collegata. Quando ci sono
+   dubbi (formulazione ambigua, generica o che nomina più argomenti),
+   chiede esplicitamente all’utente cosa fare prima di applicare.
+   ===================================================================== */
+const EQ_SPLIT_PHRASES_KEEP = /^(?:anatomia|fisiologia|istologia|struttura|funzion[ei]|rapporti|decorso|origine|vascolarizzazione|innervazione|drenaggio|diagnosi|terapia|clinica|eziologia|patogenesi|classificazione|complicanze|sintomi|segni|generalita|cenni|basi|meccanismo|meccanismi)$/i;
+
+function eqCapFirst(s) {
+  const t = String(s || '').trim().replace(/^[,;:/–—\-+]+|[,;:/–—\-+]+$/g, '').trim();
+  if (!t) return '';
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
+// Propone una divisione automatica se il titolo sembra accorpare 2+ argomenti distinti
+function eqSuggestSplitTitles(title) {
+  const raw = String(title || '').trim();
+  if (!raw || raw.length < 8) return [];
+  const cleanPart = p => eqCapFirst(p.replace(/\s+/g, ' ').trim());
+  const validParts = arr => {
+    const out = [];
+    const seen = new Set();
+    for (const p of arr) {
+      const c = cleanPart(p);
+      const nf = foldAccents(c).replace(/[^a-z0-9]+/g, ' ').trim();
+      if (nf.length < 4 || EQ_SPLIT_PHRASES_KEEP.test(nf) || seen.has(nf)) continue;
+      seen.add(nf);
+      out.push(c);
+    }
+    return out;
+  };
+  // 1) Separatori espliciti forti: / ; + | —
+  for (const sep of [/\s*[;/|+]\s*/, /\s+[–—]\s+/]) {
+    if (sep.test(raw)) {
+      const ps = validParts(raw.split(sep));
+      if (ps.length >= 2) return ps.slice(0, 5);
+    }
+  }
+  // 2) Virgole seguite da "e"/"ed" (es. "A, B e C") o singola " e " / " ed " tra due sintagmi corposi
+  // Evita di spezzare dentro parentesi tonde
+  const splitOutsideParens = (str, re) => {
+    const out = [];
+    let depth = 0, cur = '';
+    for (let i = 0; i < str.length; i++) {
+      const ch = str[i];
+      if (ch === '(') depth++;
+      else if (ch === ')' && depth > 0) depth--;
+      if (depth === 0) {
+        const rest = str.slice(i);
+        const m = rest.match(re);
+        if (m && m.index === 0) {
+          out.push(cur);
+          cur = '';
+          i += m[0].length - 1;
+          continue;
+        }
+      }
+      cur += ch;
+    }
+    out.push(cur);
+    return out;
+  };
+  const byCommaAnd = splitOutsideParens(raw, /^(?:\s*,\s*(?:ed?\s+)?|\s+ed?\s+)/i);
+  if (byCommaAnd.length >= 2) {
+    const ps = validParts(byCommaAnd);
+    // Verifica che non sia una coppia tipo "Anatomia e funzione del..." (primo pezzo generico) o singola parola troppo corta
+    if (ps.length >= 2 && ps.every(p => p.length >= 5) && !ps.some(p => EQ_SPLIT_PHRASES_KEEP.test(foldAccents(p).trim()))) {
+      // Controlla che almeno un pezzo abbia 2+ parole oppure entrambi abbiano lunghezza >= 6 (es. "Talamo e ipotalamo", "Nuclei oculomotori e via ottica")
+      if (ps.some(p => p.split(/\s+/).length >= 2) || ps.every(p => p.length >= 6)) {
+        return ps.slice(0, 5);
+      }
+    }
+  }
+  return [];
+}
+
+function eqLooksCompound(x) {
+  if (!x || !x.q) return false;
+  return eqSuggestSplitTitles(x.q).length >= 2;
+}
+
+// Ricava parole/radici distintive per ciascun target di separazione (titolo + eventuali sezioni corrispondenti)
+function eqTargetProfiles(targets, baseX) {
+  const nbId = baseX?.notebookId || '';
+  const norm = t => foldAccents(String(t || '')).replace(/[^a-z0-9]+/g, ' ').trim();
+  const baseStems = targets.map(t => eqStems(t));
+  // Parole condivise da tutti i target pesano meno (es. "nervi", "via") rispetto a quelle distintive ("ottica", "oculomotori")
+  const freq = new Map();
+  baseStems.forEach(arr => arr.forEach(st => freq.set(st, (freq.get(st) || 0) + 1)));
+
+  const linkedSecs = eqLiveSecs(baseX);
+  const poolSecs = nbId ? secsOf(nbId) : liveSecs();
+
+  return targets.map((title, idx) => {
+    const nt = norm(title);
+    const ownStems = baseStems[idx];
+    const uniqueStems = ownStems.filter(st => (freq.get(st) || 0) === 1);
+    // Sezioni correlate al singolo target (tra quelle già collegate o nel notebook)
+    const secStems = new Set();
+    const matchedSecs = [];
+    const checkSec = s => {
+      const snt = norm(s.title);
+      const sst = eqStems(s.title);
+      const uHit = uniqueStems.filter(st => sst.includes(st)).length;
+      const oHit = ownStems.filter(st => sst.includes(st)).length;
+      const direct = (nt.length >= 4 && snt.includes(nt)) || (snt.length >= 4 && nt.includes(snt));
+      if (direct || (uniqueStems.length && uHit >= Math.ceil(uniqueStems.length * 0.5)) || (!uniqueStems.length && oHit >= Math.max(1, Math.ceil(ownStems.length * 0.6)))) {
+        matchedSecs.push(s);
+        // Aggiungi titoli interni (H2/H3) come vocabolario ausiliario per riconoscere le domande Telegram (es. chiasma → via ottica)
+        const heads = [...String(s.md || '').matchAll(/^#{1,4}\s+(.+)$/gm)].map(m => stripMarks(stripCloze(m[1])));
+        eqStems(`${s.title} ${heads.join(' ')}`).forEach(st => secStems.add(st));
+      }
+    };
+    linkedSecs.forEach(checkSec);
+    if (!matchedSecs.length) poolSecs.forEach(checkSec);
+    return {
+      idx, title, normTitle: nt, ownStems, uniqueStems, secStems,
+      matchedSecIds: new Set(matchedSecs.map(s => s.id))
+    };
+  });
+}
+
+// Classifica una singola domanda reale del database rispetto ai target; segnala SEMPRE 'doubt' quando c’è ambiguità o doppio argomento!
+function eqClassifyOccForSplit(o, profiles) {
+  const txt = String(o?.text || '').trim();
+  if (!txt) {
+    return { status: 'doubt', doubtKind: 'empty', assigned: [], suggested: [], scores: profiles.map(() => 0), why: 'nessun testo originale salvato' };
+  }
+  const norm = t => foldAccents(String(t || '')).replace(/[^a-z0-9]+/g, ' ').trim();
+  const qNorm = ` ${norm(txt)} `;
+  const qStems = new Set(eqStems(txt));
+  const scores = profiles.map(p => {
+    let sc = 0;
+    if (p.normTitle.length >= 4 && qNorm.includes(` ${p.normTitle} `)) sc += 4.0;
+    const uHits = p.uniqueStems.filter(st => qStems.has(st)).length;
+    const oHits = p.ownStems.filter(st => qStems.has(st)).length;
+    const sharedHits = Math.max(0, oHits - uHits);
+    if (uHits) sc += uHits * 2.2 + (p.uniqueStems.length ? (uHits / p.uniqueStems.length) * 1.2 : 0);
+    if (sharedHits) sc += sharedHits * 0.45;
+    // Bonus dalle parole dei titoli/paragrafi delle sezioni del target (es. "chiasma" -> Via ottica)
+    let secHits = 0;
+    qStems.forEach(st => {
+      if (p.secStems.has(st) && !profiles.some(op => op !== p && op.secStems.has(st))) secHits++;
+    });
+    if (secHits) sc += Math.min(2.4, secHits * 0.9);
+    return +sc.toFixed(2);
+  });
+
+  const ranked = scores.map((s, i) => ({ s, i })).sort((a, b) => b.s - a.s);
+  const top = ranked[0], sec = ranked[1] || { s: 0, i: -1 };
+  const strong = ranked.filter(r => r.s >= 1.8);
+
+  if (top.s < 0.85) {
+    return { status: 'doubt', doubtKind: 'ambiguous', assigned: [], suggested: [], scores, why: 'nessuna parola chiave chiara per scegliere' };
+  }
+  // Nomina chiaramente due o più argomenti insieme (es. "via ottica e riflesso oculomotore")
+  if (strong.length >= 2 && sec.s >= top.s * 0.48) {
+    return {
+      status: 'doubt',
+      doubtKind: 'both',
+      assigned: [],
+      suggested: strong.map(r => r.i),
+      scores,
+      why: `sembra citare più argomenti (${strong.map(r => profiles[r.i].title).join(' + ')})`
+    };
+  }
+  // Punteggio vicino tra i primi due → dubbio!
+  if (sec.s > 0 && top.s < sec.s * 1.55) {
+    return {
+      status: 'doubt',
+      doubtKind: 'ambiguous',
+      assigned: [],
+      suggested: [top.i, sec.i],
+      scores,
+      why: 'corrispondenza incerta tra più argomenti'
+    };
+  }
+  return { status: 'auto', doubtKind: '', assigned: [top.i], suggested: [top.i], scores, why: `corrispondenza netta con “${profiles[top.i].title}”` };
+}
+
+// Rivalutazione opzionale tramite AI (istruita esplicitamente a segnalare “doubt” in caso di dubbio)
+async function eqClassifyOccsWithAI(origTitle, targets, occs) {
+  const listTxt = occs.map((o, i) => `${i}: "${String(o.text || '(nessun testo)').replace(/"/g, "'")}"${o.date ? ` [${o.date}]` : ''}`).join('\n');
+  const tgtTxt = targets.map((t, i) => `${i}: ${t}`).join('\n');
+  const system = `Stai aiutando uno studente di medicina a separare un argomento d’esame accorpato in argomenti distinti, riassegnando le singole domande originali raccolte da Telegram.
+REGOLA FONDAMENTALE: se una domanda è ambigua, troppo generica, senza testo, oppure hai qualsiasi dubbio su come dividerla/considerarla, segnala SEMPRE "doubt": true (e indica in "why" il motivo del dubbio) così lo studente decide di persona.
+Se invece la domanda cita chiaramente entrambi/più argomenti insieme, metti tutti gli indici in "targets" E imposta "doubt": true con "kind": "both" così lo studente conferma se duplicarla su entrambi o assegnarla a uno solo.
+Rispondi SOLO con JSON valido:
+{"items": [{"i": 0, "targets": [0], "doubt": false, "kind": "", "why": "motivo breve"}]}`;
+  const text = `Argomento originale accorpato: ${origTitle}\n\nNuovi argomenti separati:\n${tgtTxt}\n\nDomande originali dal database:\n${listTxt}`;
+  const res = await AI.generate({ system, text, json: true, maxTokens: 6000 });
+  const raw = String(res.text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
+  const obj = JSON.parse(raw);
+  const arr = Array.isArray(obj?.items) ? obj.items : [];
+  const out = new Map();
+  arr.forEach(it => {
+    const i = +it.i;
+    if (!Number.isInteger(i) || i < 0 || i >= occs.length) return;
+    const tgts = (Array.isArray(it.targets) ? it.targets : []).map(Number).filter(n => Number.isInteger(n) && n >= 0 && n < targets.length);
+    const doubt = !!it.doubt || !tgts.length || tgts.length > 1;
+    out.set(i, {
+      status: doubt ? 'doubt' : 'auto',
+      doubtKind: doubt ? (tgts.length > 1 || it.kind === 'both' ? 'both' : 'ambiguous') : '',
+      assigned: doubt ? [] : tgts,
+      suggested: tgts,
+      why: String(it.why || (doubt ? 'dubbio segnalato dall’AI' : 'assegnata dall’AI')).slice(0, 120)
+    });
+  });
+  return out;
+}
+
+// Applica la separazione di x nei nuovi argomenti, rivalutando banca, sezioni e piano esame (con Undo completo!)
+async function eqApplySplit(x, targets, occChoices, secChoicesByTarget) {
+  const now = Date.now();
+  const subjK = eqSubjKey(x);
+  const bankKey = r => eqKey(r.q, r.notebookId || `subj:${foldAccents(r.subject || '')}`);
+  const oKey = o => `${o.date || ''}|${foldAccents(o.src || '')}|${foldAccents(o.text || '')}`;
+  const origOccs = (x.occ || []).filter(o => o && (o.prof || o.year || o.date || o.src || o.text));
+
+  // Snapshot completo per Annulla
+  const snapOrig = JSON.parse(JSON.stringify(x));
+  const existingTargetsSnap = [];
+  const createdIds = [];
+  const toPut = [];
+
+  // Raggruppa occ per target
+  const occBuckets = targets.map(() => []);
+  occChoices.forEach((choice, oi) => {
+    const o = origOccs[oi];
+    if (!o || !choice || !Array.isArray(choice.assigned) || !choice.assigned.length) return;
+    choice.assigned.forEach(ti => {
+      if (ti >= 0 && ti < occBuckets.length) occBuckets[ti].push({ ...o });
+    });
+  });
+
+  // Trova eventuali record già esistenti nella stessa materia con lo stesso titolo di un target
+  const otherBank = new Map(examQs().filter(r => r.id !== x.id).map(r => [bankKey(r), r]));
+
+  let reusedOrig = false;
+  const resultIds = [];
+  const mergedCount = { existing: 0, created: 0 };
+
+  for (let ti = 0; ti < targets.length; ti++) {
+    const title = targets[ti].trim();
+    if (!title) continue;
+    const key = eqKey(title, x.notebookId || `subj:${foldAccents(x.subject || '')}`);
+    const bucket = occBuckets[ti];
+    const secsForT = [...new Set((secChoicesByTarget[ti] || []).map(id => eqResolveLiveSec(id)?.id).filter(Boolean))];
+    const existing = otherBank.get(key);
+    if (existing) {
+      existingTargetsSnap.push({ rec: existing, snap: JSON.parse(JSON.stringify(existing)) });
+      const oldOcc = (existing.occ || []).filter(v => v && (v.prof || v.year || v.date || v.src || v.text));
+      const mergedOcc = [...oldOcc];
+      for (const o of bucket) {
+        if (!((o.date || o.src) && mergedOcc.some(v => oKey(v) === oKey(o)))) mergedOcc.push(o);
+      }
+      existing.occ = mergedOcc.length ? mergedOcc : [{}];
+      existing.secIds = [...new Set([...eqLiveSecs(existing).map(s => s.id), ...secsForT])];
+      if (!existing.cat && x.cat) existing.cat = x.cat;
+      existing.updated = now;
+      if (!toPut.includes(existing)) toPut.push(existing);
+      resultIds.push(existing.id);
+      mergedCount.existing++;
+    } else if (!reusedOrig) {
+      reusedOrig = true;
+      x.q = title;
+      x.occ = bucket.length ? bucket : [{}];
+      x.secIds = secsForT;
+      delete x.diffDismissSig;
+      x.updated = now;
+      toPut.push(x);
+      resultIds.push(x.id);
+    } else {
+      const nr = {
+        id: uid(),
+        kind: 'examq',
+        notebookId: x.notebookId || '',
+        subject: x.subject || '',
+        q: title,
+        a: '',
+        cat: x.cat || '',
+        secIds: secsForT,
+        occ: bucket.length ? bucket : [{}],
+        tags: [...(x.tags || [])],
+        created: now + ti,
+        updated: now
+      };
+      if (x.restudy) nr.restudy = now;
+      state.links.push(nr);
+      toPut.push(nr);
+      createdIds.push(nr.id);
+      resultIds.push(nr.id);
+      mergedCount.created++;
+    }
+  }
+
+  let removedOrig = false;
+  if (!reusedOrig) {
+    // Tutti i target si sono uniti a record già esistenti: rimuovo la vecchia voce accorpata
+    removedOrig = true;
+    await removeRecords([{ store: 'links', rec: x }]);
+  }
+  if (toPut.length) {
+    await DB.bulkPut('links', toPut);
+    scheduleSync();
+  }
+
+  // Se c’è un piano di preparazione per questa materia e l’originale è stato rimosso, pulisci i riferimenti orfani
+  const prep = eqPrepOf(subjK);
+  const prepSnap = prep && prep.plan ? JSON.parse(JSON.stringify(prep.plan)) : null;
+  if (removedOrig && prep && prep.plan) {
+    if (prep.plan.log) delete prep.plan.log[x.id];
+    if (prep.plan.pins) delete prep.plan.pins[x.id];
+    if (prep.plan.away) delete prep.plan.away[x.id];
+    await saveLink(prep);
+  }
+
+  return {
+    count: resultIds.length,
+    mergedExisting: mergedCount.existing,
+    undo: async () => {
+      const uNow = Date.now();
+      // Rimuovi i nuovi record creati
+      const toRemove = createdIds.map(id => state.links.find(l => l.id === id)).filter(Boolean);
+      if (toRemove.length) await removeRecords(toRemove.map(rec => ({ store: 'links', rec })));
+      // Ripristina i record esistenti eventualmente modificati
+      const uPut = [];
+      for (const { rec, snap } of existingTargetsSnap) {
+        Object.keys(rec).forEach(k => delete rec[k]);
+        Object.assign(rec, snap, { updated: uNow });
+        uPut.push(rec);
+      }
+      // Ripristina x originale
+      if (removedOrig) {
+        const restored = { ...snapOrig, updated: uNow };
+        state.links.push(restored);
+        uPut.push(restored);
+      } else {
+        Object.keys(x).forEach(k => delete x[k]);
+        Object.assign(x, snapOrig, { updated: uNow });
+        uPut.push(x);
+      }
+      if (prep && prepSnap !== null) {
+        prep.plan = prepSnap;
+        prep.updated = uNow;
+        uPut.push(prep);
+      }
+      if (uPut.length) {
+        await DB.bulkPut('links', uPut);
+        scheduleSync();
+      }
+    }
+  };
+}
+
+// Wizard a 2 passi: 1) Titoli dei nuovi argomenti  2) Rivalutazione database domande reali (chiede SEMPRE sui dubbi!) + sezioni
+function eqSplitSheet(x) {
+  return new Promise(resolve => {
+    if (!x) { resolve(false); return; }
+    const origOccs = (x.occ || []).filter(o => o && (o.prof || o.year || o.date || o.src || o.text));
+    const suggested = eqSuggestSplitTitles(x.q);
+    let titles = suggested.length >= 2 ? [...suggested] : [x.q, ''];
+    let step = 1;
+    let choices = [];     // per ogni occ: { status: 'auto'|'doubt'|'user', doubtKind, assigned: number[], suggested: number[], why }
+    let secPicks = [];    // per ogni target: Set(secId)
+    let secPool = [];     // sezioni candidate da mostrare (live secs di x + suggerite)
+    let onlyDoubts = false;
+    const bankKey = r => eqKey(r.q, r.notebookId || `subj:${foldAccents(r.subject || '')}`);
+    const otherBank = new Map(examQs().filter(r => r.id !== x.id).map(r => [bankKey(r), r]));
+
+    const sh = openSheet('<div id="eqSpRoot"></div>', { label: 'Separa domanda d’esame', onClose: v => resolve(!!v) });
+    const root = $('#eqSpRoot', sh.el);
+
+    const buildStep2Data = () => {
+      const profiles = eqTargetProfiles(titles, x);
+      choices = origOccs.map(o => eqClassifyOccForSplit(o, profiles));
+      // Sezioni: rivaluta sia quelle già collegate a x, sia i suggerimenti dai notebook
+      const baseSecs = eqLiveSecs(x);
+      const poolMap = new Map(baseSecs.map(s => [s.id, s]));
+      secPicks = titles.map((t, ti) => {
+        const set = new Set();
+        const prof = profiles[ti];
+        prof.matchedSecIds.forEach(id => {
+          const s = secById(id);
+          if (s && !s.archived) { poolMap.set(s.id, s); set.add(s.id); }
+        });
+        const scan = eqScanSections([{ ...x, q: t, secIds: [], occ: [] }], { allNbs: true, onlyEmpty: false, includeBody: false, max: 3 })[0];
+        if (scan) {
+          scan.hits.forEach(h => {
+            poolMap.set(h.sec.id, h.sec);
+            if (!set.size && h.sc >= 1.5) set.add(h.sec.id);
+          });
+        }
+        return set;
+      });
+      secPool = [...poolMap.values()];
+      onlyDoubts = choices.some(c => c.status === 'doubt');
+    };
+
+    const draw = () => {
+      if (step === 1) {
+        const existingNotes = titles.map(t => {
+          const k = t.trim() ? eqKey(t.trim(), x.notebookId || `subj:${foldAccents(x.subject || '')}`) : '';
+          return k && otherBank.has(k) ? otherBank.get(k) : null;
+        });
+        root.innerHTML = `
+          <h2>✂️ Separa domanda d’esame</h2>
+          <p class="sheet-sub">Origine: <strong>${esc(x.q)}</strong> (${origOccs.length} ${origOccs.length === 1 ? 'domanda reale nel database' : 'domande reali nel database'}).</p>
+          <p class="hint">Indica i nuovi argomenti separati. Nel passo successivo l’app rivaluta tutte le domande reali del database e le sezioni collegate — <b>e ti chiede cosa fare su ogni domanda in dubbio</b>.</p>
+          <div class="eqsp-inputs">
+            ${titles.map((t, i) => `
+              <div class="eqsp-trow">
+                <span class="eqsp-badge c${i % 4}">${String.fromCharCode(65 + i)}</span>
+                <div class="eqsp-tcol">
+                  <input class="input" data-spt-in="${i}" value="${esc(t)}" placeholder="Nome argomento ${i + 1} (es. ${i === 0 ? 'Nuclei dei nervi oculomotori' : 'Via ottica'})" autocomplete="off">
+                  ${existingNotes[i] ? `<small class="eqsp-merge-hint">🔗 Esiste già in banca (“${esc(existingNotes[i].q)}”): le domande assegnate qui verranno unite a quella voce.</small>` : ''}
+                </div>
+                ${titles.length > 2 ? `<button type="button" class="btn sm ghost" data-spt-del="${i}" aria-label="Togli argomento">✕</button>` : ''}
+              </div>`).join('')}
+          </div>
+          ${titles.length < 5 ? '<button type="button" class="btn sm ghost" data-spt="add">＋ Aggiungi un altro argomento</button>' : ''}
+          <div class="modal-actions">
+            <button type="button" class="btn ghost" data-spt="no">Annulla</button>
+            <button type="button" class="btn primary" data-spt="next">Avanti: rivaluta database →</button>
+          </div>`;
+        return;
+      }
+
+      // STEP 2: Revisione e risoluzione dubbi sulle occorrenze reali + sezioni
+      const doubts = choices.filter(c => c.status === 'doubt').length;
+      const counts = titles.map((_, ti) => choices.filter(c => c.assigned.includes(ti)).length);
+      const discarded = choices.filter(c => c.status === 'user' && !c.assigned.length).length;
+      const orderedIdx = origOccs.map((_, i) => i).sort((a, b) => (choices[b].status === 'doubt') - (choices[a].status === 'doubt'));
+      const visIdx = onlyDoubts ? orderedIdx.filter(i => choices[i].status === 'doubt') : orderedIdx;
+
+      root.innerHTML = `
+        <h2>✂️ Rivaluta le domande del database</h2>
+        <div class="eqsp-sum">
+          ${titles.map((t, ti) => `<span class="eqsp-pill c${ti % 4}"><b>${String.fromCharCode(65 + ti)}</b> ${esc(t)} · <b>${counts[ti]}</b></span>`).join('')}
+          ${discarded ? `<span class="eqsp-pill is-off">Scartate · <b>${discarded}</b></span>` : ''}
+        </div>
+        ${doubts ? `
+          <div class="eq-warn-banner eqsp-warn" role="status">
+            <div class="eq-warn-txt">
+              <strong>⚠ Ho dubbi su ${doubts} ${doubts === 1 ? 'domanda reale' : 'domande reali'} — decidi tu cosa fare</strong>
+              <span>Per ogni voce evidenziata scegli a quale argomento assegnarla, se metterla in <b>Entrambe</b> o scartarla.</span>
+            </div>
+            <div class="eq-warn-acts">
+              <button type="button" class="btn sm ${onlyDoubts ? 'primary' : ''}" data-spt="tog-doubts">${onlyDoubts ? `Mostra tutte (${origOccs.length})` : `Solo dubbi (${doubts})`}</button>
+              ${AI.ready() ? '<button type="button" class="btn sm ghost" data-spt="ai">✨ Chiedi aiuto all’AI</button>' : ''}
+            </div>
+          </div>` : `
+          <div class="eqsp-ok-bar">
+            <span>✓ Tutte le ${origOccs.length} domande del database sono state assegnate. Controlla o modifica con un clic.</span>
+            ${AI.ready() ? '<button type="button" class="btn sm ghost" data-spt="ai">✨ Rivaluta con AI</button>' : ''}
+          </div>`}
+        <ul class="eqsp-occs">
+          ${visIdx.map(i => {
+            const o = origOccs[i];
+            const c = choices[i];
+            const isD = c.status === 'doubt';
+            const allAssigned = c.assigned.length === titles.length && titles.length >= 2;
+            const isDisc = c.status === 'user' && !c.assigned.length;
+            const meta = [o.date ? `📅 ${eqDateIt(o.date)}` : (o.year ? `📅 ${o.year}` : ''), o.prof ? `👤 ${o.prof}` : '', o.src ? `💬 ${o.src}` : ''].filter(Boolean).join(' · ');
+            return `<li class="eqsp-occ${isD ? ' is-doubt' : ''}${isDisc ? ' is-disc' : ''}" data-spoi="${i}">
+              <div class="eqsp-occ-txt">
+                <p class="eqsp-q">${o.text ? `“${esc(o.text)}”` : '<em>(nessun testo originale)</em>'}</p>
+                <p class="eqsp-meta">
+                  ${meta ? `<span>${esc(meta)}</span>` : ''}
+                  ${isD ? `<span class="eqsp-why-d">⚠ Dubbio: ${esc(c.why)}</span>` : c.status === 'auto' ? `<span class="eqsp-why-a">✓ auto</span>` : '<span class="eqsp-why-u">✓ scelta tua</span>'}
+                </p>
+              </div>
+              <div class="eqsp-occ-btns" role="group" aria-label="Assegna domanda">
+                ${titles.map((t, ti) => {
+                  const on = !allAssigned && c.assigned.includes(ti);
+                  return `<button type="button" class="eqsp-b c${ti % 4}${on ? ' on' : ''}" data-spo-set="${i}:${ti}" title="Assegna a ${esc(t)}">${String.fromCharCode(65 + ti)}</button>`;
+                }).join('')}
+                <button type="button" class="eqsp-b is-both${allAssigned ? ' on' : ''}" data-spo-both="${i}" title="Metti questa domanda in tutti gli argomenti separati">${titles.length === 2 ? 'Entrambe' : 'Tutte'}</button>
+                <button type="button" class="eqsp-b is-drop${isDisc ? ' on' : ''}" data-spo-drop="${i}" title="Non assegnare / scarta">✕</button>
+              </div>
+            </li>`;
+          }).join('') || '<li class="hint">Nessuna domanda reale da riassegnare: verranno creati gli argomenti separati pronti per le nuove domande.</li>'}
+        </ul>
+        ${secPool.length ? `
+          <details class="eqsp-secs-box" ${eqLiveSecs(x).length ? 'open' : ''}>
+            <summary>📖 Sezioni collegate ai nuovi argomenti (${secPool.length})</summary>
+            <div class="eqsp-secs-grid">
+              ${titles.map((t, ti) => `
+                <div class="eqsp-sec-col">
+                  <div class="eqsp-sec-h"><span class="eqsp-badge sm c${ti % 4}">${String.fromCharCode(65 + ti)}</span> <b>${esc(t)}</b></div>
+                  ${secPool.map(s => `<label class="check"><input type="checkbox" data-sp-sec="${ti}:${s.id}" ${secPicks[ti].has(s.id) ? 'checked' : ''}><span>${esc(s.title)}</span></label>`).join('')}
+                </div>`).join('')}
+            </div>
+          </details>` : ''}
+        <div class="modal-actions">
+          <button type="button" class="btn ghost" data-spt="back">← Titoli</button>
+          <button type="button" class="btn ghost" data-spt="no">Annulla</button>
+          <button type="button" class="btn primary" data-spt="apply" ${doubts ? 'disabled' : ''} title="${doubts ? 'Risolvi prima i dubbi evidenziati qui sopra' : 'Applica la separazione'}">${doubts ? `Risolvi ${doubts} ${doubts === 1 ? 'dubbio' : 'dubbi'}` : 'Applica separazione'}</button>
+        </div>`;
+    };
+
+    draw();
+
+    root.addEventListener('input', e => {
+      if (e.target.matches('[data-spt-in]')) {
+        titles[+e.target.dataset.sptIn] = e.target.value;
+      }
+    });
+    root.addEventListener('change', e => {
+      const cb = e.target.closest('[data-sp-sec]');
+      if (cb) {
+        const [ti, sid] = cb.dataset.spSec.split(':');
+        if (cb.checked) secPicks[+ti].add(sid); else secPicks[+ti].delete(sid);
+      }
+    });
+    root.addEventListener('click', async e => {
+      const del = e.target.closest('[data-spt-del]');
+      if (del) { titles.splice(+del.dataset.sptDel, 1); draw(); return; }
+
+      const setOne = e.target.closest('[data-spo-set]');
+      if (setOne) {
+        const [oi, ti] = setOne.dataset.spoSet.split(':').map(Number);
+        const cur = choices[oi];
+        if (!cur) return;
+        // Se già assegnata solo a ti, resta su ti; se era in multipli o altro, seleziona ti
+        cur.status = 'user';
+        cur.assigned = [ti];
+        if (onlyDoubts && !choices.some(c => c.status === 'doubt')) onlyDoubts = false;
+        draw();
+        return;
+      }
+      const setBoth = e.target.closest('[data-spo-both]');
+      if (setBoth) {
+        const oi = +setBoth.dataset.spoBoth;
+        const cur = choices[oi];
+        if (!cur) return;
+        cur.status = 'user';
+        cur.assigned = titles.map((_, idx) => idx);
+        if (onlyDoubts && !choices.some(c => c.status === 'doubt')) onlyDoubts = false;
+        draw();
+        return;
+      }
+      const setDrop = e.target.closest('[data-spo-drop]');
+      if (setDrop) {
+        const oi = +setDrop.dataset.spoDrop;
+        const cur = choices[oi];
+        if (!cur) return;
+        cur.status = 'user';
+        cur.assigned = [];
+        if (onlyDoubts && !choices.some(c => c.status === 'doubt')) onlyDoubts = false;
+        draw();
+        return;
+      }
+
+      const b = e.target.closest('[data-spt]');
+      if (!b) return;
+      const k = b.dataset.spt;
+      if (k === 'no') { sh.close(false); return; }
+      if (k === 'add') { titles.push(''); draw(); root.querySelector(`[data-spt-in="${titles.length - 1}"]`)?.focus(); return; }
+      if (k === 'back') { step = 1; draw(); return; }
+      if (k === 'tog-doubts') { onlyDoubts = !onlyDoubts; draw(); return; }
+      if (k === 'next') {
+        const cleaned = titles.map(t => t.trim()).filter(Boolean);
+        const uniq = [];
+        const seen = new Set();
+        cleaned.forEach(t => { const nf = foldAccents(t).toLowerCase(); if (!seen.has(nf)) { seen.add(nf); uniq.push(t); } });
+        if (uniq.length < 2) { toast('Scrivi almeno 2 argomenti diversi in cui separare la domanda', 'err'); return; }
+        titles = uniq;
+        step = 2;
+        buildStep2Data();
+        draw();
+        return;
+      }
+      if (k === 'ai') {
+        if (!AI.ready()) { toast('Configura la chiave AI in Impostazioni'); return; }
+        b.disabled = true;
+        const lbl = b.textContent;
+        b.textContent = '✨ Analizzo…';
+        try {
+          const aiMap = await eqClassifyOccsWithAI(x.q, titles, origOccs);
+          aiMap.forEach((val, idx) => {
+            if (choices[idx] && choices[idx].status !== 'user') choices[idx] = val;
+          });
+          onlyDoubts = choices.some(c => c.status === 'doubt');
+          draw();
+          const dN = choices.filter(c => c.status === 'doubt').length;
+          toast(dN ? `AI completata: restano ${dN} dubbi da confermare tu` : 'AI completata: tutte le domande sono state assegnate');
+        } catch (err) {
+          toast(err.message || 'Analisi AI non riuscita', 'err');
+          if (b.isConnected) { b.disabled = false; b.textContent = lbl; }
+        }
+        return;
+      }
+      if (k === 'apply') {
+        if (choices.some(c => c.status === 'doubt')) {
+          toast('Decidi prima come considerare le domande in dubbio', 'err');
+          return;
+        }
+        b.disabled = true;
+        b.textContent = 'Applico…';
+        const res = await eqApplySplit(x, titles, choices, secPicks.map(set => [...set]));
+        sh.close(true);
+        toast(
+          `Separata in ${res.count} argomenti${res.mergedExisting ? ` (${res.mergedExisting} unit${res.mergedExisting === 1 ? 'o' : 'i'} a voci già esistenti)` : ''}`,
+          '',
+          { label: 'Annulla', fn: async () => { await res.undo(); toast('Separazione annullata'); route(); } }
+        );
+      }
+    });
+  });
+}
+
+// v5.37: prima di importare un file Excel/CSV, rileva argomenti accorpati o quasi-duplicati con la banca e CHIEDE all’utente cosa fare
+function eqFindImportDoubts(rows, nbOf, subjOf) {
+  const bankBySubj = new Map();
+  examQs().forEach(x => {
+    const sk = eqSubjKey(x);
+    if (!bankBySubj.has(sk)) bankBySubj.set(sk, []);
+    bankBySubj.get(sk).push(x);
+  });
+  const groups = new Map(); // bankKey -> { q, sk, rows: [] }
+  rows.forEach((r, idx) => {
+    const nb = nbOf(r);
+    const sk = nb || `subj:${foldAccents(subjOf(r)).trim()}`;
+    const k = eqKey(r.q, sk);
+    if (!groups.has(k)) groups.set(k, { key: k, q: r.q, sk, rowIdxs: [] });
+    groups.get(k).rowIdxs.push(idx);
+  });
+
+  const doubts = [];
+  for (const g of groups.values()) {
+    const existingList = bankBySubj.get(g.sk) || [];
+    const exactExists = existingList.some(x => eqKey(x.q, g.sk) === g.key);
+    // 1) Sembra un argomento composto (es. "Nuclei oculomotori e via ottica")
+    const parts = eqSuggestSplitTitles(g.q);
+    if (parts.length >= 2) {
+      doubts.push({ kind: 'compound', key: g.key, q: g.q, count: g.rowIdxs.length, parts, action: 'keep' });
+      continue;
+    }
+    // 2) Non esiste uguale, ma è molto simile a una voce già presente nella stessa materia
+    if (!exactExists && existingList.length) {
+      const near = existingList.find(x => eqSimilar(x.q, g.q) && foldAccents(x.q) !== foldAccents(g.q));
+      if (near) {
+        doubts.push({ kind: 'near', key: g.key, q: g.q, count: g.rowIdxs.length, nearQ: near.q, action: 'new' });
+      }
+    }
+  }
+  return doubts;
+}
+
+function eqImportDoubtsSheet(doubts) {
+  return new Promise(resolve => {
+    const dec = new Map(doubts.map(d => [d.key, d.kind === 'compound' ? 'split' : 'merge']));
+    const sh = openSheet(`
+      <h2>⚠ Dubbi prima di importare (${doubts.length})</h2>
+      <p class="sheet-sub">Ho trovato alcuni argomenti che sembrano <b>accorpati</b> oppure <b>molto simili</b> a voci che hai già in banca. Dimmi tu come considerarli:</p>
+      <ul class="eqsp-occs">
+        ${doubts.map(d => d.kind === 'compound' ? `
+          <li class="eqsp-occ is-doubt" data-dk="${esc(d.key)}">
+            <div class="eqsp-occ-txt">
+              <p class="eqsp-q">✂️ <b>${esc(d.q)}</b> <span class="muted-inline">(${d.count} ${d.count === 1 ? 'domanda' : 'domande'})</span></p>
+              <p class="eqsp-meta"><span class="eqsp-why-d">Sembra accorpare: ${d.parts.map(esc).join(' + ')}</span></p>
+            </div>
+            <div class="eqsp-occ-btns">
+              <button type="button" class="eqsp-b c0 on" data-dset="${esc(d.key)}:split" title="Apre subito la procedura di separazione dopo l’import">✂️ Separa subito</button>
+              <button type="button" class="eqsp-b" data-dset="${esc(d.key)}:keep" title="Importa come argomento unico">Tieni unita</button>
+            </div>
+          </li>` : `
+          <li class="eqsp-occ is-doubt" data-dk="${esc(d.key)}">
+            <div class="eqsp-occ-txt">
+              <p class="eqsp-q">🔗 <b>${esc(d.q)}</b> <span class="muted-inline">(${d.count} ${d.count === 1 ? 'domanda' : 'domande'})</span></p>
+              <p class="eqsp-meta"><span class="eqsp-why-d">Molto simile a voce già presente: “${esc(d.nearQ)}”</span></p>
+            </div>
+            <div class="eqsp-occ-btns">
+              <button type="button" class="eqsp-b c0 on" data-dset="${esc(d.key)}:merge" title="Somma le domande nella voce già presente">Unisci a “${esc(d.nearQ.slice(0, 26))}”</button>
+              <button type="button" class="eqsp-b" data-dset="${esc(d.key)}:new" title="Crea una nuova voce separata">Tieni separata</button>
+            </div>
+          </li>`).join('')}
+      </ul>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" data-di="no">Annulla import</button>
+        <button type="button" class="btn primary" data-di="ok">Procedi con queste scelte</button>
+      </div>`, { label: 'Dubbi importazione domande', onClose: v => resolve(v || null) });
+
+    sh.el.addEventListener('click', e => {
+      const ds = e.target.closest('[data-dset]');
+      if (ds) {
+        const idx = ds.dataset.dset.lastIndexOf(':');
+        const k = ds.dataset.dset.slice(0, idx), val = ds.dataset.dset.slice(idx + 1);
+        dec.set(k, val);
+        const li = ds.closest('[data-dk]');
+        if (li) $$('[data-dset]', li).forEach(b => b.classList.toggle('on', b === ds));
+        return;
+      }
+      const b = e.target.closest('[data-di]');
+      if (!b) return;
+      if (b.dataset.di === 'no') { sh.close(null); return; }
+      sh.close(dec);
+    });
   });
 }
 
@@ -3989,35 +4708,76 @@ async function eqImportFlow() {
     const rows = rowsOut();
     if (!rows.length) { toast('Nessuna domanda da importare'); return; }
     const profDef = $('#imProf', sh.el).value.trim();
+    const nbDef = $('#imNb', sh.el).value;
+    const subjDef = $('#imSubj', sh.el).value.trim();
+    const autoLink = $('#imAuto', sh.el).checked;
+    const nbOfSnap = r => resolveNb(r.subject, nbDef);
+    const subjOfSnap = r => (nbOfSnap(r) ? '' : r.subject || subjDef);
+    const keyOfSnap = r => { const nb = nbOfSnap(r); return eqKey(r.q, nb || `subj:${foldAccents(subjOfSnap(r))}`); };
+    const linkSecsSnap = (row, nbId) => {
+      const out = new Set();
+      if (row.topic) row.topic.split(/[;|]/).map(t => t.trim()).filter(Boolean).forEach(t => { const s = guessSection(t, nbId || null); if (s) out.add(s.id); });
+      if (autoLink && nbId) {
+        const fq = ` ${foldAccents(`${row.q} ${row.orig}`).replace(/[^a-z0-9]+/g, ' ')} `;
+        liveSecs().filter(s => s.notebookId === nbId).forEach(s => {
+          const t = foldAccents(s.title).replace(/[^a-z0-9]+/g, ' ').trim();
+          if (t.length > 4 && fq.includes(` ${t} `) && out.size < 3) out.add(s.id);
+        });
+      }
+      return [...out];
+    };
+    // v5.37: controlla se ci sono dubbi (argomenti accorpati o molto simili a voci già in banca) e chiedi prima di importare
+    const doubts = eqFindImportDoubts(rows, nbOfSnap, subjOfSnap);
+    sh.close();
+    let decisions = null;
+    if (doubts.length) {
+      decisions = await eqImportDoubtsSheet(doubts);
+      if (!decisions) return;
+    }
+    const renameMap = new Map();
+    const splitAfterKeys = new Set();
+    if (decisions) {
+      doubts.forEach(d => {
+        const act = decisions.get(d.key);
+        if (d.kind === 'near' && act === 'merge') renameMap.set(d.key, d.nearQ);
+        if (d.kind === 'compound' && act === 'split') splitAfterKeys.add(d.key);
+      });
+    }
     const byKey = new Map(examQs().map(x => [bankKey(x), x]));
     const touched = new Set();
+    const toSplitQueue = [];
     let added = 0, merged = 0, newOcc = 0, skipped = 0;
     const oKey = o => `${o.date || ''}|${foldAccents(o.src || '')}|${foldAccents(o.text || '')}`;
     for (const r of rows) {
-      const nbId = nbOf(r);
-      const subject = subjOf(r);
-      const key = keyOf(r);
+      const nbId = nbOfSnap(r);
+      const subject = subjOfSnap(r);
+      const origK = keyOfSnap(r);
+      const qTitle = renameMap.get(origK) || r.q;
+      const key = eqKey(qTitle, nbId || `subj:${foldAccents(subject)}`);
       let x = byKey.get(key);
       if (!x) {
-        x = { id: uid(), kind: 'examq', notebookId: nbId, subject: nbId ? '' : subject, q: r.q, a: r.a, cat: r.cat, secIds: [], occ: [], tags: [], created: Date.now() + added };
+        x = { id: uid(), kind: 'examq', notebookId: nbId, subject: nbId ? '' : subject, q: qTitle, a: r.a, cat: r.cat, secIds: [], occ: [], tags: [], created: Date.now() + added };
         byKey.set(key, x);
         added++;
       } else if (!touched.has(x.id)) merged++;
       if (!x.a && r.a) x.a = r.a;
       if (r.cat) x.cat = r.cat;
-      const o = { prof: r.prof || profDef, year: r.year, date: r.date, src: r.src, text: r.orig && foldAccents(r.orig) !== foldAccents(r.q) ? r.orig : (r.orig || '') };
+      const o = { prof: r.prof || profDef, year: r.year, date: r.date, src: r.src, text: r.orig && foldAccents(r.orig) !== foldAccents(qTitle) ? r.orig : (r.orig || '') };
       const old = (x.occ || []).filter(v => v.prof || v.year || v.date || v.src || v.text);
       // la stessa domanda dello stesso studente nello stesso giorno: già contata
       if ((o.date || o.src) && old.some(v => oKey(v) === oKey(o))) skipped++;
       else { x.occ = [...old, o]; newOcc++; }
-      x.secIds = [...new Set([...(x.secIds || []), ...linkSecs(r, nbId)])];
+      x.secIds = [...new Set([...(x.secIds || []), ...linkSecsSnap(r, nbId)])];
       x.tags = [...new Set([...(x.tags || []), ...r.tags])];
       touched.add(x.id);
+      if (splitAfterKeys.has(origK) && !toSplitQueue.includes(x)) toSplitQueue.push(x);
     }
     const recs = [...byKey.values()].filter(x => touched.has(x.id));
     for (const x of recs) await saveLink(x);
-    sh.close();
     toast(`${added} argomenti nuovi${merged ? `, ${merged} aggiornati` : ''}; ${newOcc} domande aggiunte${skipped ? `, ${skipped} già presenti` : ''}`);
+    for (const sx of toSplitQueue) {
+      await eqSplitSheet(sx);
+    }
     const first = recs[0];
     if (first) { eqState.nb = eqSubjKey(first); eqState.cat = ''; }
     go('#/examq');

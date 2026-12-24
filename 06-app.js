@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.36';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.37';
 /* StudyHub Notebook — 06-app.js
    L’app intorno: impostazioni, StudyHub, link, guida, aiuto e tutorial, pagina Altro, Affianca, blocco note, Riprendi, protezione dei dati, avvio.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -1863,6 +1863,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.37", title: "Domande d’esame: separa argomenti accorpati, rivaluta il database e chiedi in caso di dubbi", html: `      <ul>
+        <li><strong>✂️ Separa una domanda/argomento</strong>: dalla scheda della domanda (o dal tasto <strong>✂️</strong> nell’elenco, filtrabile con <em>✂️ Da separare</em>) puoi dividere un argomento accorpato (es. <em>Nuclei dei nervi oculomotori e via ottica</em>) in 2 o più argomenti distinti, anche fondendo in automatico se uno dei due esiste già in banca.</li>
+        <li><strong>Rivalutazione del database delle domande reali e delle sezioni</strong>: l’app riassegna ogni singola domanda originale del database (Telegram/Excel) e le sezioni collegate all’argomento corretto (anche con aiuto opzionale dell’AI) e offre <em>Annulla</em> completo.</li>
+        <li><strong>Ti chiede sempre cosa fare se ha dubbi</strong>: se una domanda reale è ambigua, generica, senza testo o nomina più argomenti insieme, viene bloccata come <strong>⚠ Dubbio</strong> finché non scegli tu (<em>Argomento A</em>, <em>Argomento B</em>, <em>Entrambe</em> o <em>Scarta</em>). Anche importando un nuovo Excel/CSV ti avvisa prima se rileva argomenti accorpati o molto simili a voci già in banca.</li>
+      </ul>` },
   { v: "5.36", title: "Modalità Presenta: scelta tra Versione ridotta e Completa", html: `      <ul>
         <li><strong>Scelta rapida all’apertura di ▶ Presenta</strong>: quando una sezione (o una cartella) contiene paragrafi segnati <em>⭐ In più</em>, prima di partire ti chiede se presentare la <strong>✂️ Versione ridotta</strong> (solo l’essenziale per l’esame) oppure la <strong>📄 Versione completa</strong>, mostrandoti subito il numero di diapositive di ciascuna.</li>
         <li><strong>Cambio al volo durante la presentazione</strong>: dalla barra in alto (o dal menu ☰) puoi passare in qualsiasi momento tra <em>✂️ Ridotta</em> e <em>📄 Completa</em>. Le eventuali divisioni personalizzate delle diapositive in versione ridotta restano separate da quelle della versione completa.</li>

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="nb-ver" content="5.13">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Notebook – Test automatici (v5.36)</title>
+  <title>Notebook – Test automatici (v5.37)</title>
   <style>
     :root { font-family: system-ui, -apple-system, sans-serif; color-scheme: dark light; }
     body { max-width: 900px; margin: 24px auto; padding: 0 16px 60px; line-height: 1.5; background: #0f172a; color: #e2e8f0; }
@@ -484,6 +484,37 @@
       assert(full.some(sl => sl.title.includes('Dettaglio da lode') || sl.atoms.join(' ').includes('Approfondimento')), 'La versione completa deve includere il paragrafo In più');
       assert(!red.some(sl => sl.title.includes('Dettaglio da lode') || sl.atoms.join(' ').includes('Approfondimento')), 'La versione ridotta deve escludere il paragrafo In più');
       assert(red.length > 0 && red.length < full.length, `Ridotta (${red.length}) deve avere meno diapositive della completa (${full.length})`);
+    });
+
+    suite('15. Separazione domande d’esame, rivalutazione database e dubbi (v5.37)');
+    test('eqSuggestSplitTitles separa argomenti accorpati senza rompere titoli semplici', () => {
+      const p1 = eqSuggestSplitTitles('Nuclei dei nervi oculomotori e via ottica');
+      eq(p1.length, 2);
+      eq(p1[0], 'Nuclei dei nervi oculomotori');
+      eq(p1[1], 'Via ottica');
+      const p2 = eqSuggestSplitTitles('Via piramidale / via extrapiramidale');
+      eq(p2.length, 2);
+      eq(p2[0], 'Via piramidale');
+      eq(p2[1], 'Via extrapiramidale');
+      const p3 = eqSuggestSplitTitles('Anatomia e funzione del cervelletto');
+      eq(p3.length, 0, 'Non deve separare “Anatomia e funzione…”');
+    });
+    test('eqClassifyOccForSplit assegna i match netti e segnala dubbio su formulazioni ambigue o doppie', () => {
+      const base = { id: 'qx', q: 'Nuclei dei nervi oculomotori e via ottica', notebookId: '', secIds: [] };
+      const profs = eqTargetProfiles(['Nuclei dei nervi oculomotori', 'Via ottica'], base);
+      const rA = eqClassifyOccForSplit({ text: 'Nuclei oculomotori e nervo oculomotore' }, profs);
+      eq(rA.status, 'auto');
+      eq(JSON.stringify(rA.assigned), JSON.stringify([0]));
+      const rB = eqClassifyOccForSplit({ text: 'Decorso della via ottica' }, profs);
+      eq(rB.status, 'auto');
+      eq(JSON.stringify(rB.assigned), JSON.stringify([1]));
+      const rBoth = eqClassifyOccForSplit({ text: 'Via ottica e nuclei dei nervi oculomotori nel riflesso pupillare' }, profs);
+      eq(rBoth.status, 'doubt');
+      eq(rBoth.doubtKind, 'both');
+      const rEmpty = eqClassifyOccForSplit({ text: '' }, profs);
+      eq(rEmpty.status, 'doubt');
+      const rGen = eqClassifyOccForSplit({ text: 'domanda generale sui nervi cranici' }, profs);
+      eq(rGen.status, 'doubt');
     });
 
     // Render risultati
