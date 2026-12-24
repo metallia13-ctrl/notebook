@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="nb-ver" content="5.13">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Notebook – Test automatici (v5.37)</title>
+  <title>Notebook – Test automatici (v5.38)</title>
   <style>
     :root { font-family: system-ui, -apple-system, sans-serif; color-scheme: dark light; }
     body { max-width: 900px; margin: 24px auto; padding: 0 16px 60px; line-height: 1.5; background: #0f172a; color: #e2e8f0; }
@@ -515,6 +515,54 @@
       eq(rEmpty.status, 'doubt');
       const rGen = eqClassifyOccForSplit({ text: 'domanda generale sui nervi cranici' }, profs);
       eq(rGen.status, 'doubt');
+    });
+
+    suite('16. Cronologia dello studio: eventi, diagnosi e calendario (v5.38)');
+    test('StudyLog.eventsOf ricostruisce e deduplica studyLog + srs.history + srs.reads + vivaHist', () => {
+      const sec = {
+        id: 'sl_1',
+        title: 'Cervelletto',
+        studyLog: [
+          { date: '2026-12-01', at: 1000, kind: 'plan', mode: 'notebook', to: '2026-12-02' },
+          { date: '2026-12-05', at: 2000, kind: 'review', q: 4, mode: 'cloze', ivl: 6, to: '2026-12-11' },
+          { date: '2026-12-11', at: 3000, kind: 'later', from: '2026-12-11', to: '2026-12-15' }
+        ],
+        srs: {
+          history: [
+            { date: '2026-12-05', q: 4, mode: 'cloze' }, // già presente in studyLog -> non duplicare!
+            { date: '2026-11-28', q: 3, mode: 'oral' }   // legacy -> deve comparire!
+          ],
+          reads: [{ date: '2026-12-15', how: 'read' }]
+        },
+        vivaHist: [{ d: '2026-12-16', v: 25 }]
+      };
+      const evs = StudyLog.eventsOf(sec);
+      eq(evs.length, 6, 'Deve unire i 3 nuovi + 1 legacy review + 1 legacy read + 1 viva senza duplicati');
+      eq(evs[0].date, '2026-11-28');
+      eq(evs[5].kind, 'viva');
+    });
+    test('StudyLog.summary riconosce una sezione solo rimandata/pianificata senza mai un ripasso vero', () => {
+      const sec = {
+        id: 'sl_2',
+        title: 'Ipotalamo',
+        studyLog: [
+          { date: addDays(todayStr(), -14), at: 1000, kind: 'plan', mode: 'notebook' },
+          { date: addDays(todayStr(), -10), at: 2000, kind: 'later', from: addDays(todayStr(), -10), to: addDays(todayStr(), -5) },
+          { date: addDays(todayStr(), -5), at: 3000, kind: 'later', from: addDays(todayStr(), -5), to: todayStr() }
+        ]
+      };
+      const sum = StudyLog.summary(sec);
+      eq(sum.realCount, 0);
+      eq(sum.postponeCount, 2);
+      eq(sum.tone, 'ko');
+      assert(sum.verdict.includes('Mai fatto un ripasso attivo vero'), sum.verdict);
+    });
+    test('StudyLog.byDay raggruppa correttamente gli eventi per data per il Calendario', () => {
+      const s1 = { id: 'sl_a', title: 'A', studyLog: [{ date: '2026-12-20', at: 1000, kind: 'later', to: '2026-12-24' }] };
+      const s2 = { id: 'sl_b', title: 'B', studyLog: [{ date: '2026-12-20', at: 2000, kind: 'review', q: 4, mode: 'cloze' }] };
+      const map = StudyLog.byDay([s1, s2]);
+      eq((map.get('2026-12-20') || []).length, 2);
+      eq(map.get('2026-12-20')[0].sec.id, 'sl_b', 'L’evento più recente nella stessa giornata va per primo');
     });
 
     // Render risultati

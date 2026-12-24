@@ -10,14 +10,14 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '5.37';
+const APP_VERSION = '5.38';
 /* v5.13: ogni file dice la sua versione (la riga in cima a ogni file e, per lo stile e la pagina,
    --nb-css-ver e <meta name="nb-ver">). Qui c’è quella che serve: se su GitHub resta un file
    vecchio, l’app se ne accorge e lo dice, invece di funzionare a metà. */
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.37';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.38';
 const NB_FILE_WANT = {
-  '01-base.js': '5.37', '02-notebook.js': '5.32', '03-flashcard.js': '5.34', '04-pdf.js': '5.32', '05-clinica.js': '5.37',
-  '06-app.js': '5.37', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.15', 'style.css': '5.37', 'index.html': '5.13'
+  '01-base.js': '5.38', '02-notebook.js': '5.38', '03-flashcard.js': '5.38', '04-pdf.js': '5.32', '05-clinica.js': '5.38',
+  '06-app.js': '5.38', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.38', 'style.css': '5.38', 'index.html': '5.13'
 };
 const verNo = v => { const m = String(v || '').match(/(\d+)\.(\d+)/); return m ? +m[1] * 1000 + +m[2] : 0; };
 function fileVersions() {
@@ -1395,6 +1395,7 @@ const Load = {
       const to = addDays(d, k);
       moved.secs.push([s.id, s.srs.due, to]);
       s.srs = { ...s.srs, due: to };
+      StudyLog.add(s, { kind: 'load', from: d, to });
       const m = this.map(); m.get(d).s--; this.bump(to, 's');
     }
     for (const c of cards) {
@@ -1415,12 +1416,369 @@ const Load = {
   },
   async undo(moved) {
     const ss = [], cs = [];
-    moved.secs.forEach(([id, prev, to]) => { const s = secById(id); if (s && s.srs && s.srs.due === to) { s.srs = { ...s.srs, due: prev }; ss.push(s); } });
+    moved.secs.forEach(([id, prev, to]) => { const s = secById(id); if (s && s.srs && s.srs.due === to) { s.srs = { ...s.srs, due: prev }; StudyLog.popLast(s, e => e.kind === 'load' && e.to === to); ss.push(s); } });
     moved.cards.forEach(([id, prev, to]) => { const c = cardById(id); if (c && c.srs.due === to) { c.srs.due = prev; cs.push(c); } });
     if (ss.length && typeof saveSectionsQuiet === 'function') await saveSectionsQuiet(ss);
     if (cs.length) await saveCards(cs);
     this.touch();
     return ss.length + cs.length;
+  }
+};
+
+
+/* =====================================================================
+   v5.38: Cronologia dello studio per sezione e per Calendario
+   Registra ogni evento di studio in sec.studyLog (sincronizzato su Drive)
+   e integra retroattivamente srs.history, srs.reads, vivaHist e studyhub,
+   così puoi capire subito se hai dimenticato una sezione per il tempo
+   passato/i rinvii oppure perché non l’hai mai studiata davvero.
+   ===================================================================== */
+const STUDY_LOG_MODES = {
+  cloze: 'Cloze', blank: 'Pagina bianca', oral: 'Orale', quiz: 'Domande',
+  dquiz: 'Quiz', active: '2 minuti attivi', train: 'Allenamento',
+  notebook: 'Notebook', studyhub: 'StudyHub', firstpass: 'Prima passata'
+};
+const STUDY_LOG_Q = {
+  1: { label: 'Di nuovo', tone: 'ko' },
+  2: { label: 'Di nuovo', tone: 'ko' },
+  3: { label: 'Difficile', tone: 'warn' },
+  4: { label: 'Bene', tone: 'ok' },
+  5: { label: 'Facile', tone: 'ok' }
+};
+const StudyLog = {
+  MAX: 160,
+  add(sec, entry) {
+    if (!sec || !entry || !entry.kind) return null;
+    const now = Date.now();
+    const date = entry.date || todayStr();
+    const rec = { date, at: now, ...entry };
+    const arr = Array.isArray(sec.studyLog) ? sec.studyLog.slice() : [];
+    const last = arr[arr.length - 1];
+    if (last && last.kind === rec.kind && last.date === rec.date && Math.abs((last.at || 0) - now) < 3000 && last.to === rec.to && last.q === rec.q) {
+      return last;
+    }
+    arr.push(rec);
+    sec.studyLog = arr.length > this.MAX ? arr.slice(-this.MAX) : arr;
+    return rec;
+  },
+  popLast(sec, pred) {
+    if (!sec || !Array.isArray(sec.studyLog) || !sec.studyLog.length) return false;
+    for (let i = sec.studyLog.length - 1; i >= 0; i--) {
+      if (pred(sec.studyLog[i])) {
+        sec.studyLog.splice(i, 1);
+        return true;
+      }
+    }
+    return false;
+  },
+  // Ricostruisce la cronologia completa unendo sec.studyLog + dati storici (retrocompatibile!)
+  eventsOf(sec) {
+    if (!sec) return [];
+    const out = [];
+    const raw = Array.isArray(sec.studyLog) ? sec.studyLog : [];
+    const revCounts = new Map();
+    const liteCounts = new Map();
+    const vivaCounts = new Map();
+    let hasStudyHubPlan = false;
+
+    for (const e of raw) {
+      if (!e || !e.date || !e.kind) continue;
+      out.push({ ...e });
+      if (e.kind === 'review') {
+        const k = `${e.date}|${e.q || ''}|${e.mode || ''}`;
+        revCounts.set(k, (revCounts.get(k) || 0) + 1);
+      } else if (e.kind === 'read' || e.kind === 'listen' || e.kind === 'half') {
+        const k = `${e.date}|${e.kind}`;
+        liteCounts.set(k, (liteCounts.get(k) || 0) + 1);
+      } else if (e.kind === 'viva') {
+        const k = `${e.date}|${e.vote ?? ''}`;
+        vivaCounts.set(k, (vivaCounts.get(k) || 0) + 1);
+      } else if (e.kind === 'plan' && e.mode === 'studyhub') {
+        hasStudyHubPlan = true;
+      }
+    }
+
+    // Retrocompatibilità: ripassi veri in srs.history non ancora presenti in studyLog
+    const seenRev = new Map();
+    for (const h of (sec.srs?.history || [])) {
+      if (!h || !h.date) continue;
+      const k = `${h.date}|${h.q || ''}|${h.mode || ''}`;
+      const n = (seenRev.get(k) || 0) + 1;
+      seenRev.set(k, n);
+      if (n <= (revCounts.get(k) || 0)) continue;
+      out.push({ date: h.date, at: 0, kind: 'review', q: h.q, mode: h.mode || '', legacy: true });
+    }
+    // Retrocompatibilità: ripassi leggeri in srs.reads
+    const seenLite = new Map();
+    for (const r of (sec.srs?.reads || [])) {
+      if (!r || !r.date || !r.how) continue;
+      const k = `${r.date}|${r.how}`;
+      const n = (seenLite.get(k) || 0) + 1;
+      seenLite.set(k, n);
+      if (n <= (liteCounts.get(k) || 0)) continue;
+      out.push({ date: r.date, at: 0, kind: r.how, legacy: true });
+    }
+    // Retrocompatibilità: interrogazioni orali in vivaHist
+    const seenViva = new Map();
+    for (const v of (sec.vivaHist || [])) {
+      if (!v || !v.d) continue;
+      const k = `${v.d}|${v.v ?? ''}`;
+      const n = (seenViva.get(k) || 0) + 1;
+      seenViva.set(k, n);
+      if (n <= (vivaCounts.get(k) || 0)) continue;
+      out.push({ date: v.d, at: 0, kind: 'viva', vote: v.v, legacy: true });
+    }
+    // Retrocompatibilità: StudyHub since
+    if (sec.studyhub?.since && !hasStudyHubPlan) {
+      out.push({ date: sec.studyhub.since, at: 0, kind: 'plan', mode: 'studyhub', legacy: true });
+    }
+
+    return out
+      .map((e, idx) => ({ e, idx }))
+      .sort((a, b) => a.e.date.localeCompare(b.e.date) || ((a.e.at || 0) - (b.e.at || 0)) || a.idx - b.idx)
+      .map(x => x.e);
+  },
+  isRealEvent(e) {
+    return e && (e.kind === 'review' || e.kind === 'firstpass' || e.kind === 'viva');
+  },
+  isLiteEvent(e) {
+    return e && (e.kind === 'read' || e.kind === 'listen' || e.kind === 'half');
+  },
+  isPostponeEvent(e) {
+    return e && (e.kind === 'later' || e.kind === 'load');
+  },
+  fmtDate(d) {
+    if (!d || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return d || '';
+    const t = todayStr();
+    if (d === t) return 'Oggi';
+    if (d === addDays(t, -1)) return 'Ieri';
+    if (d === addDays(t, 1)) return 'Domani';
+    const dt = new Date(`${d}T12:00:00`);
+    const sameYear = dt.getFullYear() === new Date().getFullYear();
+    return dt.toLocaleDateString('it-IT', sameYear ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' });
+  },
+  fmtTime(at) {
+    if (!at || at < 100000000000) return '';
+    return new Date(at).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+  },
+  formatEvent(e) {
+    const modeLbl = e.mode ? (STUDY_LOG_MODES[e.mode] || e.mode) : '';
+    if (e.kind === 'plan') {
+      return {
+        icon: '✨', cat: 'plan', tone: 'info',
+        label: e.mode === 'studyhub' ? 'Segnata studiata in StudyHub' : 'Primo studio · pianificata',
+        detail: e.to ? `primo ripasso ${this.fmtDate(e.to)}` : ''
+      };
+    }
+    if (e.kind === 'firstpass') {
+      const bits = [];
+      if (e.blocks) bits.push(`${e.blocks} blocchi`);
+      if (e.firstTry != null && e.blocks) bits.push(`${e.firstTry} al 1° colpo`);
+      if (e.mins) bits.push(`${e.mins} min`);
+      return { icon: '🎯', cat: 'real', tone: 'ok', label: 'Prima passata completata', detail: bits.join(' · ') };
+    }
+    if (e.kind === 'review') {
+      const qi = STUDY_LOG_Q[e.q] || { label: 'Valutata', tone: 'info' };
+      const bits = [modeLbl, qi.label, e.ivl > 0 ? `→ ${fmtInterval(e.ivl)}` : (e.q < 3 ? '→ resta oggi' : '')].filter(Boolean);
+      return {
+        icon: e.q < 3 ? '✗' : e.q === 3 ? '≈' : '✓',
+        cat: 'real',
+        tone: qi.tone,
+        label: `Ripasso${modeLbl ? ` (${modeLbl})` : ''}`,
+        detail: bits.slice(modeLbl ? 1 : 0).join(' · ')
+      };
+    }
+    if (e.kind === 'read') return { icon: '📖', cat: 'lite', tone: 'warn', label: 'Riletta (versione leggera)', detail: e.to ? `ripasso vero → ${this.fmtDate(e.to)}` : '' };
+    if (e.kind === 'listen') return { icon: '🎧', cat: 'lite', tone: 'warn', label: 'Ascoltata (versione leggera)', detail: e.to ? `ripasso vero → ${this.fmtDate(e.to)}` : '' };
+    if (e.kind === 'half') return { icon: '🔑', cat: 'lite', tone: 'warn', label: 'Mezzo ripasso (scaletta)', detail: e.to ? `ripasso vero → ${this.fmtDate(e.to)}` : '' };
+    if (e.kind === 'later') {
+      const span = e.from && e.to && e.from !== e.to ? `${this.fmtDate(e.from)} → ${this.fmtDate(e.to)}` : (e.to ? `→ ${this.fmtDate(e.to)}` : '');
+      return { icon: '🕒', cat: 'postpone', tone: 'warn', label: 'Rimandata senza ripassare', detail: span };
+    }
+    if (e.kind === 'load') {
+      const span = e.from && e.to ? `${this.fmtDate(e.from)} → ${this.fmtDate(e.to)}` : '';
+      return { icon: '↔', cat: 'postpone', tone: 'info', label: 'Spostata (Alleggerisci giorno)', detail: span };
+    }
+    if (e.kind === 'viva') {
+      const v = +e.vote;
+      const tone = Number.isFinite(v) ? (v >= 24 ? 'ok' : v >= 18 ? 'warn' : 'ko') : 'info';
+      return { icon: '🎤', cat: 'real', tone, label: 'Interrogazione orale', detail: Number.isFinite(v) ? `voto ${v}/30` : '' };
+    }
+    if (e.kind === 'reset') {
+      return {
+        icon: '↺', cat: 'reset', tone: 'info',
+        label: e.how === 'relearn' ? 'Rimessa in primo apprendimento' : 'Tolta dal ripasso (azzerata)',
+        detail: e.to ? `ripasso → ${this.fmtDate(e.to)}` : ''
+      };
+    }
+    return { icon: '•', cat: 'plan', tone: 'info', label: 'Attività', detail: '' };
+  },
+  summary(sec) {
+    const events = this.eventsOf(sec);
+    const today = todayStr();
+    const firstEv = events.find(e => e.kind !== 'reset') || null;
+    const realEvs = events.filter(e => this.isRealEvent(e));
+    const revEvs = events.filter(e => e.kind === 'review');
+    const goodCount = revEvs.filter(e => e.q >= 4).length + events.filter(e => e.kind === 'firstpass' || (e.kind === 'viva' && +e.vote >= 24)).length;
+    const failCount = revEvs.filter(e => e.q < 3).length + events.filter(e => e.kind === 'viva' && +e.vote < 18).length;
+    const liteCount = events.filter(e => this.isLiteEvent(e)).length;
+    const postponeCount = events.filter(e => e.kind === 'later').length;
+    const lastReal = realEvs.length ? realEvs[realEvs.length - 1] : null;
+    const firstDate = firstEv ? firstEv.date : null;
+    const lastRealDate = lastReal ? lastReal.date : null;
+    const daysSinceFirst = firstDate ? Math.max(0, dayDiff(firstDate, today)) : null;
+    const daysSinceLastReal = lastRealDate ? Math.max(0, dayDiff(lastRealDate, today)) : null;
+    // Conta quanti rinvii o passaggi leggeri ci sono stati DOPO l'ultimo ripasso vero
+    const lastRealIdx = lastReal ? events.lastIndexOf(lastReal) : -1;
+    const tail = events.slice(lastRealIdx + 1);
+    const tailPostpones = tail.filter(e => e.kind === 'later').length;
+    const tailLite = tail.filter(e => this.isLiteEvent(e)).length;
+
+    let verdict = '';
+    let tone = 'info';
+    if (!events.length) {
+      if (sec.srs?.due) {
+        verdict = 'Questa sezione è nel ripasso ma non ha ancora nessun ripasso vero registrato (probabilmente pianificata o rimandata prima della cronologia): se non la ricordi, conviene rifarla da capo con Prima passata o Cloze.';
+        tone = 'warn';
+      } else {
+        verdict = 'Nessuna attività di studio registrata finora su questa sezione.';
+        tone = 'info';
+      }
+    } else if (realEvs.length === 0) {
+      verdict = postponeCount || liteCount
+        ? `Mai fatto un ripasso attivo vero: finora solo ${[events.some(e => e.kind === 'plan') ? 'pianificazione' : '', liteCount ? `${liteCount} ${liteCount === 1 ? 'passaggio leggero' : 'passaggi leggeri'}` : '', postponeCount ? `${postponeCount} ${postponeCount === 1 ? 'rinvio' : 'rinvii'}` : ''].filter(Boolean).join(', ')}. Non l’hai dimenticata per caso: serve un primo studio vero (Prima passata o Cloze).`
+        : 'Pianificata per il ripasso ma non hai ancora completato nessun ripasso attivo vero.';
+      tone = 'ko';
+    } else if (failCount >= 2 && failCount >= goodCount) {
+      verdict = `Hai provato più volte (${realEvs.length} passaggi) ma con ${failCount} esiti negativi: probabilmente la base non si è mai fissata bene. Conviene riprenderla a blocchi con Prima passata.`;
+      tone = 'ko';
+    } else if (tailPostpones >= 2 && (daysSinceLastReal === null || daysSinceLastReal >= 7)) {
+      verdict = `Ultimo ripasso vero ${daysSinceLastReal === 0 ? 'oggi' : `${daysSinceLastReal} giorni fa`}, poi rimandata ${tailPostpones} ${tailPostpones === 1 ? 'volta' : 'volte'}${tailLite ? ` (e ${tailLite} passaggi leggeri)` : ''}: è normale aver perso i dettagli per l’attesa.`;
+      tone = 'warn';
+    } else if (tailLite >= 2 && (daysSinceLastReal === null || daysSinceLastReal >= 5)) {
+      verdict = `Da ${daysSinceLastReal} giorni fai solo versioni leggere (${tailLite} di fila) senza richiamo attivo: fai un ripasso vero oggi per rifissarla.`;
+      tone = 'warn';
+    } else if (daysSinceLastReal !== null && daysSinceLastReal >= 21) {
+      verdict = `Ultimo ripasso vero ${daysSinceLastReal} giorni fa (prima volta ${this.fmtDate(firstDate)}): l’oblio è dovuto soprattutto al tempo trascorso, dovrebbe tornare in mente in fretta.`;
+      tone = 'info';
+    } else {
+      verdict = `Base solida: ${realEvs.length} ${realEvs.length === 1 ? 'ripasso attivo' : 'ripassi attivi'} dal ${this.fmtDate(firstDate)}${postponeCount ? ` (${postponeCount} ${postponeCount === 1 ? 'rinvio' : 'rinvii'})` : ''}.`;
+      tone = 'ok';
+    }
+
+    return {
+      events, firstDate, lastRealDate,
+      realCount: realEvs.length, goodCount, failCount, liteCount, postponeCount,
+      tailPostpones, tailLite, daysSinceFirst, daysSinceLastReal,
+      verdict, tone
+    };
+  },
+  byDay(secs = liveSecs()) {
+    const map = new Map();
+    for (const s of secs) {
+      const evs = this.eventsOf(s);
+      for (const e of evs) {
+        if (!e.date) continue;
+        if (!map.has(e.date)) map.set(e.date, []);
+        map.get(e.date).push({ sec: s, ev: e });
+      }
+    }
+    for (const arr of map.values()) {
+      arr.sort((a, b) => (b.ev.at || 0) - (a.ev.at || 0) || a.sec.title.localeCompare(b.sec.title, 'it'));
+    }
+    return map;
+  },
+  sheet(sec) {
+    if (!sec) return;
+    const sum = this.summary(sec);
+    const createdStr = sec.created ? this.fmtDate(localDateStr(new Date(sec.created))) : '';
+    let flt = 'all';
+    const sh = openSheet('<div id="slRoot"></div>', { label: 'Cronologia dello studio' });
+    const root = $('#slRoot', sh.el);
+
+    const draw = () => {
+      const rev = sum.events.slice().reverse();
+      const filtered = flt === 'all' ? rev
+        : flt === 'real' ? rev.filter(e => this.isRealEvent(e))
+        : flt === 'lite' ? rev.filter(e => this.isLiteEvent(e))
+        : rev.filter(e => this.isPostponeEvent(e));
+
+      root.innerHTML = `
+        <h2>📊 Cronologia dello studio</h2>
+        <p class="sheet-sub">${esc(sec.title)}${createdStr ? ` · creata ${esc(createdStr)}` : ''}</p>
+        <div class="sl-diag t-${sum.tone}" role="status">
+          <strong>${sum.tone === 'ko' ? '⚠ Diagnosi' : sum.tone === 'warn' ? '⏳ Diagnosi' : sum.tone === 'ok' ? '✓ Diagnosi' : 'ℹ Riepilogo'}</strong>
+          <p>${esc(sum.verdict)}</p>
+        </div>
+        <div class="sl-stats">
+          <div class="sl-stat"><b>${sum.firstDate ? esc(this.fmtDate(sum.firstDate)) : '—'}</b><span>1ª volta</span></div>
+          <div class="sl-stat"><b>${sum.realCount}</b><span>ripassi veri</span></div>
+          <div class="sl-stat"><b>${sum.liteCount}</b><span>leggeri</span></div>
+          <div class="sl-stat"><b>${sum.postponeCount}</b><span>rinvii</span></div>
+        </div>
+        ${sum.events.length > 4 ? `
+          <div class="sl-chips" role="group" aria-label="Filtra cronologia">
+            <button type="button" class="sf-chip${flt === 'all' ? ' on' : ''}" data-sl-flt="all">Tutti (${sum.events.length})</button>
+            <button type="button" class="sf-chip${flt === 'real' ? ' on' : ''}" data-sl-flt="real">✓ Ripassi veri (${sum.realCount})</button>
+            ${sum.liteCount ? `<button type="button" class="sf-chip${flt === 'lite' ? ' on' : ''}" data-sl-flt="lite">🌧 Leggeri (${sum.liteCount})</button>` : ''}
+            ${sum.postponeCount ? `<button type="button" class="sf-chip${flt === 'postpone' ? ' on' : ''}" data-sl-flt="postpone">🕒 Rinvii (${sum.postponeCount})</button>` : ''}
+          </div>` : ''}
+        ${filtered.length ? `
+          <ol class="sl-timeline">
+            ${filtered.map(e => {
+              const f = this.formatEvent(e);
+              const t = this.fmtTime(e.at);
+              return `<li class="sl-ev t-${f.tone}">
+                <span class="sl-ic" aria-hidden="true">${f.icon}</span>
+                <div class="sl-ev-main">
+                  <div class="sl-ev-top">
+                    <b>${esc(f.label)}</b>
+                    <button type="button" class="link-btn sl-ev-date" data-sl-cal="${esc(e.date)}" title="Mostra questo giorno nel Calendario">${esc(this.fmtDate(e.date))}${t ? ` · ${t}` : ''}</button>
+                  </div>
+                  ${f.detail ? `<span class="sl-ev-det">${esc(f.detail)}</span>` : ''}
+                </div>
+              </li>`;
+            }).join('')}
+          </ol>` : '<p class="hint">Nessun evento in questo filtro. Da ora in poi ogni primo studio, ripasso, riletta e rinvio comparirà qui.</p>'}
+        <div class="modal-actions">
+          ${Array.isArray(sec.studyLog) && sec.studyLog.length ? '<button type="button" class="btn ghost danger" data-sl="clear">Svuota registro</button>' : ''}
+          <button type="button" class="btn ghost" data-sl="cal">📅 Calendario</button>
+          <button type="button" class="btn primary" data-sl="close">Chiudi</button>
+        </div>`;
+    };
+    draw();
+
+    root.addEventListener('click', async e => {
+      const f = e.target.closest('[data-sl-flt]');
+      if (f) { flt = f.dataset.slFlt; draw(); return; }
+      const cd = e.target.closest('[data-sl-cal]');
+      if (cd) {
+        const d = cd.dataset.slCal;
+        sh.close();
+        if (typeof calDay !== 'undefined') { calDay = d; calMonth = d.slice(0, 7); }
+        go('#/calendar');
+        return;
+      }
+      const b = e.target.closest('[data-sl]');
+      if (!b) return;
+      const k = b.dataset.sl;
+      if (k === 'close') { sh.close(); return; }
+      if (k === 'cal') {
+        sh.close();
+        if (sum.firstDate && typeof calDay !== 'undefined') { calDay = sum.lastRealDate || sum.firstDate; calMonth = calDay.slice(0, 7); }
+        go('#/calendar');
+        return;
+      }
+      if (k === 'clear') {
+        const ok = await modal({ title: 'Svuotare la cronologia di studio di questa sezione?', text: 'Cancella gli eventi registrati (rinvii, pianificazioni, passaggi) di questa sezione. Non modifica gli appunti né la data del prossimo ripasso.', confirm: 'Svuota', danger: true });
+        if (!ok) return;
+        delete sec.studyLog;
+        await saveSection(sec);
+        sh.close();
+        toast('Cronologia studio svuotata');
+        route();
+      }
+    });
   }
 };
 

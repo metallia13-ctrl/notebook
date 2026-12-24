@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['05-clinica.js'] = '5.37';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['05-clinica.js'] = '5.38';
 /* StudyHub Notebook — 05-clinica.js
    Materie cliniche: glossario e note cliniche, diagnosi differenziale, sezioni speciali (microbiologia, atlanti, farmacologia, diario), score, domande d’esame, semeiotica, laboratorio, casi clinici.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -11093,7 +11093,7 @@ function vivaRender() {
         // v5.13: anche le risposte dell’interrogazione entrano nei progressi della scioltezza
         if (typeof Fluency !== 'undefined' && c.text && c.tFirst) { try { Fluency.logViva(c, sec ? sec.title : c.q); } catch { /* niente */ } }
         // storico per la sezione: data e voto
-        if (sec) { sec.vivaHist = [...(sec.vivaHist || []), { d: todayStr(), v: c.ev.voto }].slice(-30); saveSection(sec); }
+        if (sec) { sec.vivaHist = [...(sec.vivaHist || []), { d: todayStr(), v: c.ev.voto }].slice(-30); StudyLog.add(sec, { kind: 'viva', vote: c.ev.voto }); saveSection(sec); }
         // all’esame orale il voto finisce anche nelle statistiche della domanda (sufficiente = la sapevo)
         if (s.exam && !c.follow && c.eqId) {
           const x = examQs().find(r => r.id === c.eqId);

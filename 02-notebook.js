@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.32';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.38';
 /* StudyHub Notebook — 02-notebook.js
    Notebook e sezioni: elenchi, modalità di studio (Cloze, Leggi, Orale, Pagina bianca, Domande, Mappe, Video, Audio, Modifica), importazione, scrittura a mano, etichette.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -1843,7 +1843,14 @@ function viewSection(id, mode) {
       ${spCfg && specialMetaBits(sec).length ? `<p class="meta case-meta">${esc(specialMetaBits(sec).join(' · '))}</p>` : ''}
       ${spCfg && (sec.sp?.links || []).map(secById).filter(Boolean).length ? `<p class="meta sp-linked">Collegata a: ${(sec.sp.links || []).map(secById).filter(Boolean).map(x => `<a href="#/sec/${x.id}/read">${esc(x.title)}</a>`).join(', ')}</p>` : ''}
       ${archiveBannerHtml(sec)}
-      ${sec.archived ? '' : `<p class="meta">${esc(srsLabel(sec))}${secModLbl ? ` · Modificata ${esc(secModLbl)}` : ''}</p>`}
+      ${sec.archived ? '' : (() => {
+        const slSum = StudyLog.summary(sec);
+        const slCue = [
+          slSum.firstDate ? `1ª volta ${StudyLog.fmtDate(slSum.firstDate)}` : '',
+          slSum.postponeCount ? `${slSum.postponeCount} ${slSum.postponeCount === 1 ? 'rinvio' : 'rinvii'}` : ''
+        ].filter(Boolean).join(' · ');
+        return `<p class="meta">${esc(srsLabel(sec))}${slCue ? ` · <button type="button" class="link-btn sl-meta-btn" data-act="study-hist" title="Apri la cronologia completa dello studio">${esc(slCue)}</button>` : ''}${secModLbl ? ` · Modificata ${esc(secModLbl)}` : ''}</p>`;
+      })()}
       ${topPeer ? (() => {
         const peerWhere = [nbById(topPeer.notebookId)?.name, groupPathText(topPeer)].filter(Boolean).join(' › ');
         const peerMod = fmtRelTime(topPeer.updated || topPeer.created);
@@ -1873,6 +1880,7 @@ function viewSection(id, mode) {
         ${clipsForSec(sec).length ? `<a class="btn sm" href="#/raccolta/sec/${sec.id}" title="Dalla Raccolta: elementi con un tag uguale al titolo o ai tag della sezione">📌 Raccolta (${clipsForSec(sec).length})</a>` : ''}
         <button class="btn sm" type="button" data-act="lavagna" title="Crea un’immagine “Lavagna” con schemi, frecce e punti chiave stile appunti a mano">🖍 Lavagna</button>
         <a class="btn sm" href="#/split" title="Apri di fianco un’altra sezione o un PDF">⇆ Affianca</a>
+        <button class="btn sm" type="button" data-act="study-hist" title="Cronologia dello studio: quando l’hai studiata la prima volta, tutti i ripassi veri, le rilette e i rinvii">📊 Cronologia studio${(() => { const n = StudyLog.eventsOf(sec).length; return n ? ` (${n})` : ''; })()}</button>
         <a class="btn sm" href="#/versioni/${sec.id}" title="Com’era prima delle modifiche importanti: confronta, ripristina tutto o solo un paragrafo">🕘 Versioni</a>
         ${sec.md.trim() ? `<a class="btn sm" href="#/print/sec/${sec.id}" title="Stampa la sezione o salvala in PDF">Stampa</a>` : ''}
         ${sec.md.trim().length > 150 ? `<a class="btn sm" href="#/viva/sec/${sec.id}" title="Il professore (l’AI) ti interroga su questa sezione">Interrogami</a>` : ''}
@@ -1917,6 +1925,7 @@ function viewSection(id, mode) {
   if (sec.archived) bindArchiveBanner(sec);
   on('[data-act="sec-tags"]', 'click', async () => { if (await secTagsSheet(sec)) route(); });
   on('[data-act="srs-manage"]', 'click', () => resetSectionReview(sec));
+  on('[data-act="study-hist"]', 'click', () => StudyLog.sheet(sec));
   on('[data-act="lite"]', 'click', () => Lite.sheet(sec));
   on('[data-act="labels"]', 'click', () => startLabels(sec));
   on('[data-act="focus"]', 'click', () => Focus.start(sec.id));
@@ -1966,6 +1975,7 @@ async function undoSectionReview(secId, snapshot = null) {
       sec.srs = { ...newSrs(), history: hist };
     }
   }
+  StudyLog.popLast(sec, e => e.kind === 'review' && e.date === todayStr());
   await saveSection(sec);
   toast('Ultimo ripasso annullato');
   route();
@@ -1976,6 +1986,7 @@ async function resetSectionReview(sec) {
   const hasSrs = !!(sec.studyhub || sec.srs?.due || (sec.srs?.history && sec.srs.history.length));
   const liteOk = typeof Lite !== 'undefined' && Lite.can(sec);
   const ch = await actionSheet('Gestisci ripasso', [
+    { key: 'hist', label: '📊 Cronologia dello studio (ripassi, rilette, rinvii)' },
     ...(liteOk ? [{ key: 'lite', label: '🌧 Ripasso leggero: riletta, ascolto, mezzo ripasso…' }, { key: 'later', label: '🕒 Rimanda a un altro giorno…' }] : []),
     ...(sec.srs?.lp && !sec.studyhub ? [{ key: 'undolite', label: `Annulla l’ultima riletta o rinvio (torna ${fmtDue(sec.srs.lp.due || todayStr())})` }] : []),
     ...(sec.md.trim() ? [{ key: 'paradiff', label: '🏷️ Differenzia paragrafi (Studia / Ripassa)…' }] : []),
@@ -1985,10 +1996,12 @@ async function resetSectionReview(sec) {
     ...(hasSrs ? [{ key: 'reset', label: 'Togli dal ripasso (torna “Nuova”)', danger: true }] : [])
   ]);
   if (!ch) return;
+  if (ch === 'hist') { StudyLog.sheet(sec); return; }
   if (ch === 'lite') { Lite.sheet(sec); return; }
   if (ch === 'later') { await Lite.act(sec, 'later'); return; }
   if (ch === 'undolite') {
     sec.srs = JSON.parse(JSON.stringify(sec.srs.lp));
+    StudyLog.popLast(sec, e => e.date === todayStr() && (e.kind === 'later' || e.kind === 'read' || e.kind === 'listen' || e.kind === 'half'));
     await saveSection(sec);
     toast('Annullata l’ultima versione leggera');
     route();
@@ -2017,7 +2030,9 @@ async function resetSectionReview(sec) {
       Bridge.send({ type: 'topic-unlinked', sectionId: sec.id, notebookId: sec.notebookId, subject: nbById(sec.notebookId)?.name || '', topic: sec.title });
       delete sec.studyhub;
     }
-    sec.srs = { ef: 2.5, interval: 1, reps: 0, due: addDays(todayStr(), 1), history: [] };
+    const tmr = addDays(todayStr(), 1);
+    sec.srs = { ef: 2.5, interval: 1, reps: 0, due: tmr, history: [] };
+    StudyLog.add(sec, { kind: 'reset', how: 'relearn', to: tmr });
     await saveSection(sec);
     toast('Rimessa in primo apprendimento: primo ripasso domani');
     route();
@@ -2036,6 +2051,7 @@ async function resetSectionReview(sec) {
       delete sec.studyhub;
     }
     sec.srs = newSrs();
+    StudyLog.add(sec, { kind: 'reset', how: 'reset' });
     await saveSection(sec);
     toast('Sezione tolta dal ripasso (torna Nuova)');
     route();
@@ -2062,6 +2078,7 @@ function gradeBar(sec, slot, { mode, suggested, lite = null } = {}) {
     $$('.gbtn', slot).forEach(b => { b.disabled = true; });
     const prevSrs = sec.srs ? JSON.parse(JSON.stringify(sec.srs)) : newSrs();
     sec.srs = nextSrs(sec.srs, q, mode);
+    StudyLog.add(sec, { kind: 'review', q, mode: mode || '', ivl: sec.srs.interval, to: sec.srs.due });
     await saveSection(sec);
     Stats.addReview();
     delete drafts[sec.id];
@@ -3229,7 +3246,9 @@ function modeRead(sec, body) {
     route();
   }, body);
   on('[data-act="plan"]', 'click', async () => {
-    sec.srs = { ...(sec.srs || newSrs()), due: addDays(todayStr(), 1), interval: 1 };
+    const tmr = addDays(todayStr(), 1);
+    sec.srs = { ...(sec.srs || newSrs()), due: tmr, interval: 1 };
+    StudyLog.add(sec, { kind: 'plan', mode: 'notebook', to: tmr });
     await saveSection(sec);
     toast('Primo ripasso nel Notebook domani');
     route();
@@ -4811,6 +4830,20 @@ async function transferSectionExtras(target, secondaries, { deleteSecondaries = 
     }
   }
   if (tAddons.length) target.addReviews = tAddons;
+
+  // 16. Cronologia dello studio (unita e ordinata cronologicamente)
+  const mergedLog = [...StudyLog.eventsOf(target)];
+  const logKeys = new Set(mergedLog.map(e => `${e.date}|${e.at || 0}|${e.kind}|${e.q || ''}|${e.to || ''}`));
+  for (const s of secondaries) {
+    for (const e of StudyLog.eventsOf(s)) {
+      const k = `${e.date}|${e.at || 0}|${e.kind}|${e.q || ''}|${e.to || ''}`;
+      if (!logKeys.has(k)) { logKeys.add(k); mergedLog.push({ ...e }); }
+    }
+  }
+  if (mergedLog.length) {
+    mergedLog.sort((a, b) => a.date.localeCompare(b.date) || ((a.at || 0) - (b.at || 0)));
+    target.studyLog = mergedLog.slice(-StudyLog.MAX);
+  }
 
   return stats;
 }
@@ -20747,6 +20780,12 @@ function openFirstPass(sec, { onDone = () => {}, onlyMd = null, scopeLabel = '',
       if (st.queue.length) st.step = 'recall';
       else st.phase = 'done';
     }
+    if (st.phase === 'done' && !st.loggedDone) {
+      st.loggedDone = true;
+      const mins = Math.max(1, Math.round((Date.now() - st.startedAt) / 60000));
+      StudyLog.add(sec, { kind: 'firstpass', blocks: chunks.length, firstTry: st.fixedFirst.length, mins });
+      saveSection(sec);
+    }
     render();
   };
 
@@ -20829,7 +20868,9 @@ function openFirstPass(sec, { onDone = () => {}, onlyMd = null, scopeLabel = '',
       return;
     }
     if (act === 'plan') {
-      sec.srs = { ...(sec.srs || newSrs()), due: addDays(todayStr(), 1), interval: 1 };
+      const tmr = addDays(todayStr(), 1);
+      sec.srs = { ...(sec.srs || newSrs()), due: tmr, interval: 1 };
+      StudyLog.add(sec, { kind: 'plan', mode: 'firstpass', to: tmr });
       await saveSection(sec);
       toast('Primo ripasso nel Notebook domani');
       close(true);

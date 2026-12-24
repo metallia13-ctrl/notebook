@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.37';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.38';
 /* StudyHub Notebook — 06-app.js
    L’app intorno: impostazioni, StudyHub, link, guida, aiuto e tutorial, pagina Altro, Affianca, blocco note, Riprendi, protezione dei dati, avvio.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -678,6 +678,7 @@ async function markStudiedInStudyHub(sec, { relink = false } = {}) {
     ...(place || {})
   });
   sec.studyhub = { status: 'pending', since: todayStr() };
+  if (!relink) StudyLog.add(sec, { kind: 'plan', mode: 'studyhub' });
   await saveSection(sec);
   if (relink) { toast(`Spostata in StudyHub: ${place.shSubject}`, '', ShDock.isOpen() ? undefined : { label: 'Apri StudyHub', fn: () => ShDock.open() }); return true; }
   if (ShDock.isOpen()) toast('Segnata come studiata: StudyHub pianificherà i ripassi');
@@ -1863,6 +1864,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.38", title: "Cronologia dello studio (nella sezione e nel Calendario)", html: `      <ul>
+        <li><strong>📊 Cronologia studio nel menu in alto di ogni sezione</strong>: mostra quando hai studiato o pianificato la sezione la <em>1ª volta</em>, tutti i <em>ripassi veri</em> (con modalità e voto), le <em>Prime passate</em>, le <em>interrogazioni</em>, le <em>rilette/ascolti/mezzi ripassi</em> e ogni <em>rinvio</em> (da quale data a quale data).</li>
+        <li><strong>Diagnosi rapida</strong>: in cima alla cronologia un avviso chiaro ti aiuta subito a capire se hai dimenticato una sezione perché è rimasta ferma/rimandata tante volte oppure perché non hai ancora fatto un vero ripasso attivo.</li>
+        <li><strong>Cronologia nel Calendario</strong>: cliccando un giorno passato (o Oggi) vedi esattamente quali sezioni hai studiato, ripassato, riletto o rimandato, e sotto trovi il feed <strong>📚 Cronologia dello studio (ultimi 30 giorni)</strong> filtrabile per tipo (Ripassi veri, Primo studio, Leggeri, Rinvii) e per materia. Funziona anche retroattivamente dai ripassi già salvati e si sincronizza su Drive.</li>
+      </ul>` },
   { v: "5.37", title: "Domande d’esame: separa argomenti accorpati, rivaluta il database e chiedi in caso di dubbi", html: `      <ul>
         <li><strong>✂️ Separa una domanda/argomento</strong>: dalla scheda della domanda (o dal tasto <strong>✂️</strong> nell’elenco, filtrabile con <em>✂️ Da separare</em>) puoi dividere un argomento accorpato (es. <em>Nuclei dei nervi oculomotori e via ottica</em>) in 2 o più argomenti distinti, anche fondendo in automatico se uno dei due esiste già in banca.</li>
         <li><strong>Rivalutazione del database delle domande reali e delle sezioni</strong>: l’app riassegna ogni singola domanda originale del database (Telegram/Excel) e le sezioni collegate all’argomento corretto (anche con aiuto opzionale dell’AI) e offre <em>Annulla</em> completo.</li>

@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['09-cura.js'] = '5.15';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['09-cura.js'] = '5.38';
 /* StudyHub Notebook — 09-cura.js
    v4.72: per i giorni in cui studiare costa fatica. “Come va oggi?” e la giornata no, la ripartenza
    dolce dopo una pausa, “Solo 5 minuti”, l’ascolto delle flashcard a occhi chiusi; e, per l’app,
@@ -172,11 +172,14 @@ const Lite = {
     }
     s.lp = snap;
     sec.srs = s;
+    if (how === 'later') StudyLog.add(sec, { kind: 'later', from: before.due || today, to: s.due });
+    else StudyLog.add(sec, { kind: how, to: s.due });
     await saveSection(sec);
     return before;
   },
   async undo(sec, before) {
     sec.srs = before;
+    StudyLog.popLast(sec, e => e.date === todayStr() && (e.kind === 'later' || e.kind === 'read' || e.kind === 'listen' || e.kind === 'half'));
     await saveSection(sec);
     toast('Annullato: torna da ripassare come prima');
     route();

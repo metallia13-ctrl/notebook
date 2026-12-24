@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['03-flashcard.js'] = '5.34';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['03-flashcard.js'] = '5.38';
 /* StudyHub Notebook — 03-flashcard.js
    Flashcard e ripasso: algoritmo di Anki, viste delle flashcard, ripasso, calendario, simulazione e modalità esame.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -1710,6 +1710,8 @@ async function removeRecords(list) {
 /* ---------- Calendario ---------- */
 let calMonth = '';
 let calDay = '';
+let calHistFlt = 'all'; // 'all' | 'real' | 'plan' | 'lite' | 'postpone'
+let calHistNb = '';
 function dueIndex() {
   const today = todayStr();
   const map = {};
@@ -1755,6 +1757,7 @@ function viewCalendar() {
   const pad = (first.getDay() + 6) % 7;
   const days = new Date(y, m, 0).getDate();
   const idx = dueIndex();
+  const logByDay = StudyLog.byDay(liveSecs());
   const st = statsMerged().d;
   const monthName = first.toLocaleDateString('it-IT', { month: 'long', year: 'numeric' });
   const cells = [];
@@ -1765,34 +1768,78 @@ function viewCalendar() {
     const n = x ? x.secs.length + x.cards : 0;
     const past = ds < today;
     const secs = st[ds]?.t || 0;
+    const evs = logByDay.get(ds) || [];
+    const hasReal = evs.some(it => StudyLog.isRealEvent(it.ev) || it.ev.kind === 'plan');
+    const hasPost = evs.some(it => StudyLog.isPostponeEvent(it.ev) || StudyLog.isLiteEvent(it.ev));
     cells.push(`
       <button type="button" class="cal-cell ${ds === today ? 'is-today' : ''} ${ds === calDay ? 'sel' : ''} ${past ? 'past' : ''}" data-day="${ds}"
-        aria-label="${d} ${monthName}${!past && n ? `, ${n} da ripassare` : ''}${past && secs ? `, ${fmtMin(secs)} di studio` : ''}" ${ds === calDay ? 'aria-pressed="true"' : ''}>
+        aria-label="${d} ${monthName}${!past && n ? `, ${n} da ripassare` : ''}${past && secs ? `, ${fmtMin(secs)} di studio` : ''}${evs.length ? `, ${evs.length} attività di studio` : ''}" ${ds === calDay ? 'aria-pressed="true"' : ''}>
         <span class="cal-n">${d}</span>
         ${!past && n ? `<span class="cal-due" style="--load:${Math.min(1, 0.25 + n / 50).toFixed(2)}">${n}</span>` : ''}
         ${past && secs >= 60 ? `<span class="cal-min">${Math.round(secs / 60)}′</span>` : ''}
+        ${evs.length ? `<span class="cal-ev-dots" aria-hidden="true">${hasReal ? '<i class="is-real"></i>' : ''}${hasPost ? '<i class="is-lite"></i>' : ''}</span>` : ''}
       </button>`);
   }
+  const calLogRow = ({ sec: s, ev }) => {
+    const f = StudyLog.formatEvent(ev);
+    const t = StudyLog.fmtTime(ev.at);
+    const nbName = nbById(s.notebookId)?.name || '';
+    return `<li class="cal-log-it t-${f.tone}">
+      <a class="row" href="#/sec/${s.id}/${openMode(s)}">
+        <span class="sl-ic sm" aria-hidden="true">${f.icon}</span>
+        <span class="row-main">
+          <span class="row-title">${esc(s.title)}</span>
+          <span class="row-sub">${esc([nbName, f.label, f.detail, t].filter(Boolean).join(' · '))}</span>
+        </span>
+      </a>
+      <button type="button" class="btn sm ghost cal-log-hbtn" data-cal-sh="${s.id}" title="Apri la cronologia completa di questa sezione" aria-label="Cronologia di ${esc(s.title)}">📊</button>
+    </li>`;
+  };
   // giorno scelto
   const x = idx[calDay];
+  const dayEvs = logByDay.get(calDay) || [];
   const dayLabel = new Date(calDay + 'T12:00').toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
   let dayHtml;
   if (calDay < today) {
     const s = st[calDay];
-    dayHtml = s && (s.t || s.r)
-      ? `<p>${s.t ? `Hai studiato ${fmtMin(s.t)}` : 'Hai studiato'}${s.r ? ` e dato ${s.r} ${s.r === 1 ? 'valutazione' : 'valutazioni'}` : ''}.</p>`
-      : '<p class="hint">Nessuna attività registrata su questo dispositivo.</p>';
-  } else if (x) {
-    const nbRows = Object.entries(x.cardNb).map(([id, k]) => `
+    const timeLine = s && (s.t || s.r)
+      ? `<p class="cal-day-sum">${s.t ? `Hai studiato <b>${fmtMin(s.t)}</b>` : 'Hai studiato'}${s.r ? ` e dato <b>${s.r}</b> ${s.r === 1 ? 'valutazione' : 'valutazioni'}` : ''}.</p>`
+      : '';
+    dayHtml = `
+      ${timeLine}
+      ${dayEvs.length ? `<ul class="list cal-log-list">${dayEvs.map(calLogRow).join('')}</ul>`
+        : (!timeLine ? '<p class="hint">Nessuna attività registrata in questo giorno.</p>' : '<p class="hint">Nessun evento di sezione registrato in questo giorno (le sessioni dettagliate compaiono da qui in avanti e dai ripassi salvati).</p>')}`;
+  } else {
+    const nbRows = x ? Object.entries(x.cardNb).map(([id, k]) => `
       <li><a class="row" href="${calDay === today ? `#/study/${id}` : `#/deck/${id}`}">
         <span class="row-main"><span class="row-title">${esc(nbById(id)?.name || 'Notebook')}</span><span class="row-sub">${k} flashcard</span></span>
-        ${calDay === today ? '<span class="pill due">Studia</span>' : ''}</a></li>`).join('');
-    dayHtml = `
-      ${x.secs.length ? `<ul class="list">${x.secs.sort(sortDue).map(s => sectionRow(s, { showNb: true, review: calDay === today })).join('')}</ul>` : ''}
-      ${nbRows ? `<ul class="list cal-cards">${nbRows}</ul>` : ''}`;
-  } else {
-    dayHtml = '<p class="hint">Niente in programma.</p>';
+        ${calDay === today ? '<span class="pill due">Studia</span>' : ''}</a></li>`).join('') : '';
+    const duePart = x && (x.secs.length || nbRows)
+      ? `${x.secs.length ? `<ul class="list">${x.secs.sort(sortDue).map(s => sectionRow(s, { showNb: true, review: calDay === today })).join('')}</ul>` : ''}${nbRows ? `<ul class="list cal-cards">${nbRows}</ul>` : ''}`
+      : '<p class="hint">Niente in programma.</p>';
+    const doneTodayPart = calDay === today && dayEvs.length
+      ? `<h3 class="sub3">Attività registrate oggi (${dayEvs.length})</h3><ul class="list cal-log-list">${dayEvs.map(calLogRow).join('')}</ul>`
+      : '';
+    dayHtml = `${duePart}${doneTodayPart}`;
   }
+
+  // Cronologia dello studio degli ultimi 30 giorni (filtrabile per tipo e materia)
+  const studyNbs = state.notebooks.filter(n => !n.kind).sort((a, b) => a.name.localeCompare(b.name, 'it'));
+  if (calHistNb && !studyNbs.some(n => n.id === calHistNb)) calHistNb = '';
+  const since30 = addDays(today, -30);
+  const recentLogDays = [...logByDay.entries()]
+    .filter(([ds]) => ds >= since30 && ds <= today)
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .map(([ds, arr]) => {
+      const items = arr.filter(({ sec: s, ev }) => {
+        if (calHistNb && s.notebookId !== calHistNb) return false;
+        if (calHistFlt === 'all') return true;
+        return StudyLog.formatEvent(ev).cat === calHistFlt;
+      });
+      return { ds, items };
+    })
+    .filter(g => g.items.length);
+  const recentTotal = recentLogDays.reduce((a, g) => a + g.items.length, 0);
   // ultimi 14 giorni
   const bars = [];
   let maxT = 60;
@@ -1831,6 +1878,25 @@ function viewCalendar() {
     ${dayHtml}
 
     ${forecastHtml(idx)}
+
+    <section class="cal-hist" aria-label="Cronologia dello studio">
+      <div class="cal-hist-head">
+        <h2 class="sub">📚 Cronologia dello studio <span class="muted-inline">(ultimi 30 giorni)</span></h2>
+        ${studyNbs.length > 1 ? `<select class="input cal-hist-nb" id="calHistNb" aria-label="Filtra cronologia per materia"><option value="">Tutte le materie</option>${studyNbs.map(n => `<option value="${n.id}" ${calHistNb === n.id ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}</select>` : ''}
+      </div>
+      <div class="sl-chips" role="group" aria-label="Filtra tipo di evento">
+        ${[['all', 'Tutti'], ['real', '✓ Ripassi veri'], ['plan', '✨ Primo studio'], ['lite', '🌧 Leggeri'], ['postpone', '🕒 Rinvii']].map(([k, l]) => `<button type="button" class="sf-chip${calHistFlt === k ? ' on' : ''}" data-ch-flt="${k}">${l}</button>`).join('')}
+      </div>
+      ${recentTotal ? recentLogDays.slice(0, 14).map(g => `
+        <div class="cal-hist-day">
+          <div class="cal-hist-dh">
+            <button type="button" class="link-btn cal-hist-d" data-day="${esc(g.ds)}">${esc(StudyLog.fmtDate(g.ds))}</button>
+            <span class="muted-inline">${g.items.length} ${g.items.length === 1 ? 'evento' : 'eventi'}</span>
+          </div>
+          <ul class="list cal-log-list">${g.items.slice(0, 15).map(calLogRow).join('')}</ul>
+        </div>`).join('')
+        : '<p class="hint">Nessun evento di studio trovato negli ultimi 30 giorni con questi filtri.</p>'}
+    </section>
 
     <h2 class="sub">Tempo di studio</h2>
     <div class="stat-row">
@@ -1877,7 +1943,10 @@ function viewCalendar() {
   });
   const czBox = $('#czwAll');
   if (czBox) bindCzWeak(czBox);
-  on('[data-day]', 'click', e => { calDay = e.currentTarget.dataset.day; viewCalendar(); $('.cal-day-title')?.scrollIntoView({ block: 'nearest' }); });
+  on('[data-day]', 'click', e => { const d = e.currentTarget.dataset.day; calDay = d; calMonth = d.slice(0, 7); viewCalendar(); $('.cal-day-title')?.scrollIntoView({ block: 'nearest' }); });
+  on('[data-cal-sh]', 'click', e => { const s = secById(e.currentTarget.dataset.calSh); if (s) StudyLog.sheet(s); });
+  on('[data-ch-flt]', 'click', e => { calHistFlt = e.currentTarget.dataset.chFlt; const yy = pageScrollY(); viewCalendar(); pageScrollTo(yy); });
+  $('#calHistNb')?.addEventListener('change', e => { calHistNb = e.target.value; const yy = pageScrollY(); viewCalendar(); pageScrollTo(yy); });
   on('[data-review]', 'click', () => { state.fromReview = true; });
 }
 
