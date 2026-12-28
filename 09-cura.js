@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['09-cura.js'] = '5.38';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['09-cura.js'] = '5.39';
 /* StudyHub Notebook — 09-cura.js
    v4.72: per i giorni in cui studiare costa fatica. “Come va oggi?” e la giornata no, la ripartenza
    dolce dopo una pausa, “Solo 5 minuti”, l’ascolto delle flashcard a occhi chiusi; e, per l’app,
@@ -403,6 +403,8 @@ function careItems() {
   else if (state.cards.some(c => c.srs && c.srs.state === 'review')) out.push({ t: 'Flashcard', s: 'per oggi non ce n’è da ripassare', done: true });
   const sec = liveSecs().filter(isDue).sort(sortDue)[0];
   if (sec) out.push({ t: `Rivedi “${sec.title}”`, s: 'a diapositive, un pezzo alla volta, oppure solo rileggila: il ripasso vero torna domani', acts: [['Apri', `#/presenta/sec/${sec.id}`, out.length ? '' : 'primary'], ['📖 Rileggi', `#/sec/${sec.id}/read`, '']] });
+  const ro = typeof FirstRead !== 'undefined' ? FirstRead.dueToday(liveSecs())[0] : null;
+  if (ro) out.push({ t: `Studia “${ro.title}”`, s: `l’avevi solo letta ${StudyLog.fmtDate(ro.readOnly.on).toLowerCase()}: pronta per un primo studio vero`, acts: [['Apri', `#/sec/${ro.id}/read`, out.length ? '' : 'primary'], ['▶ Presenta', `#/presenta/sec/${ro.id}`, '']] });
   const ex = typeof eqPrepOf === 'function' ? examTodayPick() : null;
   if (ex) {
     const q = ex.o.x.q.length > 70 ? `${ex.o.x.q.slice(0, 69)}…` : ex.o.x.q;
@@ -569,6 +571,8 @@ const Micro = {
     }
     const due = liveSecs().filter(isDue).sort(sortDue)[0];
     if (due) out.push({ t: `Rivedi “${due.title}”`, s: 'a diapositive, un pezzo alla volta', href: `#/presenta/sec/${due.id}`, goal: due.title });
+    const ro = typeof FirstRead !== 'undefined' ? FirstRead.dueToday(liveSecs())[0] : null;
+    if (ro) out.push({ t: `Studia “${ro.title}”`, s: `solo letta ${StudyLog.fmtDate(ro.readOnly.on).toLowerCase()}: comincia dai primi blocchi`, href: `#/sec/${ro.id}/read`, goal: ro.title });
     const r = Resume.target();
     if (r && (!due || r.sec.id !== due.id)) out.push({ t: `Continua “${r.sec.title}”`, s: 'da dove eri rimasta', href: '#/resume', goal: r.sec.title });
     if (cc.l || cc.r) out.push({ t: 'Ascolta le flashcard a occhi chiusi', s: 'rispondi a mente, anche sdraiata', href: '#/ascolta/all', goal: 'Flashcard a voce' });

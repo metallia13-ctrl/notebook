@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="nb-ver" content="5.13">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Notebook – Test automatici (v5.38)</title>
+  <title>Notebook – Test automatici (v5.39)</title>
   <style>
     :root { font-family: system-ui, -apple-system, sans-serif; color-scheme: dark light; }
     body { max-width: 900px; margin: 24px auto; padding: 0 16px 60px; line-height: 1.5; background: #0f172a; color: #e2e8f0; }
@@ -563,6 +563,45 @@
       const map = StudyLog.byDay([s1, s2]);
       eq((map.get('2026-12-20') || []).length, 2);
       eq(map.get('2026-12-20')[0].sec.id, 'sl_b', 'L’evento più recente nella stessa giornata va per primo');
+    });
+
+    suite('17. “Solo letta” e controllo algoritmo FSRS dopo Riletta (v5.39)');
+    test('nextSrs in FSRS NON gonfia l’intervallo dopo giorni di Riletta (s.lite > 0)', () => {
+      const base = {
+        ef: 2.5, interval: 4, reps: 1,
+        due: todayStr(),
+        fsrs: { s: 4.0, d: 5.2, last: addDays(todayStr(), -4) },
+        history: [{ date: addDays(todayStr(), -4), q: 4, mode: 'cloze' }]
+      };
+      const afterRiletta = {
+        ...base,
+        lite: 3,
+        fsrs: { s: 4.0, d: 5.2, last: addDays(todayStr(), -9) },
+        history: [{ date: addDays(todayStr(), -9), q: 4, mode: 'cloze' }]
+      };
+      const coldDelay = {
+        ...base,
+        fsrs: { s: 4.0, d: 5.2, last: addDays(todayStr(), -9) },
+        history: [{ date: addDays(todayStr(), -9), q: 4, mode: 'cloze' }]
+      };
+      const rOnTime = nextSrs(base, 4, 'cloze');
+      const rAfterRiletta = nextSrs(afterRiletta, 4, 'cloze');
+      const rColdDelay = nextSrs(coldDelay, 4, 'cloze');
+      eq(rAfterRiletta.fsrs.s, rOnTime.fsrs.s, 'Dopo Riletta la stabilità FSRS deve coincidere con un ripasso puntuale, senza gonfiarsi');
+      assert(rColdDelay.fsrs.s > rAfterRiletta.fsrs.s, 'Un vero ritardo a freddo (senza Riletta) conserva invece il bonus FSRS');
+    });
+    test('FirstRead segna “Solo letta” senza toccare SRS e propone lo studio il giorno dopo', () => {
+      const sec = { id: 'fr_1', title: 'Nervo vago', md: 'Appunti di test', srs: newSrs() };
+      assert(FirstRead.can(sec), 'Una sezione nuova con testo può essere segnata Solo letta');
+      sec.readOnly = { on: addDays(todayStr(), -1), studyOn: todayStr(), count: 1 };
+      assert(FirstRead.isDueToday(sec), 'Letta ieri deve essere proposta per lo studio oggi');
+      eq(sec.srs.due, null, 'Solo letta non deve mai impostare srs.due');
+      eq(sec.srs.reps, 0, 'Solo letta non deve mai alterare srs.reps');
+      assert(statusPill(sec).includes('Studia oggi'), 'statusPill deve mostrare Studia oggi');
+      StudyLog.add(sec, { kind: 'firstread', date: addDays(todayStr(), -1), to: todayStr() });
+      const sum = StudyLog.summary(sec);
+      eq(sum.realCount, 0);
+      assert(sum.verdict.includes('solo letta'), sum.verdict);
     });
 
     // Render risultati

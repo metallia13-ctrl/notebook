@@ -10,14 +10,14 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '5.38';
+const APP_VERSION = '5.39';
 /* v5.13: ogni file dice la sua versione (la riga in cima a ogni file e, per lo stile e la pagina,
    --nb-css-ver e <meta name="nb-ver">). Qui c’è quella che serve: se su GitHub resta un file
    vecchio, l’app se ne accorge e lo dice, invece di funzionare a metà. */
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.38';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.39';
 const NB_FILE_WANT = {
-  '01-base.js': '5.38', '02-notebook.js': '5.38', '03-flashcard.js': '5.38', '04-pdf.js': '5.32', '05-clinica.js': '5.38',
-  '06-app.js': '5.38', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.38', 'style.css': '5.38', 'index.html': '5.13'
+  '01-base.js': '5.39', '02-notebook.js': '5.39', '03-flashcard.js': '5.39', '04-pdf.js': '5.32', '05-clinica.js': '5.38',
+  '06-app.js': '5.39', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.39', 'style.css': '5.39', 'index.html': '5.13'
 };
 const verNo = v => { const m = String(v || '').match(/(\d+)\.(\d+)/); return m ? +m[1] * 1000 + +m[2] : 0; };
 function fileVersions() {
@@ -1542,7 +1542,7 @@ const StudyLog = {
     return e && (e.kind === 'review' || e.kind === 'firstpass' || e.kind === 'viva');
   },
   isLiteEvent(e) {
-    return e && (e.kind === 'read' || e.kind === 'listen' || e.kind === 'half');
+    return e && (e.kind === 'read' || e.kind === 'listen' || e.kind === 'half' || e.kind === 'firstread');
   },
   isPostponeEvent(e) {
     return e && (e.kind === 'later' || e.kind === 'load');
@@ -1588,6 +1588,7 @@ const StudyLog = {
         detail: bits.slice(modeLbl ? 1 : 0).join(' · ')
       };
     }
+    if (e.kind === 'firstread') return { icon: '👁', cat: 'lite', tone: 'info', label: 'Solo letta (senza ripetere)', detail: e.to ? `studio proposto → ${this.fmtDate(e.to)}` : '' };
     if (e.kind === 'read') return { icon: '📖', cat: 'lite', tone: 'warn', label: 'Riletta (versione leggera)', detail: e.to ? `ripasso vero → ${this.fmtDate(e.to)}` : '' };
     if (e.kind === 'listen') return { icon: '🎧', cat: 'lite', tone: 'warn', label: 'Ascoltata (versione leggera)', detail: e.to ? `ripasso vero → ${this.fmtDate(e.to)}` : '' };
     if (e.kind === 'half') return { icon: '🔑', cat: 'lite', tone: 'warn', label: 'Mezzo ripasso (scaletta)', detail: e.to ? `ripasso vero → ${this.fmtDate(e.to)}` : '' };
@@ -1645,10 +1646,13 @@ const StudyLog = {
         tone = 'info';
       }
     } else if (realEvs.length === 0) {
-      verdict = postponeCount || liteCount
-        ? `Mai fatto un ripasso attivo vero: finora solo ${[events.some(e => e.kind === 'plan') ? 'pianificazione' : '', liteCount ? `${liteCount} ${liteCount === 1 ? 'passaggio leggero' : 'passaggi leggeri'}` : '', postponeCount ? `${postponeCount} ${postponeCount === 1 ? 'rinvio' : 'rinvii'}` : ''].filter(Boolean).join(', ')}. Non l’hai dimenticata per caso: serve un primo studio vero (Prima passata o Cloze).`
-        : 'Pianificata per il ripasso ma non hai ancora completato nessun ripasso attivo vero.';
-      tone = 'ko';
+      const onlyFirstRead = events.every(e => e.kind === 'firstread' || e.kind === 'later');
+      verdict = onlyFirstRead
+        ? `Finora l’hai solo letta senza ripetere (${events.filter(e => e.kind === 'firstread').length} ${events.filter(e => e.kind === 'firstread').length === 1 ? 'volta' : 'volte'}${postponeCount ? `, ${postponeCount} ${postponeCount === 1 ? 'rinvio' : 'rinvii'}` : ''}): è normale non ricordarla ancora, serve il primo studio vero (Prima passata o Cloze).`
+        : postponeCount || liteCount
+          ? `Mai fatto un ripasso attivo vero: finora solo ${[events.some(e => e.kind === 'plan') ? 'pianificazione' : '', liteCount ? `${liteCount} ${liteCount === 1 ? 'passaggio leggero' : 'passaggi leggeri'}` : '', postponeCount ? `${postponeCount} ${postponeCount === 1 ? 'rinvio' : 'rinvii'}` : ''].filter(Boolean).join(', ')}. Non l’hai dimenticata per caso: serve un primo studio vero (Prima passata o Cloze).`
+          : 'Pianificata per il ripasso ma non hai ancora completato nessun ripasso attivo vero.';
+      tone = onlyFirstRead ? 'warn' : 'ko';
     } else if (failCount >= 2 && failCount >= goodCount) {
       verdict = `Hai provato più volte (${realEvs.length} passaggi) ma con ${failCount} esiti negativi: probabilmente la base non si è mai fissata bene. Conviene riprenderla a blocchi con Prima passata.`;
       tone = 'ko';
@@ -1782,6 +1786,84 @@ const StudyLog = {
   }
 };
 
+
+/* =====================================================================
+   v5.39: “Solo letta” (giorni di stanchezza, sezione non ancora studiata)
+   Segna che la sezione è stata solo letta nel giorno A (senza ripetere e
+   senza toccare l’algoritmo SRS/FSRS) e propone di studiarla il giorno
+   successivo (A + 1) in Ripasso, Calendario e Home. Si pulisce da sola
+   appena la sezione viene davvero studiata o pianificata.
+   ===================================================================== */
+const FirstRead = {
+  can(sec) {
+    return !!(sec && !sec.archived && !sec.studyhub && !sec.srs?.due && !(sec.srs?.history && sec.srs.history.length) && String(sec.md || '').trim());
+  },
+  get(sec) {
+    if (!sec || sec.archived || sec.studyhub || sec.srs?.due) return null;
+    const r = sec.readOnly;
+    return r && typeof r === 'object' && r.studyOn ? r : null;
+  },
+  isDueToday(sec) {
+    const r = this.get(sec);
+    return !!(r && r.studyOn <= todayStr());
+  },
+  dueToday(secs = liveSecs()) {
+    return secs.filter(s => this.isDueToday(s))
+      .sort((a, b) => (a.readOnly.studyOn || '').localeCompare(b.readOnly.studyOn || '') || (a.readOnly.on || '').localeCompare(b.readOnly.on || '') || (a.order || 0) - (b.order || 0));
+  },
+  upcoming(secs = liveSecs()) {
+    const t = todayStr();
+    return secs.filter(s => { const r = this.get(s); return !!(r && r.studyOn > t); })
+      .sort((a, b) => (a.readOnly.studyOn || '').localeCompare(b.readOnly.studyOn || '') || (a.order || 0) - (b.order || 0));
+  },
+  async mark(sec, { studyOn = null } = {}) {
+    if (!this.can(sec)) return null;
+    const before = sec.readOnly ? JSON.parse(JSON.stringify(sec.readOnly)) : null;
+    const today = todayStr();
+    const target = studyOn || addDays(today, 1);
+    const count = (before?.count || 0) + 1;
+    sec.readOnly = { on: today, studyOn: target, count };
+    StudyLog.add(sec, { kind: 'firstread', to: target });
+    if (typeof Stats !== 'undefined' && Stats.addLite) Stats.addLite();
+    await saveSection(sec);
+    return before;
+  },
+  async postpone(sec, toDay = addDays(todayStr(), 1)) {
+    const r = this.get(sec);
+    if (!r) return null;
+    const before = JSON.parse(JSON.stringify(r));
+    const prevTo = r.studyOn;
+    sec.readOnly = { ...r, studyOn: toDay };
+    StudyLog.add(sec, { kind: 'later', from: prevTo, to: toDay });
+    await saveSection(sec);
+    return before;
+  },
+  async clear(sec) {
+    if (!sec || !sec.readOnly) return null;
+    const before = JSON.parse(JSON.stringify(sec.readOnly));
+    delete sec.readOnly;
+    await saveSection(sec);
+    return before;
+  },
+  async undo(sec, before, logKind = 'firstread') {
+    if (!sec) return;
+    if (before) sec.readOnly = before;
+    else delete sec.readOnly;
+    StudyLog.popLast(sec, e => e.date === todayStr() && e.kind === logKind);
+    await saveSection(sec);
+    toast('Annullato');
+    route();
+  },
+  label(sec) {
+    const r = this.get(sec);
+    if (!r) return '';
+    const t = todayStr();
+    const readWhen = StudyLog.fmtDate(r.on);
+    const studyWhen = r.studyOn <= t ? 'oggi' : StudyLog.fmtDate(r.studyOn).toLowerCase();
+    return `Solo letta (${readWhen.toLowerCase()}) · proposta di studio ${studyWhen}`;
+  }
+};
+
 /* =====================================================================
    v5.26: FSRS-4.5 (Free Spaced Repetition Scheduler)
    Algoritmo open-source di Anki: stima Stabilità (S, giorni per scendere al
@@ -1869,7 +1951,10 @@ function nextSrs(srs, q, mode = '') {
   if (FSRS.enabled()) {
     const g = q < 3 ? 1 : q === 3 ? 2 : q === 5 ? 4 : 3;
     const lastDay = s.fsrs?.last || (s.history.length ? s.history[s.history.length - 1].date : null);
-    const elapsed = lastDay ? Math.max(0, dayDiff(lastDay, today)) : Math.max(0, (s.interval || 0) + delay);
+    const rawElapsed = lastDay ? Math.max(0, dayDiff(lastDay, today)) : Math.max(0, (s.interval || 0) + delay);
+    // v5.39: se ci sono state versioni leggere (Riletta/Ascoltata/Mezzo ripasso), limita elapsed all’intervallo
+    // previsto: evita che FSRS dia un bonus gonfiato fingendo un ricordo “a freddo” per i giorni di rilettura
+    const elapsed = (s.lite > 0 && s.interval > 0) ? Math.min(rawElapsed, s.interval) : rawElapsed;
     const hasHistory = !!(s.fsrs?.s > 0 || s.reps > 0 || s.interval > 0);
     const baseFsrs = s.fsrs && s.fsrs.s > 0 ? s.fsrs : (hasHistory ? FSRS.migrate(s.interval || 1, ef0) : null);
     const ret = FSRS.retention();
@@ -2903,7 +2988,8 @@ function modal({ title, text = '', input = false, multiline = false, allowEmpty 
 }
 
 function updateBadge() {
-  const dueN = liveSecs().filter(isDue).length + dueAddonsOf(liveSecs()).length;
+  const live = liveSecs();
+  const dueN = live.filter(isDue).length + dueAddonsOf(live).length + FirstRead.dueToday(live).length;
   const b = $('#dueBadge');
   if (b) {
     b.textContent = dueN;
@@ -2952,6 +3038,12 @@ function setUiScale(v) {
 }
 
 function statusPill(s) {
+  const ro = FirstRead.get(s);
+  if (ro) {
+    return FirstRead.isDueToday(s)
+      ? '<span class="pill ro-due">📖 Studia oggi</span>'
+      : `<span class="pill ro-wait">📖 Solo letta · ${esc(fmtDue(ro.studyOn))}</span>`;
+  }
   if (!s.srs || !s.srs.due) return '<span class="pill">Nuova</span>';
   if (isDue(s)) return `<span class="pill due">${s.srs.due < todayStr() ? 'In ritardo' : 'Oggi'}</span>`;
   return `<span class="pill soft">${esc(fmtDue(s.srs.due))}</span>`;

@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.38';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.39';
 /* StudyHub Notebook — 06-app.js
    L’app intorno: impostazioni, StudyHub, link, guida, aiuto e tutorial, pagina Altro, Affianca, blocco note, Riprendi, protezione dei dati, avvio.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -678,6 +678,7 @@ async function markStudiedInStudyHub(sec, { relink = false } = {}) {
     ...(place || {})
   });
   sec.studyhub = { status: 'pending', since: todayStr() };
+  delete sec.readOnly;
   if (!relink) StudyLog.add(sec, { kind: 'plan', mode: 'studyhub' });
   await saveSection(sec);
   if (relink) { toast(`Spostata in StudyHub: ${place.shSubject}`, '', ShDock.isOpen() ? undefined : { label: 'Apri StudyHub', fn: () => ShDock.open() }); return true; }
@@ -1864,6 +1865,10 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.39", title: "Modalità “📖 Solo letta” (propone lo studio il giorno dopo) e correzione FSRS dopo “Riletta”", html: `      <ul>
+        <li><strong>📖 Solo letta (per i giorni di stanchezza)</strong>: sulle sezioni non ancora studiate trovi il pulsante <strong>📖 Solo letta</strong> (in cima e in fondo a <em>Leggi</em> e nel menu <em>↺ Ripasso</em>). Registra che l’hai solo letta senza ripetere (senza avviare né alterare l’algoritmo di ripasso), la salva nella <em>Cronologia studio</em> e <strong>il giorno successivo ti propone automaticamente di studiarla</strong> in <em>Ripasso</em>, nel <em>Calendario</em> e nella Home (con tasto rapido <em>▶ Prima passata</em> o <em>🕒 Domani</em>).</li>
+        <li><strong>Controllo e correzione algoritmo FSRS dopo “Riletta”</strong>: durante il controllo di sicurezza abbiamo rilevato che, se una sezione già in ripasso veniva segnata <em>Riletta</em> per più giorni di fila, al ripasso vero successivo FSRS contava anche quei giorni come ricordo “a freddo” gonfiando l’intervallo successivo. Ora, dopo una o più versioni leggere, i giorni trascorsi vengono limitati all’intervallo originario così FSRS resta fedele e non sovrastima la memoria.</li>
+      </ul>` },
   { v: "5.38", title: "Cronologia dello studio (nella sezione e nel Calendario)", html: `      <ul>
         <li><strong>📊 Cronologia studio nel menu in alto di ogni sezione</strong>: mostra quando hai studiato o pianificato la sezione la <em>1ª volta</em>, tutti i <em>ripassi veri</em> (con modalità e voto), le <em>Prime passate</em>, le <em>interrogazioni</em>, le <em>rilette/ascolti/mezzi ripassi</em> e ogni <em>rinvio</em> (da quale data a quale data).</li>
         <li><strong>Diagnosi rapida</strong>: in cima alla cronologia un avviso chiaro ti aiuta subito a capire se hai dimenticato una sezione perché è rimasta ferma/rimandata tante volte oppure perché non hai ancora fatto un vero ripasso attivo.</li>

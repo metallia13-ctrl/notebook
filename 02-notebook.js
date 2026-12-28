@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.38';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.39';
 /* StudyHub Notebook — 02-notebook.js
    Notebook e sezioni: elenchi, modalità di studio (Cloze, Leggi, Orale, Pagina bianca, Domande, Mappe, Video, Audio, Modifica), importazione, scrittura a mano, etichette.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -18,6 +18,17 @@ function nextActions() {
   if (due.length) {
     const n = Math.min(due.length, 5);
     out.push({ t: due.length === 1 ? `Ripassa “${due[0].title}”` : `Ripassa ${n === due.length ? `${n} sezioni` : `le prime ${n} sezioni di ${due.length}`}`, s: `In scadenza oggi · ${mins(n * 4)}`, href: '#/review', go: 'Inizia' });
+  }
+  const roDue = FirstRead.dueToday(liveSecs());
+  if (roDue.length) {
+    const s0 = roDue[0];
+    const readWhen = StudyLog.fmtDate(s0.readOnly.on).toLowerCase();
+    out.push({
+      t: roDue.length === 1 ? `Studia “${s0.title}”` : `Studia ${roDue.length} sezioni che avevi solo letto`,
+      s: roDue.length === 1 ? `L’hai solo letta ${readWhen}: pronta per il primo studio vero` : `A partire da “${s0.title}” (solo letta ${readWhen})`,
+      href: roDue.length === 1 ? `#/sec/${s0.id}/read` : '#/review',
+      go: 'Studia'
+    });
   }
   if (cc.r) { const n = Math.min(cc.r, 40); out.push({ t: `Ripassa ${n === cc.r ? n : `${n} di ${cc.r}`} flashcard`, s: `In scadenza · ${mins(n * 0.25)}`, href: '#/study/all/ripassa', go: 'Inizia' }); }
   // l’esame più vicino: l’argomento che conta di più e su cui sei meno pronta
@@ -1781,6 +1792,8 @@ const MODES = [['cloze', 'Cloze'], ['read', 'Leggi'], ['map', 'Mappe'], ['html',
 
 function srsLabel(s) {
   if (s.studyhub) return s.studyhub.status === 'received' ? 'Studiata, ripassi pianificati da StudyHub' : 'Studiata, in attesa di StudyHub';
+  const ro = FirstRead.get(s);
+  if (ro) return FirstRead.label(s);
   if (!s.srs || !s.srs.due) return 'Nuova, non ancora pianificata';
   const reps = s.srs.history?.length || 0;
   const lite = +(s.srs.lite || 0);
@@ -1985,8 +1998,15 @@ async function resetSectionReview(sec) {
   const canUndo = !sec.studyhub && !!(sec.srs?.prev || (sec.srs?.history && sec.srs.history.length));
   const hasSrs = !!(sec.studyhub || sec.srs?.due || (sec.srs?.history && sec.srs.history.length));
   const liteOk = typeof Lite !== 'undefined' && Lite.can(sec);
+  const frCan = FirstRead.can(sec);
+  const frCur = FirstRead.get(sec);
   const ch = await actionSheet('Gestisci ripasso', [
     { key: 'hist', label: '📊 Cronologia dello studio (ripassi, rilette, rinvii)' },
+    ...(frCan && !frCur ? [{ key: 'firstread', label: '📖 Segna come solo letta (proponi studio domani)' }] : []),
+    ...(frCur ? [
+      { key: 'fr-postpone', label: '🕒 Sposta proposta di studio a domani' },
+      { key: 'fr-clear', label: '✕ Togli “Solo letta”' }
+    ] : []),
     ...(liteOk ? [{ key: 'lite', label: '🌧 Ripasso leggero: riletta, ascolto, mezzo ripasso…' }, { key: 'later', label: '🕒 Rimanda a un altro giorno…' }] : []),
     ...(sec.srs?.lp && !sec.studyhub ? [{ key: 'undolite', label: `Annulla l’ultima riletta o rinvio (torna ${fmtDue(sec.srs.lp.due || todayStr())})` }] : []),
     ...(sec.md.trim() ? [{ key: 'paradiff', label: '🏷️ Differenzia paragrafi (Studia / Ripassa)…' }] : []),
@@ -1997,6 +2017,24 @@ async function resetSectionReview(sec) {
   ]);
   if (!ch) return;
   if (ch === 'hist') { StudyLog.sheet(sec); return; }
+  if (ch === 'firstread') {
+    const bef = await FirstRead.mark(sec);
+    toast('📖 Segnata come solo letta: domani ti proporrò di studiarla', '', { label: 'Annulla', fn: () => FirstRead.undo(sec, bef, 'firstread') });
+    route();
+    return;
+  }
+  if (ch === 'fr-postpone') {
+    const bef = await FirstRead.postpone(sec, addDays(todayStr(), 1));
+    toast('🕒 Proposta di studio spostata a domani', '', { label: 'Annulla', fn: () => FirstRead.undo(sec, bef, 'later') });
+    route();
+    return;
+  }
+  if (ch === 'fr-clear') {
+    await FirstRead.clear(sec);
+    toast('Contrassegno “Solo letta” tolto');
+    route();
+    return;
+  }
   if (ch === 'lite') { Lite.sheet(sec); return; }
   if (ch === 'later') { await Lite.act(sec, 'later'); return; }
   if (ch === 'undolite') {
@@ -2078,6 +2116,7 @@ function gradeBar(sec, slot, { mode, suggested, lite = null } = {}) {
     $$('.gbtn', slot).forEach(b => { b.disabled = true; });
     const prevSrs = sec.srs ? JSON.parse(JSON.stringify(sec.srs)) : newSrs();
     sec.srs = nextSrs(sec.srs, q, mode);
+    delete sec.readOnly;
     StudyLog.add(sec, { kind: 'review', q, mode: mode || '', ivl: sec.srs.interval, to: sec.srs.due });
     await saveSection(sec);
     Stats.addReview();
@@ -2790,6 +2829,24 @@ function modeRead(sec, body) {
           ${reviewCount ? `<button type="button" role="tab" class="sf-chip" data-plv="review" aria-selected="false">🔄 Solo da ripassare (${reviewCount})</button>` : ''}
         </div>
       </div>` : ''}
+    ${(() => {
+      const ro = FirstRead.get(sec);
+      if (!ro) return '';
+      const dueNow = FirstRead.isDueToday(sec);
+      const readWhen = StudyLog.fmtDate(ro.on).toLowerCase();
+      return `<div class="ro-banner${dueNow ? ' is-due' : ''}" role="status">
+        <div class="ro-banner-txt">
+          <strong>${dueNow ? `📖 L’hai solo letta ${esc(readWhen)}: pronta da studiare oggi` : `📖 Segnata come solo letta ${esc(readWhen)}`}</strong>
+          <span>${dueNow ? 'Non è ancora nel ciclo di ripasso: studiala con Prima passata o Cloze, oppure spostala a domani.' : `Domani (${esc(StudyLog.fmtDate(ro.studyOn))}) ti proporrò di studiarla in Ripasso e nel Calendario.`}</span>
+        </div>
+        <div class="ro-banner-acts">
+          <button type="button" class="btn sm ${dueNow ? 'primary' : ''}" data-act="fp-start">▶ Prima passata</button>
+          ${dueNow && clozeOf(sec) ? `<a class="btn sm" href="#/sec/${sec.id}/cloze">Cloze</a>` : ''}
+          ${dueNow ? '<button type="button" class="btn sm ghost" data-fr="postpone" title="Sposta la proposta di studio a domani">🕒 Domani</button>' : ''}
+          <button type="button" class="btn sm ghost" data-fr="clear" title="Togli il contrassegno Solo letta">✕</button>
+        </div>
+      </div>`;
+    })()}
     ${addonBannerHtml(sec)}
     ${sec.md.trim() ? `
       <div class="fp-new-banner" id="fpNewBanner" hidden></div>
@@ -2797,6 +2854,7 @@ function modeRead(sec, body) {
         <button class="btn sm fp-go" type="button" data-act="fp-start" title="Studia un blocco alla volta: Leggi, Copri e ripeti, Verifica + coda finale">▶ Prima passata</button>
         <button class="btn sm ghost" type="button" data-act="fp-peek" aria-pressed="false" title="Copre al volo i dettagli negli elenchi e nelle tabelle senza modificare il testo">🙈 Oscura dettagli</button>
         <button class="btn sm ghost" type="button" data-act="fp-pretest" title="3–5 domande veloci prima di leggere per attivare la memoria">⚡ Pre-test</button>
+        ${FirstRead.can(sec) && !FirstRead.get(sec) ? '<button class="btn sm ghost" type="button" data-fr="mark" title="Sei stanca e l’hai solo letta senza ripetere? Non altera i ripassi e domani ti propone di studiarla">📖 Solo letta</button>' : ''}
         ${typeof helpBtn === 'function' ? helpBtn('firstPass') : ''}
       </div>
       ${typeof Train !== 'undefined' ? Train.barHtml(sec) : ''}
@@ -2816,10 +2874,11 @@ function modeRead(sec, body) {
         </div>
       </div>` : !sec.srs?.due && sec.md.trim() ? `
       <div class="callout end">
-        <p>Quando hai finito di studiarla, segnala a StudyHub che pianificherà i ripassi, oppure ripassala qui.</p>
+        <p>${FirstRead.get(sec) ? 'Quando hai finito di studiarla davvero, pianifica i ripassi qui o su StudyHub (il contrassegno “Solo letta” si toglierà da solo).' : 'Quando hai finito di studiarla, pianifica i ripassi. Se oggi sei stanca e l’hai solo letta senza ripetere, segnala come “Solo letta”: te la proporrò da studiare domani.'}</p>
         <div class="inline">
           <button class="btn primary" data-act="studied">Segna come studiata in StudyHub</button>
-          <button class="btn ghost" data-act="plan">Ripassa nel Notebook</button>
+          <button class="btn" data-act="plan">Ripassa nel Notebook</button>
+          ${FirstRead.can(sec) ? `<button class="btn ghost" type="button" data-fr="mark" title="Non avvia ancora i ripassi: domani ti propone di studiare questa sezione">${FirstRead.get(sec) ? '📖 Solo letta di nuovo (domani)' : '📖 L’ho solo letta (studia domani)'}</button>` : ''}
         </div>
       </div>` : ''}
     ${pdfRefsBlockHtml(sec)}
@@ -3245,14 +3304,35 @@ function modeRead(sec, body) {
     await unlinkFromStudyHub(sec);
     route();
   }, body);
+  on('[data-fr]', 'click', async e => {
+    const k = e.currentTarget.dataset.fr;
+    if (k === 'mark') {
+      const bef = await FirstRead.mark(sec);
+      toast('📖 Segnata come solo letta: domani ti proporrò di studiarla', '', { label: 'Annulla', fn: () => FirstRead.undo(sec, bef, 'firstread') });
+      route();
+    } else if (k === 'postpone') {
+      const bef = await FirstRead.postpone(sec, addDays(todayStr(), 1));
+      toast('🕒 Proposta di studio spostata a domani', '', { label: 'Annulla', fn: () => FirstRead.undo(sec, bef, 'later') });
+      route();
+    } else if (k === 'clear') {
+      await FirstRead.clear(sec);
+      toast('Contrassegno “Solo letta” tolto');
+      route();
+    }
+  }, body);
   on('[data-act="plan"]', 'click', async () => {
     const tmr = addDays(todayStr(), 1);
     sec.srs = { ...(sec.srs || newSrs()), due: tmr, interval: 1 };
+    delete sec.readOnly;
     StudyLog.add(sec, { kind: 'plan', mode: 'notebook', to: tmr });
     await saveSection(sec);
     toast('Primo ripasso nel Notebook domani');
     route();
   }, body);
+  if (state.autoFirstPass === sec.id) {
+    state.autoFirstPass = null;
+    setTimeout(() => $('[data-act="fp-start"]', body)?.click(), 60);
+  }
   on('[data-act="fmt"]', 'click', async e => {
     const btn = e.currentTarget;
     btn.disabled = true;
@@ -20783,6 +20863,7 @@ function openFirstPass(sec, { onDone = () => {}, onlyMd = null, scopeLabel = '',
     if (st.phase === 'done' && !st.loggedDone) {
       st.loggedDone = true;
       const mins = Math.max(1, Math.round((Date.now() - st.startedAt) / 60000));
+      delete sec.readOnly;
       StudyLog.add(sec, { kind: 'firstpass', blocks: chunks.length, firstTry: st.fixedFirst.length, mins });
       saveSection(sec);
     }
@@ -20870,6 +20951,7 @@ function openFirstPass(sec, { onDone = () => {}, onlyMd = null, scopeLabel = '',
     if (act === 'plan') {
       const tmr = addDays(todayStr(), 1);
       sec.srs = { ...(sec.srs || newSrs()), due: tmr, interval: 1 };
+      delete sec.readOnly;
       StudyLog.add(sec, { kind: 'plan', mode: 'firstpass', to: tmr });
       await saveSection(sec);
       toast('Primo ripasso nel Notebook domani');

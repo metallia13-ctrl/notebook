@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['03-flashcard.js'] = '5.38';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['03-flashcard.js'] = '5.39';
 /* StudyHub Notebook — 03-flashcard.js
    Flashcard e ripasso: algoritmo di Anki, viste delle flashcard, ripasso, calendario, simulazione e modalità esame.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -16,6 +16,8 @@ function viewReview(onlyExam = false) {
   const due = pool.filter(isDue).sort(sortDue);
   const dueAds = dueAddonsOf(pool);
   const dueTr = typeof Train !== 'undefined' ? Train.due(pool) : [];
+  const dueRo = FirstRead.dueToday(pool);
+  const upRo = FirstRead.upcoming(pool);
   const upAds = [];
   for (const s of pool) {
     for (const a of addReviewsOf(s)) {
@@ -24,7 +26,24 @@ function viewReview(onlyExam = false) {
   }
   upAds.sort((a, b) => (a.addon.srs.due < b.addon.srs.due ? -1 : a.addon.srs.due > b.addon.srs.due ? 1 : 0));
   const upcoming = pool.filter(s => s.srs?.due && s.srs.due > t).sort(sortDue).slice(0, 12);
-  const fresh = pool.filter(s => !s.studyhub && !s.srs?.due && s.md.trim()).sort((a, b) => a.order - b.order);
+  const fresh = pool.filter(s => !s.studyhub && !s.srs?.due && !FirstRead.get(s) && s.md.trim()).sort((a, b) => a.order - b.order);
+  const roRow = s => {
+    const r = FirstRead.get(s);
+    const readWhen = r ? StudyLog.fmtDate(r.on).toLowerCase() : '';
+    const dueNow = FirstRead.isDueToday(s);
+    const nbPath = [nbById(s.notebookId)?.name, groupPathText(s)].filter(Boolean).join(' › ');
+    return `<li class="ro-row">
+      <a class="row" href="#/sec/${s.id}/read">
+        <span class="row-main">
+          <span class="row-title">📖 ${esc(s.title)}</span>
+          <span class="row-sub">${esc([nbPath, `solo letta ${readWhen}${r && r.count > 1 ? ` (${r.count}×)` : ''}`].filter(Boolean).join(' · '))}</span>
+        </span>
+      </a>
+      <span class="ro-row-acts">
+        ${dueNow ? `<button type="button" class="btn sm primary" data-ro-study="${s.id}" title="Avvia Prima passata su questa sezione">▶ Studia</button><button type="button" class="btn sm ghost" data-ro-tmr="${s.id}" title="Sposta la proposta di studio a domani">🕒</button>` : `<span class="pill ro-wait">${esc(fmtDue(r.studyOn))}</span>`}
+      </span>
+    </li>`;
+  };
   const linked = liveSecs().filter(s => s.studyhub).length;
   const cc = cardCounts(state.cards);
   const cardsNow = cc.n + cc.l + cc.r;
@@ -37,7 +56,8 @@ function viewReview(onlyExam = false) {
       ${addonStatusPill(a)}
     </a></li>`;
   const dueSummary = [
-    due.length ? `${due.length} ${due.length === 1 ? 'sezione' : 'sezioni'}` : '',
+    due.length ? `${due.length} ${due.length === 1 ? 'sezione da ripassare' : 'sezioni da ripassare'}` : '',
+    dueRo.length ? `${dueRo.length} ${dueRo.length === 1 ? 'sezione solo letta da studiare' : 'sezioni solo lette da studiare'}` : '',
     dueAds.length ? `${dueAds.length} ${dueAds.length === 1 ? 'blocco di nuove aggiunte' : 'blocchi di nuove aggiunte'}` : '',
     dueTr.length ? `${dueTr.length} ${dueTr.length === 1 ? 'allenamento' : 'allenamenti'}` : ''
   ].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' e $1');
@@ -45,12 +65,13 @@ function viewReview(onlyExam = false) {
     <header class="page-head">
       <div>
         <h1>${onlyExam ? `Ripasso: ${esc(ex.name)}` : 'Ripasso'}</h1>
-        <p class="lede">${dueSummary ? `${dueSummary} da ripassare oggi.` : 'Niente da ripassare oggi.'}${onlyExam ? ' <a href="#/review">Mostra tutto</a>' : ''}</p>
+        <p class="lede">${dueSummary ? `Oggi: ${dueSummary}.` : 'Niente da ripassare oggi.'}${onlyExam ? ' <a href="#/review">Mostra tutto</a>' : ''}</p>
       </div>
       <div class="actions">
         ${due.length || dueAds.length ? '<button class="btn primary" data-act="start">Inizia il ripasso</button>' : ''}
-        ${!due.length && !dueAds.length && dueTr.length ? `<a class="btn primary" href="#/allena/${dueTr[0].sec.id}/${dueTr[0].tr.id}/${Train.weakest(dueTr[0].tr)}">🎯 Inizia gli allenamenti</a>` : ''}
-        ${!due.length && !dueAds.length && (upcoming.length || upAds.length) ? '<button class="btn primary" type="button" data-act="rev-ahead" title="Oggi è libero: anticipa subito il prossimo ripasso in arrivo">⏮ Anticipa un ripasso</button>' : ''}
+        ${!due.length && !dueAds.length && dueRo.length ? `<button class="btn primary" type="button" data-ro-study="${dueRo[0].id}">▶ Studia “${esc(dueRo[0].title.slice(0, 26))}${dueRo[0].title.length > 26 ? '…' : ''}”</button>` : ''}
+        ${!due.length && !dueAds.length && !dueRo.length && dueTr.length ? `<a class="btn primary" href="#/allena/${dueTr[0].sec.id}/${dueTr[0].tr.id}/${Train.weakest(dueTr[0].tr)}">🎯 Inizia gli allenamenti</a>` : ''}
+        ${!due.length && !dueAds.length && !dueRo.length && (upcoming.length || upAds.length) ? '<button class="btn primary" type="button" data-act="rev-ahead" title="Oggi è libero: anticipa subito il prossimo ripasso in arrivo">⏮ Anticipa un ripasso</button>' : ''}
         <a class="btn" href="#/misto${onlyExam ? '/exam' : ''}" title="Mescola Cloze, Flashcard e Parole chiave di argomenti diversi (interleaving) per allenare la discriminazione">🔀 Sessione mista</a>
         ${due.length ? '<button class="btn" data-act="lite-start" title="Non riesci a ripetere? Rileggi le sezioni una dopo l’altra: per ognuna il ripasso vero torna domani">🌧 Ripasso leggero</button>' : ''}
         ${ex ? '' : '<button class="btn ghost" data-act="exam-new">Modalità esame</button>'}
@@ -76,11 +97,12 @@ function viewReview(onlyExam = false) {
         <p>Hai anche ${cardsNow} flashcard da studiare.</p>
         <div class="inline">${studyBtns('all', cc, { cls: 'sm' })}${cc.r + cc.l ? '<a class="btn sm ghost" href="#/sfoglia/all" title="Domanda e risposta senza valutarti: tornano domani per il ripasso vero">🃏 Sfoglia</a>' : ''}</div>
       </div>` : ''}
+    ${dueRo.length ? `<h2 class="sub">📖 Lette nei giorni scorsi · proposte di studio per oggi</h2><p class="hint">Le avevi solo lette senza ripetere: non sono ancora nel ripasso spaced repetition. Studiale oggi con Prima passata o Cloze.</p><ul class="list ro-list">${dueRo.map(roRow).join('')}</ul>` : ''}
     ${dueAds.length ? `<h2 class="sub">✨ Nuove aggiunte da ripassare</h2><ul class="list">${dueAds.map(addonRow).join('')}</ul>` : ''}
-    ${due.length ? `${dueAds.length ? '<h2 class="sub">Sezioni</h2>' : ''}<ul class="list">${due.map(s => sectionRow(s, { showNb: true, review: true })).join('')}</ul>` : ''}
+    ${due.length ? `${dueAds.length || dueRo.length ? '<h2 class="sub">Sezioni da ripassare</h2>' : ''}<ul class="list">${due.map(s => sectionRow(s, { showNb: true, review: true })).join('')}</ul>` : ''}
     ${dueTr.length ? `<h2 class="sub">🎯 Allenamenti da ripassare</h2><p class="hint">Ognuno riparte dal livello che sai peggio.</p><ul class="list">${dueTr.map(x => Train.row(x)).join('')}</ul>` : ''}
     ${linked ? `<p class="hint">${linked} ${linked === 1 ? 'sezione è pianificata' : 'sezioni sono pianificate'} da StudyHub e non compaiono qui.</p>` : ''}
-    ${upcoming.length || upAds.length ? `<div class="rv-up-head"><h2 class="sub">In arrivo</h2><button type="button" class="btn sm ghost" data-act="rev-ahead" title="Inizia subito il prossimo ripasso in arrivo senza aspettare domani">⏮ Anticipa il prossimo</button></div><ul class="list">${upAds.slice(0, 6).map(addonRow).join('')}${upcoming.map(s => sectionRow(s, { showNb: true, review: true })).join('')}</ul>` : ''}
+    ${upcoming.length || upAds.length || upRo.length ? `<div class="rv-up-head"><h2 class="sub">In arrivo</h2>${upcoming.length || upAds.length ? '<button type="button" class="btn sm ghost" data-act="rev-ahead" title="Inizia subito il prossimo ripasso in arrivo senza aspettare domani">⏮ Anticipa il prossimo</button>' : ''}</div><ul class="list">${upRo.slice(0, 8).map(roRow).join('')}${upAds.slice(0, 6).map(addonRow).join('')}${upcoming.map(s => sectionRow(s, { showNb: true, review: true })).join('')}</ul>` : ''}
     ${fresh.length ? `
       <details class="fresh">
         <summary>${fresh.length} ${fresh.length === 1 ? 'sezione mai pianificata' : 'sezioni mai pianificate'}</summary>
@@ -112,6 +134,18 @@ function viewReview(onlyExam = false) {
     state.fromReview = true;
     if (dueAds.length) go(`#/sec/${dueAds[0].sec.id}/addon/${dueAds[0].addon.id}`);
     else go(`#/sec/${due[0].id}/${defaultMode(due[0])}`);
+  });
+  on('[data-ro-study]', 'click', e => {
+    const sid = e.currentTarget.dataset.roStudy;
+    state.autoFirstPass = sid;
+    go(`#/sec/${sid}/read`);
+  });
+  on('[data-ro-tmr]', 'click', async e => {
+    const s = secById(e.currentTarget.dataset.roTmr);
+    if (!s) return;
+    const bef = await FirstRead.postpone(s, addDays(todayStr(), 1));
+    toast(`🕒 Studio di “${s.title}” spostato a domani`, '', { label: 'Annulla', fn: () => FirstRead.undo(s, bef, 'later') });
+    route();
   });
   on('[data-act="rev-ahead"]', 'click', () => {
     state.fromReview = true;
@@ -1715,10 +1749,15 @@ let calHistNb = '';
 function dueIndex() {
   const today = todayStr();
   const map = {};
-  const slot = d => (map[d] || (map[d] = { secs: [], cards: 0, cardNb: {} }));
+  const slot = d => (map[d] || (map[d] = { secs: [], roSecs: [], cards: 0, cardNb: {} }));
   for (const s of liveSecs()) {
-    if (s.studyhub || !s.srs?.due) continue;
-    slot(s.srs.due < today ? today : s.srs.due).secs.push(s);
+    if (s.studyhub) continue;
+    if (s.srs?.due) {
+      slot(s.srs.due < today ? today : s.srs.due).secs.push(s);
+    } else {
+      const ro = FirstRead.get(s);
+      if (ro) slot(ro.studyOn < today ? today : ro.studyOn).roSecs.push(s);
+    }
   }
   for (const c of state.cards) {
     if (c.suspended || !c.srs || c.srs.state === 'new' || !c.srs.due) continue;
@@ -1765,7 +1804,7 @@ function viewCalendar() {
   for (let d = 1; d <= days; d++) {
     const ds = `${calMonth}-${String(d).padStart(2, '0')}`;
     const x = idx[ds];
-    const n = x ? x.secs.length + x.cards : 0;
+    const n = x ? x.secs.length + (x.roSecs?.length || 0) + x.cards : 0;
     const past = ds < today;
     const secs = st[ds]?.t || 0;
     const evs = logByDay.get(ds) || [];
@@ -1814,8 +1853,27 @@ function viewCalendar() {
       <li><a class="row" href="${calDay === today ? `#/study/${id}` : `#/deck/${id}`}">
         <span class="row-main"><span class="row-title">${esc(nbById(id)?.name || 'Notebook')}</span><span class="row-sub">${k} flashcard</span></span>
         ${calDay === today ? '<span class="pill due">Studia</span>' : ''}</a></li>`).join('') : '';
-    const duePart = x && (x.secs.length || nbRows)
-      ? `${x.secs.length ? `<ul class="list">${x.secs.sort(sortDue).map(s => sectionRow(s, { showNb: true, review: calDay === today })).join('')}</ul>` : ''}${nbRows ? `<ul class="list cal-cards">${nbRows}</ul>` : ''}`
+    const roList = x && x.roSecs && x.roSecs.length ? x.roSecs : [];
+    const roPart = roList.length
+      ? `<h3 class="sub3">📖 Proposte di studio (solo lette)</h3><ul class="list ro-list">${roList.map(s => {
+          const r = FirstRead.get(s);
+          const readWhen = r ? StudyLog.fmtDate(r.on).toLowerCase() : '';
+          const nbPath = [nbById(s.notebookId)?.name, groupPathText(s)].filter(Boolean).join(' › ');
+          return `<li class="ro-row">
+            <a class="row" href="#/sec/${s.id}/read">
+              <span class="row-main">
+                <span class="row-title">📖 ${esc(s.title)}</span>
+                <span class="row-sub">${esc([nbPath, `solo letta ${readWhen}`].filter(Boolean).join(' · '))}</span>
+              </span>
+            </a>
+            <span class="ro-row-acts">
+              ${calDay === today ? `<button type="button" class="btn sm primary" data-cal-ro="${s.id}">▶ Studia</button>` : '<span class="pill ro-wait">Da studiare</span>'}
+            </span>
+          </li>`;
+        }).join('')}</ul>`
+      : '';
+    const duePart = x && (x.secs.length || roList.length || nbRows)
+      ? `${roPart}${x.secs.length ? `${roList.length ? '<h3 class="sub3">Ripassi in programma</h3>' : ''}<ul class="list">${x.secs.sort(sortDue).map(s => sectionRow(s, { showNb: true, review: calDay === today })).join('')}</ul>` : ''}${nbRows ? `<ul class="list cal-cards">${nbRows}</ul>` : ''}`
       : '<p class="hint">Niente in programma.</p>';
     const doneTodayPart = calDay === today && dayEvs.length
       ? `<h3 class="sub3">Attività registrate oggi (${dayEvs.length})</h3><ul class="list cal-log-list">${dayEvs.map(calLogRow).join('')}</ul>`
@@ -1945,6 +2003,7 @@ function viewCalendar() {
   if (czBox) bindCzWeak(czBox);
   on('[data-day]', 'click', e => { const d = e.currentTarget.dataset.day; calDay = d; calMonth = d.slice(0, 7); viewCalendar(); $('.cal-day-title')?.scrollIntoView({ block: 'nearest' }); });
   on('[data-cal-sh]', 'click', e => { const s = secById(e.currentTarget.dataset.calSh); if (s) StudyLog.sheet(s); });
+  on('[data-cal-ro]', 'click', e => { const sid = e.currentTarget.dataset.calRo; state.autoFirstPass = sid; go(`#/sec/${sid}/read`); });
   on('[data-ch-flt]', 'click', e => { calHistFlt = e.currentTarget.dataset.chFlt; const yy = pageScrollY(); viewCalendar(); pageScrollTo(yy); });
   $('#calHistNb')?.addEventListener('change', e => { calHistNb = e.target.value; const yy = pageScrollY(); viewCalendar(); pageScrollTo(yy); });
   on('[data-review]', 'click', () => { state.fromReview = true; });
