@@ -8,7 +8,7 @@
 
 :root {
   /* v5.13: la versione di questo file (l’app controlla che tutti i file siano della stessa) */
-  --nb-css-ver: '5.40';
+  --nb-css-ver: '5.41';
   --ui-font: "Bricolage Grotesque", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono-font: ui-monospace, "Cascadia Code", Consolas, monospace;
   --r-sm: 8px;
@@ -10165,4 +10165,135 @@ html.kb-open .oldock.is-min { display: none !important; }
 .notes.is-ess-view {
   border-left: 3px solid color-mix(in srgb, var(--warn, #d97706) 55%, transparent);
   padding-left: 14px;
+}
+
+/* =====================================================================
+   v5.41: Versione Essenziale dal Blocco note + Cloze selettivo pixelato
+   ===================================================================== */
+.ex-acts { gap: 4px; flex-wrap: wrap; }
+.ew-pad-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin: 4px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  border-left: 4px solid var(--accent);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+}
+.ew-pad-txt { display: flex; flex-direction: column; gap: 2px; flex: 1 1 220px; min-width: 0; }
+.ew-pad-txt strong { font-size: 0.92rem; }
+.ew-pad-txt span { font-size: 0.8rem; color: var(--muted); }
+
+.ep-cfg-sec { margin: 10px 0 12px; display: grid; gap: 6px; }
+.ep-src-opt { padding: 4px 0; }
+.ep-arch-sel { margin-top: 2px; }
+.epc-lbl { display: block; font-size: 0.86rem; font-weight: 700; color: var(--text); margin: 0 0 4px; }
+.epc-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 6px;
+}
+.epc-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px;
+  border: 1.5px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: 600 0.84rem/1.2 var(--ui-font);
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s;
+}
+.epc-btn:hover { border-color: var(--accent); }
+.epc-btn.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.epc-btn small { color: var(--muted); font-weight: 600; }
+.epc-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--c, #fce883);
+  border: 1px solid rgba(15, 23, 42, 0.22);
+  flex: none;
+}
+.epc-mini {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--c, #fce883);
+  border: 1px solid rgba(15, 23, 42, 0.28);
+  vertical-align: -1px;
+  margin-left: 2px;
+}
+.epc-more { margin-top: 4px; }
+.epc-more summary { cursor: pointer; font-size: 0.82rem; color: var(--muted); font-weight: 600; }
+
+.ess-pad-wrap { display: grid; gap: 12px; margin: 4px 0 12px; }
+.ess-pad-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  font-size: 0.86rem;
+}
+.ess-pad-info { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.ess-pad-zoom { display: inline-flex; align-items: center; gap: 2px; }
+.ess-pad-pages {
+  display: grid;
+  gap: 14px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+.ess-pad-page {
+  margin: 0 auto;
+  width: min(100%, calc(920px * var(--ep-z, 1)));
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  overflow: hidden;
+  box-shadow: var(--elev);
+}
+.ess-pad-cap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.ess-pad-cv {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: manipulation;
+}
+.ess-pad-cv.is-cloze { cursor: pointer; }
+.epcz-bar { flex-wrap: wrap; }
+.pres-pad-img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: 68vh;
+  margin: 0 auto;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
 }

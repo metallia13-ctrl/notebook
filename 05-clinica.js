@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['05-clinica.js'] = '5.40';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['05-clinica.js'] = '5.41';
 /* StudyHub Notebook — 05-clinica.js
    Materie cliniche: glossario e note cliniche, diagnosi differenziale, sezioni speciali (microbiologia, atlanti, farmacologia, diario), score, domande d’esame, semeiotica, laboratorio, casi clinici.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -10257,7 +10257,31 @@ const presModelOf = (sec, reduced = false) => buildFirstPassModel({ ...sec, md: 
 const presTitleKey = md => { const t = String(md || '').replace(/\s+/g, ' ').trim().slice(0, 300); let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return `t${(h >>> 0).toString(36)}`; };
 const presTitlesOf = sec => (sec && sec.presTitles && typeof sec.presTitles === 'object' ? sec.presTitles : {});
 const presCleanTitle = t => String(t || '').replace(/\s+/g, ' ').replace(/^[\s\-–•*:;,.]+|[\s:;,.–-]+$/g, '').replace(/\*\*|__|==/g, '').trim().slice(0, 140);
+function presSlidesFromPad(sec, { withSecCrumb = false } = {}) {
+  const ep = sec && sec.essPad;
+  const pages = typeof essPadNonEmptyPages === 'function' ? essPadNonEmptyPages({ pages: ep?.pages }) : [];
+  if (!pages.length) return [];
+  const bg = ep.bg || 'lines';
+  return pages.map((pg, idx) => {
+    const url = typeof essPadExportSlideUrl === 'function' ? essPadExportSlideUrl(pg, bg) : '';
+    const title = pages.length > 1 ? `${sec.title} · Pagina ${idx + 1}` : `${sec.title} (a mano)`;
+    return {
+      key: `${sec.id}|pad#${idx}`,
+      secId: sec.id,
+      crumbs: withSecCrumb ? [sec.title, '✍️ Appunti a mano'] : ['✍️ Essenziale a mano'],
+      title: esc(title),
+      more: false,
+      padPage: idx,
+      steps: url ? [`<img class="pres-pad-img" src="${url}" alt="Appunti a mano pagina ${idx + 1}">`] : ['<p class="hint">Pagina vuota</p>']
+    };
+  });
+}
+
 function presSlidesFromSec(sec, { withSecCrumb = false, reduced = false } = {}) {
+  if (reduced && typeof isPadEssentialActive === 'function' && isPadEssentialActive(sec)) {
+    const padSlides = presSlidesFromPad(sec, { withSecCrumb });
+    if (padSlides.length) return padSlides;
+  }
   const model = presModelOf(sec, reduced);
   const custom = presTitlesOf(sec);
   const seen = new Map();
@@ -10316,7 +10340,8 @@ function presSource(kind, a, b, { reduced = false } = {}) {
     const hasExtra = secHasEss(sec);
     const extraCount = secExtraCount(sec);
     const useRed = !!(reduced && hasExtra);
-    return { title: sec.title, back: `#/sec/${sec.id}/read`, backLabel: sec.title, secs: [sec], slides: presSlidesFromSec(sec, { reduced: useRed }), gradeSec: sec, hasExtra, extraCount, hasCustEss: typeof hasCustomEssential === 'function' && hasCustomEssential(sec), reduced: useRed };
+    const hasPadEss = typeof isPadEssentialActive === 'function' && isPadEssentialActive(sec) && typeof essPadNonEmptyPages === 'function' && essPadNonEmptyPages({ pages: sec.essPad?.pages }).length > 0;
+    return { title: sec.title, back: `#/sec/${sec.id}/read`, backLabel: sec.title, secs: [sec], slides: presSlidesFromSec(sec, { reduced: useRed }), gradeSec: sec, hasExtra: hasExtra && (!isPadEssentialActive(sec) || hasPadEss), extraCount, hasCustEss: typeof hasCustomEssential === 'function' && hasCustomEssential(sec), hasPadEss, reduced: useRed };
   }
   if (kind === 'grp') {
     const nb = nbById(a);
@@ -10412,12 +10437,12 @@ function viewPresent(kind, a, b) {
         <article class="pres-card is-end pres-pick-card" id="presCard" tabindex="0">
           <div class="pres-pick">
             <h2>Quale versione vuoi presentare?</h2>
-            <p class="pres-end-sub">${src.hasCustEss ? 'Questa sezione ha una <strong>Versione Essenziale</strong> rielaborata oltre a quella completa.' : `${kind === 'grp' ? 'In questa cartella ci sono' : 'In questa sezione ci sono'} <strong>${extraCount === 1 ? '1 parte “In più”' : `${extraCount} parti “In più”`}</strong> (approfondimenti non indispensabili per passare l’esame).`}</p>
+            <p class="pres-end-sub">${src.hasPadEss ? 'Questa sezione ha una <strong>Versione Essenziale scritta a mano</strong> (dal Blocco note) oltre a quella completa.' : src.hasCustEss ? 'Questa sezione ha una <strong>Versione Essenziale</strong> rielaborata oltre a quella completa.' : `${kind === 'grp' ? 'In questa cartella ci sono' : 'In questa sezione ci sono'} <strong>${extraCount === 1 ? '1 parte “In più”' : `${extraCount} parti “In più”`}</strong> (approfondimenti non indispensabili per passare l’esame).`}</p>
             <div class="pres-pick-grid">
               <button type="button" class="pres-pick-opt${P.prefRed ? ' is-pref' : ''}" data-pr-ver="reduced">
-                <span class="pres-pick-ic" aria-hidden="true">✂️</span>
-                <strong>Versione essenziale</strong>
-                <span>${red} ${red === 1 ? 'diapositiva' : 'diapositive'} · solo l’essenziale per l’esame</span>
+                <span class="pres-pick-ic" aria-hidden="true">${src.hasPadEss ? '✍️' : '✂️'}</span>
+                <strong>${src.hasPadEss ? 'Versione essenziale (a mano)' : 'Versione essenziale'}</strong>
+                <span>${red} ${src.hasPadEss ? (red === 1 ? 'pagina' : 'pagine') : (red === 1 ? 'diapositiva' : 'diapositive')} · solo l’essenziale per l’esame</span>
               </button>
               <button type="button" class="pres-pick-opt${!P.prefRed ? ' is-pref' : ''}" data-pr-ver="full">
                 <span class="pres-pick-ic" aria-hidden="true">📄</span>

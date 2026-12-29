@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.40';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.41';
 /* StudyHub Notebook — 02-notebook.js
    Notebook e sezioni: elenchi, modalità di studio (Cloze, Leggi, Orale, Pagina bianca, Domande, Mappe, Video, Audio, Modifica), importazione, scrittura a mano, etichette.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -2116,10 +2116,11 @@ function gradeBar(sec, slot, { mode, suggested, lite = null } = {}) {
     $$('.gbtn', slot).forEach(b => { b.disabled = true; });
     const prevSrs = sec.srs ? JSON.parse(JSON.stringify(sec.srs)) : newSrs();
     const isEssNow = hasEssential(sec) && getSectionReduced(sec);
+    const isPadEssNow = isEssNow && isPadEssentialActive(sec);
     sec.srs = nextSrs(sec.srs, q, mode);
     delete sec.readOnly;
     if (isEssNow) sec.essStudied = Date.now();
-    StudyLog.add(sec, { kind: 'review', q, mode: mode || '', ivl: sec.srs.interval, to: sec.srs.due, ...(isEssNow ? { ess: true } : {}) });
+    StudyLog.add(sec, { kind: 'review', q, mode: mode || '', ivl: sec.srs.interval, to: sec.srs.due, ...(isEssNow ? { ess: true } : {}), ...(isPadEssNow ? { essPad: true } : {}) });
     await saveSection(sec);
     Stats.addReview();
     delete drafts[sec.id];
@@ -2574,13 +2575,20 @@ function analyzeSectionExtras(sec) {
 function hasCustomEssential(sec) {
   return !!(sec && typeof sec.essMd === 'string' && sec.essMd.trim());
 }
+function hasPadEssential(sec) {
+  return !!(sec && sec.essPad && typeof sec.essPad === 'object' && sec.essPad.padKey);
+}
+function isPadEssentialActive(sec) {
+  if (!hasPadEssential(sec)) return false;
+  return sec.essMode === 'pad' || !hasCustomEssential(sec);
+}
 function hasParaExtra(sec) {
   if (!sec || !sec.paraExtra || typeof sec.paraExtra !== 'object') return false;
   if (!Object.values(sec.paraExtra).some(Boolean)) return false;
   return analyzeSectionExtras(sec).hasExtra;
 }
 function hasEssential(sec) {
-  return hasCustomEssential(sec) || hasParaExtra(sec);
+  return hasCustomEssential(sec) || hasPadEssential(sec) || hasParaExtra(sec);
 }
 
 const REDUCED_PREFS_KEY = 'nb-reduced-secs';
@@ -2970,6 +2978,999 @@ async function planEssentialExtraAsAddon(sec, { when = 'tomorrow' } = {}) {
 }
 
 // Wizard A+B: seleziona cosa tenere nella Versione Essenziale (paragrafi, voci, sottopunti) -> modifica o rendi fluida con AI
+
+/* =====================================================================
+   v5.41: Versione Essenziale dal Blocco note (appunti a mano)
+   + Cloze selettivo per colore evidenziatore con effetto pixelato/sfocato
+   e rivelazione a tocco per singolo blocco/riga (+ Spazio / Rivela tutto).
+   ===================================================================== */
+const essPadNormHex = c => (!c || c === 'ink') ? '#fce883' : String(c).trim().toLowerCase();
+
+function essPadColorInfo(hex) {
+  const h = essPadNormHex(hex);
+  const hit = (typeof HL_COLORS !== 'undefined' ? HL_COLORS : []).find(c => String(c.hex || '').toLowerCase() === h);
+  if (hit) return { hex: h, name: hit.name, pastel: !!hit.pastel };
+  if (typeof PAD_HL !== 'undefined') {
+    const ph = PAD_HL.find(([c]) => String(c || '').toLowerCase() === h);
+    if (ph) return { hex: h, name: ph[1], pastel: !!ph[2] };
+  }
+  return { hex: h, name: `Colore ${h.toUpperCase()}`, pastel: false };
+}
+
+function essPadColorsInPages(pages) {
+  const counts = new Map();
+  for (const pg of (pages || [])) {
+    for (const s of (pg?.strokes || [])) {
+      if (!s || s.k !== 'hl') continue;
+      const h = essPadNormHex(s.c);
+      counts.set(h, (counts.get(h) || 0) + 1);
+    }
+  }
+  return [...counts.entries()]
+    .map(([hex, count]) => ({ ...essPadColorInfo(hex), count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'it'));
+}
+
+function essPadNonEmptyPages(rec) {
+  if (!rec || !Array.isArray(rec.pages)) return [];
+  return rec.pages.filter(pg => pg && Array.isArray(pg.strokes) && pg.strokes.length > 0);
+}
+
+async function essPadLoadData(sec) {
+  if (!hasPadEssential(sec)) return { pages: [], bg: 'lines', padKey: '', title: '' };
+  const ep = sec.essPad;
+  const padKey = ep.padKey;
+  let rec = null;
+  if (typeof PadDB !== 'undefined') {
+    try { rec = await PadDB.get(padKey); } catch { rec = null; }
+  }
+  const dbPages = essPadNonEmptyPages(rec);
+  const mirrorPages = essPadNonEmptyPages({ pages: ep.pages });
+  const dbT = +(rec?.t || 0);
+  const mirT = +(ep.t || 0);
+  if (dbPages.length && (!mirrorPages.length || dbT >= mirT)) {
+    const bg = rec.bg || ep.bg || (typeof Pad !== 'undefined' ? Pad.prefs().bg : 'lines') || 'lines';
+    // Aggiorna il mirror su sec.essPad per la sincronizzazione su Google Drive se più recente
+    if (dbT > mirT || !mirrorPages.length) {
+      ep.pages = JSON.parse(JSON.stringify(dbPages));
+      ep.bg = bg;
+      ep.t = dbT || Date.now();
+      saveSection(sec).catch(() => {});
+    }
+    return { pages: dbPages, bg, padKey, title: rec.title || ep.title || sec.title };
+  }
+  return {
+    pages: mirrorPages,
+    bg: ep.bg || (typeof Pad !== 'undefined' ? Pad.prefs().bg : 'lines') || 'lines',
+    padKey,
+    title: ep.title || sec.title
+  };
+}
+
+async function essPadOpenEditor(sec, page = 0) {
+  if (!sec || typeof Pad === 'undefined') return;
+  const padKey = hasPadEssential(sec) ? sec.essPad.padKey : `sec:${sec.id}`;
+  const title = hasPadEssential(sec) ? (sec.essPad.title || sec.title) : sec.title;
+  // Se siamo su un altro dispositivo sincronizzato e PadDB locale è vuoto o più vecchio, idrata PadDB da sec.essPad!
+  if (hasPadEssential(sec) && typeof PadDB !== 'undefined' && Array.isArray(sec.essPad.pages) && sec.essPad.pages.length) {
+    try {
+      const local = await PadDB.get(padKey);
+      const localPages = essPadNonEmptyPages(local);
+      if (!localPages.length || (+(sec.essPad.t || 0) > +(local?.t || 0))) {
+        await PadDB.put(padKey, {
+          pages: JSON.parse(JSON.stringify(sec.essPad.pages)),
+          bg: sec.essPad.bg || 'lines',
+          title,
+          page: Math.max(0, Math.min(page, sec.essPad.pages.length - 1)),
+          t: sec.essPad.t || Date.now()
+        });
+      }
+    } catch { /* niente */ }
+  }
+  if (padKey === `sec:${sec.id}`) {
+    Pad.forcedCtx = null;
+    Pad.pendingPage = { key: padKey, page };
+    if (Pad.isOpen()) await Pad.load();
+    else await Pad.open();
+  } else {
+    await Pad.openAt(padKey, title, page);
+  }
+}
+
+function essPadStrokeBBox(s) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  const pts = typeof padPts === 'function' ? padPts(s) : (s?.p || []);
+  for (const q of pts) {
+    if (q[0] < x0) x0 = q[0];
+    if (q[0] > x1) x1 = q[0];
+    if (q[1] < y0) y0 = q[1];
+    if (q[1] > y1) y1 = q[1];
+  }
+  if (!isFinite(x0)) return [0, 0, 0, 0];
+  const pad = s.k === 'hl' ? Math.max(0.008, (s.w || 0.018) * 0.55) : Math.max(0.003, (s.w || 0.003) * 0.6);
+  return [x0 - pad, y0 - pad, x1 + pad, y1 + pad];
+}
+
+function essPadPointSegDist(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1, dy = y2 - y1;
+  const l2 = dx * dx + dy * dy;
+  if (l2 < 1e-10) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / l2));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+function essPadPointNearHl(px, py, hl, radius) {
+  const pts = hl?.p || [];
+  if (!pts.length) return false;
+  if (pts.length === 1) return Math.hypot(px - pts[0][0], py - pts[0][1]) <= radius;
+  for (let i = 1; i < pts.length; i++) {
+    if (essPadPointSegDist(px, py, pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]) <= radius) return true;
+  }
+  return false;
+}
+
+// Verifica se un tratto (penna, testo, forma) ricade sotto una striscia dell’evidenziatore scelto
+// (con piccolo margine attorno alla striscia così le punte delle lettere restano nitide e intere)
+function essPadStrokeHitsHl(s, keepHls) {
+  if (!s || !keepHls || !keepHls.length) return false;
+  const sb = essPadStrokeBBox(s);
+  const nearby = [];
+  for (const hl of keepHls) {
+    const rad = Math.max(0.016, (hl.w || 0.018) * 0.95);
+    const hb = hl._bb || (hl._bb = essPadStrokeBBox(hl));
+    if (sb[2] < hb[0] - rad || sb[0] > hb[2] + rad || sb[3] < hb[1] - rad || sb[1] > hb[3] + rad) continue;
+    nearby.push({ hl, rad });
+  }
+  if (!nearby.length) return false;
+
+  if (s.k === 'text') {
+    // Campiona una griglia dentro il riquadro del testo
+    const [x0, y0, x1, y1] = sb;
+    const samples = [
+      [(x0 + x1) / 2, (y0 + y1) / 2],
+      [x0 + (x1 - x0) * 0.25, (y0 + y1) / 2],
+      [x0 + (x1 - x0) * 0.75, (y0 + y1) / 2]
+    ];
+    return samples.some(([px, py]) => nearby.some(({ hl, rad }) => essPadPointNearHl(px, py, hl, rad * 1.15)));
+  }
+
+  const pts = typeof padPts === 'function' ? padPts(s) : (s.p || []);
+  if (!pts.length) return false;
+  const step = Math.max(1, Math.floor(pts.length / 18));
+  let total = 0, hits = 0;
+  for (let i = 0; i < pts.length; i += step) {
+    total++;
+    const q = pts[i];
+    if (nearby.some(({ hl, rad }) => essPadPointNearHl(q[0], q[1], hl, rad))) hits++;
+  }
+  return total > 0 && (hits / total) >= 0.35;
+}
+
+// Separa i tratti della pagina in: kept (nitidi) e hidden (da pixelare e raggruppare a blocchi)
+function essPadPartitionStrokes(strokes, keepColors) {
+  const keepSet = new Set((keepColors || []).map(essPadNormHex));
+  const keepHls = [];
+  for (const s of (strokes || [])) {
+    if (s && s.k === 'hl' && keepSet.has(essPadNormHex(s.c))) keepHls.push(s);
+  }
+  const kept = [];
+  const hidden = [];
+  for (const s of (strokes || [])) {
+    if (!s) continue;
+    if (s.k === 'hl') {
+      if (keepSet.has(essPadNormHex(s.c))) kept.push(s);
+      else hidden.push(s);
+    } else if (keepHls.length && essPadStrokeHitsHl(s, keepHls)) {
+      kept.push(s);
+    } else {
+      hidden.push(s);
+    }
+  }
+  return { kept, hidden, keepHlCount: keepHls.length };
+}
+
+// Raggruppa i tratti nascosti in blocchi/righe cliccabili (per svelarne uno alla volta al tocco)
+function essPadClusterHidden(hiddenStrokes) {
+  const list = (hiddenStrokes || []).filter(Boolean);
+  if (!list.length) return [];
+  const bbs = list.map(essPadStrokeBBox);
+  const n = list.length;
+  const parent = Array.from({ length: n }, (_, i) => i);
+  const find = i => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+  const union = (a, b) => { const ra = find(a), rb = find(b); if (ra !== rb) parent[ra] = rb; };
+
+  // Due tratti stanno nello stesso blocco/riga se vicini in orizzontale (<= 0.085) e quasi sulla stessa fascia verticale (<= 0.017)
+  const DX = 0.085, DY = 0.017;
+  for (let i = 0; i < n; i++) {
+    const a = bbs[i];
+    for (let j = i + 1; j < n; j++) {
+      const b = bbs[j];
+      const dx = Math.max(0, Math.max(a[0] - b[2], b[0] - a[2]));
+      const dy = Math.max(0, Math.max(a[1] - b[3], b[1] - a[3]));
+      if (dx <= DX && dy <= DY) union(i, j);
+    }
+  }
+
+  const groups = new Map();
+  for (let i = 0; i < n; i++) {
+    const r = find(i);
+    if (!groups.has(r)) groups.set(r, { strokes: [], box: [Infinity, Infinity, -Infinity, -Infinity] });
+    const g = groups.get(r);
+    g.strokes.push(list[i]);
+    const b = bbs[i];
+    if (b[0] < g.box[0]) g.box[0] = b[0];
+    if (b[1] < g.box[1]) g.box[1] = b[1];
+    if (b[2] > g.box[2]) g.box[2] = b[2];
+    if (b[3] > g.box[3]) g.box[3] = b[3];
+  }
+  let clusters = [...groups.values()];
+
+  // Accorpa eventuali puntini/accenti minuscoli isolati al blocco più vicino
+  if (clusters.length > 1) {
+    const merged = [];
+    const tiny = [];
+    for (const cl of clusters) {
+      const bw = cl.box[2] - cl.box[0], bh = cl.box[3] - cl.box[1];
+      if (cl.strokes.length <= 2 && bw < 0.025 && bh < 0.025) tiny.push(cl);
+      else merged.push(cl);
+    }
+    if (merged.length) {
+      for (const tc of tiny) {
+        let best = null, bd = 0.07;
+        for (const mc of merged) {
+          const dx = Math.max(0, Math.max(tc.box[0] - mc.box[2], mc.box[0] - tc.box[2]));
+          const dy = Math.max(0, Math.max(tc.box[1] - mc.box[3], mc.box[1] - tc.box[3]));
+          const d = Math.hypot(dx, dy);
+          if (d < bd) { bd = d; best = mc; }
+        }
+        if (best) {
+          best.strokes.push(...tc.strokes);
+          best.box[0] = Math.min(best.box[0], tc.box[0]);
+          best.box[1] = Math.min(best.box[1], tc.box[1]);
+          best.box[2] = Math.max(best.box[2], tc.box[2]);
+          best.box[3] = Math.max(best.box[3], tc.box[3]);
+        } else {
+          merged.push(tc);
+        }
+      }
+      clusters = merged;
+    }
+  }
+
+  // Ordine naturale di lettura: dall’alto in basso (fasce di 0.035), poi da sinistra a destra
+  clusters.sort((a, b) => {
+    const ry = Math.round(a.box[1] / 0.035) - Math.round(b.box[1] / 0.035);
+    return ry !== 0 ? ry : (a.box[0] - b.box[0]);
+  });
+
+  // Margine cliccabile minimo comodo su touch/S Pen
+  return clusters.map((cl, idx) => {
+    const padX = 0.012, padY = 0.010;
+    return {
+      idx,
+      strokes: cl.strokes,
+      box: [cl.box[0] - padX, cl.box[1] - padY, cl.box[2] + padX, cl.box[3] + padY]
+    };
+  });
+}
+
+function essPadPageMetrics(pg, targetW = 1040) {
+  let ox = 0, oy = 0, W = targetW, cw = targetW, ch = Math.round(targetW * 1.1);
+  if (pg.inf) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const s of (pg.strokes || [])) {
+      const pts = typeof padPts === 'function' ? padPts(s) : (s.p || []);
+      for (const q of pts) {
+        if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0];
+        if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1];
+      }
+    }
+    if (!isFinite(x0)) { x0 = 0; y0 = 0; x1 = 1; y1 = 1; }
+    x0 -= 0.045; y0 -= 0.045; x1 += 0.045; y1 += 0.045;
+    const bw = Math.max(0.25, x1 - x0), bh = Math.max(0.2, y1 - y0);
+    W = Math.max(360, Math.min(targetW, Math.round(targetW / bw), Math.round(2800 / bh)));
+    cw = Math.max(240, Math.round(bw * W));
+    ch = Math.max(180, Math.round(bh * W));
+    ox = x0 * W;
+    oy = y0 * W;
+  } else {
+    const m = typeof padA4Metrics === 'function' ? padA4Metrics(pg, { trim: true }) : { h: Math.SQRT2, widthUnits: 1, maxY: 0.9 };
+    const usedH = Math.max(0.45, Math.min(m.h, (m.maxY || 0.7) + 0.14));
+    W = Math.max(520, Math.min(targetW, Math.round(targetW / Math.max(1, m.widthUnits))));
+    cw = Math.round(m.widthUnits * W);
+    ch = Math.round(usedH * W);
+    ox = 0;
+    oy = 0;
+  }
+  return { ox, oy, W, cw, ch };
+}
+
+function essPadThemeColors(themeAware = true) {
+  if (!themeAware) return { bgCol: '#ffffff', inkCol: '#111827', lineCol: '#64748b', lineAlpha: 0.45, accentCol: '#2563eb', dark: false };
+  const dark = document.documentElement.dataset.theme === 'dark';
+  const cs = getComputedStyle(document.body);
+  return {
+    bgCol: cs.getPropertyValue('--surface').trim() || (dark ? '#171b21' : '#ffffff'),
+    inkCol: cs.getPropertyValue('--text').trim() || (dark ? '#eef2f6' : '#111827'),
+    lineCol: cs.getPropertyValue('--muted').trim() || '#64748b',
+    lineAlpha: dark ? 0.34 : 0.36,
+    accentCol: cs.getPropertyValue('--accent').trim() || '#38bdf8',
+    dark
+  };
+}
+
+function essPadDrawStrokeList(c, strokes, W, inkCol, { boost = 1 } = {}) {
+  const hls = strokes.filter(s => s && s.k === 'hl');
+  const others = strokes.filter(s => s && s.k !== 'hl');
+  for (const s of hls) {
+    if (typeof padHlPath === 'function') {
+      if (boost > 1) {
+        c.save();
+        padHlPath(c, { ...s, w: (s.w || 0.018) * Math.min(1.5, boost) }, W);
+        c.restore();
+      } else padHlPath(c, s, W);
+    }
+  }
+  for (const s of others) {
+    const col = s.c === 'ink' ? inkCol : s.c;
+    if (s.k === 'shape' || s.k === 'text') {
+      if (typeof padDrawItem === 'function') padDrawItem(c, boost > 1 && s.w ? { ...s, w: s.w * boost } : s, W, col);
+    } else if (typeof padDrawPenStroke === 'function') {
+      const st = boost > 1 ? { ...s, w: Math.max(0.0055, (s.w || 0.0025) * boost) } : s;
+      padDrawPenStroke(c, st, W, col, 1, true);
+    }
+  }
+}
+
+// Disegna una pagina del Blocco note (nitida in Leggi/Presenta, oppure pixelata/sfocata selettiva in Cloze)
+function essPadRenderPage(canvas, pg, bg, { cloze = false, keepColors = [], partition = null, clusters = null, revealed = null, themeAware = true, targetW = 1040 } = {}) {
+  const met = essPadPageMetrics(pg, targetW);
+  const { ox, oy, W, cw, ch } = met;
+  canvas.width = cw;
+  canvas.height = ch;
+  const c = canvas.getContext('2d');
+  const th = essPadThemeColors(themeAware);
+
+  c.fillStyle = th.bgCol;
+  c.fillRect(0, 0, cw, ch);
+  c.save();
+  c.translate(-ox, -oy);
+  if (typeof padPaper === 'function') {
+    padPaper(c, W, oy + ch, bg || 'lines', th.lineCol, th.lineAlpha, null, [ox, oy, ox + cw, oy + ch]);
+  }
+
+  if (!cloze) {
+    essPadDrawStrokeList(c, pg.strokes || [], W, th.inkCol);
+    c.restore();
+    return met;
+  }
+
+  const part = partition || essPadPartitionStrokes(pg.strokes || [], keepColors);
+  const cls = clusters || essPadClusterHidden(part.hidden);
+  const revSet = revealed || new Set();
+
+  // 1) Tratti nascosti ancora coperti → pixelatura + leggera sfocatura su canvas offscreen
+  const unrevealedStrokes = [];
+  const revealedStrokes = [];
+  cls.forEach(cl => {
+    if (revSet.has(cl.idx)) revealedStrokes.push(...cl.strokes);
+    else unrevealedStrokes.push(...cl.strokes);
+  });
+
+  if (unrevealedStrokes.length) {
+    const hidCv = document.createElement('canvas');
+    hidCv.width = cw;
+    hidCv.height = ch;
+    const hc = hidCv.getContext('2d');
+    hc.translate(-ox, -oy);
+    // Boost dello spessore prima della pixelatura così i tratti fini non spariscono ma diventano blocchi pixelati ben visibili e illeggibili
+    essPadDrawStrokeList(hc, unrevealedStrokes, W, th.inkCol, { boost: 2.3 });
+
+    const pixSize = Math.max(10, Math.round(W / 76));
+    const sw = Math.max(1, Math.round(cw / pixSize));
+    const sh = Math.max(1, Math.round(ch / pixSize));
+    const tinyCv = document.createElement('canvas');
+    tinyCv.width = sw;
+    tinyCv.height = sh;
+    const tc = tinyCv.getContext('2d');
+    tc.imageSmoothingEnabled = true;
+    tc.drawImage(hidCv, 0, 0, sw, sh);
+
+    c.restore();
+    c.save();
+    c.imageSmoothingEnabled = false;
+    try { c.filter = 'blur(1.4px)'; } catch { /* Safari vecchio: pixelatura pura comunque perfetta */ }
+    c.globalAlpha = th.dark ? 0.88 : 0.84;
+    c.drawImage(tinyCv, 0, 0, sw, sh, 0, 0, cw, ch);
+    c.restore();
+    c.save();
+    c.translate(-ox, -oy);
+
+    // Cornice discreta tratteggiata sui blocchi ancora coperti, così sai subito dove toccare per rivelare
+    c.save();
+    c.setLineDash([5, 5]);
+    c.lineWidth = 1.25;
+    for (const cl of cls) {
+      if (revSet.has(cl.idx)) continue;
+      const [bx0, by0, bx1, by1] = cl.box.map(v => v * W);
+      const bw = Math.max(24, bx1 - bx0), bh = Math.max(20, by1 - by0);
+      c.fillStyle = th.dark ? 'rgba(148,163,184,0.08)' : 'rgba(15,23,42,0.045)';
+      c.strokeStyle = th.dark ? 'rgba(148,163,184,0.34)' : 'rgba(100,116,139,0.36)';
+      c.beginPath();
+      if (c.roundRect) c.roundRect(bx0, by0, bw, bh, 8);
+      else c.rect(bx0, by0, bw, bh);
+      c.fill();
+      c.stroke();
+    }
+    c.restore();
+  }
+
+  // 2) Blocchi rivelati al tocco → 100% nitidi
+  if (revealedStrokes.length) {
+    essPadDrawStrokeList(c, revealedStrokes, W, th.inkCol);
+  }
+
+  // 3) Tratti evidenziati nel colore scelto → SEMPRE 100% nitidi sopra tutto
+  if (part.kept.length) {
+    essPadDrawStrokeList(c, part.kept, W, th.inkCol);
+  }
+
+  c.restore();
+  return met;
+}
+
+function essPadExportSlideUrl(pg, bg) {
+  const cv = document.createElement('canvas');
+  essPadRenderPage(cv, pg, bg, { cloze: false, themeAware: true, targetW: 1120 });
+  try { return cv.toDataURL('image/webp', 0.90); }
+  catch { return cv.toDataURL('image/png'); }
+}
+
+// Finestra scelta colore evidenziatore visibile in Cloze
+function openEssPadColorSheet(sec, pages) {
+  return new Promise(resolve => {
+    const used = essPadColorsInPages(pages);
+    const curArr = Array.isArray(sec.essPad?.keepColors) ? sec.essPad.keepColors.map(essPadNormHex) : [];
+    const picked = new Set(curArr.length ? curArr : (used[0] ? [used[0].hex] : ['#fce883']));
+    const usedSet = new Set(used.map(u => u.hex));
+    const extras = (typeof HL_COLORS !== 'undefined' ? HL_COLORS : [])
+      .map(c => ({ hex: essPadNormHex(c.hex), name: c.name, pastel: !!c.pastel }))
+      .filter(c => !usedSet.has(c.hex));
+
+    const pillHtml = (c, showCnt = false) => `
+      <button type="button" class="epc-btn${picked.has(c.hex) ? ' on' : ''}" data-epc="${esc(c.hex)}" aria-pressed="${picked.has(c.hex)}">
+        <span class="epc-dot" style="--c:${esc(c.hex)}"></span>
+        <span class="epc-name">${esc(c.name)}</span>
+        ${showCnt && c.count ? `<small>${c.count}×</small>` : ''}
+      </button>`;
+
+    const sh = openSheet(`
+      <h2>🎨 Colore visibile nel Cloze</h2>
+      <p class="sheet-sub">Scegli il colore (o i colori) di evidenziatore che rimarranno <b>nitidi e visibili</b> sugli appunti a mano in modalità Cloze. Tutto il resto del foglio verrà <b>pixelato/sfocato</b> finché non lo tocchi.</p>
+      ${used.length ? `
+        <p class="epc-lbl">Colori usati in questi fogli:</p>
+        <div class="epc-grid">${used.map(c => pillHtml(c, true)).join('')}</div>
+      ` : '<p class="hint">Non ho ancora trovato tratti di evidenziatore su questi fogli: puoi scegliere già ora il colore che userai nel Blocco note (oppure lasciare tutto coperto a blocchi).</p>'}
+      ${extras.length ? `
+        <details class="epc-more" ${used.length ? '' : 'open'}>
+          <summary>Altri colori dell’evidenziatore</summary>
+          <div class="epc-grid">${extras.map(c => pillHtml(c, false)).join('')}</div>
+        </details>` : ''}
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" data-epc-act="none" title="Nessun colore visibile: copre l’intera pagina a blocchi">Nessuno (copri tutto)</button>
+        <button type="button" class="btn ghost" data-epc-act="no">Annulla</button>
+        <button type="button" class="btn primary" data-epc-act="ok">Conferma colore</button>
+      </div>`, { label: 'Colore visibile nel Cloze', onClose: v => resolve(v || null) });
+
+    sh.el.addEventListener('click', async e => {
+      const cb = e.target.closest('[data-epc]');
+      if (cb) {
+        const h = cb.dataset.epc;
+        if (picked.has(h)) picked.delete(h); else picked.add(h);
+        cb.classList.toggle('on', picked.has(h));
+        cb.setAttribute('aria-pressed', String(picked.has(h)));
+        return;
+      }
+      const act = e.target.closest('[data-epc-act]')?.dataset.epcAct;
+      if (!act) return;
+      if (act === 'no') { sh.close(null); return; }
+      if (act === 'none') {
+        picked.clear();
+        $$('[data-epc]', sh.el).forEach(b => { b.classList.remove('on'); b.setAttribute('aria-pressed', 'false'); });
+        return;
+      }
+      if (act === 'ok') {
+        const list = [...picked];
+        if (sec.essPad) {
+          sec.essPad.keepColors = list;
+          await saveSection(sec);
+        }
+        sh.close(list);
+      }
+    });
+  });
+}
+
+// Configurazione "Usa il Blocco note come Versione Essenziale": scelta foglio (sezione o archivio) + colore Cloze
+async function openEssPadConfigSheet(sec, { onSaved = null } = {}) {
+  const allPads = typeof PadDB !== 'undefined' ? await PadDB.all() : {};
+  const ownKey = `sec:${sec.id}`;
+  const ownRec = allPads[ownKey];
+  const ownPages = essPadNonEmptyPages(ownRec);
+  const archiveItems = Object.entries(allPads || {})
+    .map(([key, rec]) => ({ key, rec, pages: essPadNonEmptyPages(rec) }))
+    .filter(x => x.pages.length > 0 && x.key !== ownKey)
+    .sort((a, b) => (+(b.rec?.t || 0)) - (+(a.rec?.t || 0)));
+
+  let selectedKey = hasPadEssential(sec) && allPads[sec.essPad.padKey] ? sec.essPad.padKey : (ownPages.length ? ownKey : (archiveItems[0]?.key || ownKey));
+  const pagesForKey = k => {
+    if (allPads[k]) return essPadNonEmptyPages(allPads[k]);
+    if (hasPadEssential(sec) && sec.essPad.padKey === k) return essPadNonEmptyPages({ pages: sec.essPad.pages });
+    return [];
+  };
+  let keepPicked = new Set(Array.isArray(sec.essPad?.keepColors) ? sec.essPad.keepColors.map(essPadNormHex) : []);
+  if (!keepPicked.size) {
+    const firstUsed = essPadColorsInPages(pagesForKey(selectedKey))[0];
+    if (firstUsed) keepPicked.add(firstUsed.hex);
+  }
+
+  return new Promise(resolve => {
+    const sh = openSheet('<div id="epCfgRoot"></div>', { label: 'Essenziale dal Blocco note', onClose: v => resolve(!!v) });
+    const root = $('#epCfgRoot', sh.el);
+
+    const draw = () => {
+      const curPages = pagesForKey(selectedKey);
+      const usedCols = essPadColorsInPages(curPages);
+      const usedSet = new Set(usedCols.map(c => c.hex));
+      const extraCols = (typeof HL_COLORS !== 'undefined' ? HL_COLORS : [])
+        .map(c => ({ hex: essPadNormHex(c.hex), name: c.name, pastel: !!c.pastel }))
+        .filter(c => !usedSet.has(c.hex));
+      const pillHtml = (c, showCnt = false) => `
+        <button type="button" class="epc-btn${keepPicked.has(c.hex) ? ' on' : ''}" data-epc="${esc(c.hex)}" aria-pressed="${keepPicked.has(c.hex)}">
+          <span class="epc-dot" style="--c:${esc(c.hex)}"></span>
+          <span class="epc-name">${esc(c.name)}</span>
+          ${showCnt && c.count ? `<small>${c.count}×</small>` : ''}
+        </button>`;
+      const labelFor = item => {
+        const isSec = item.key.startsWith('sec:');
+        const s = isSec ? secById(item.key.slice(4)) : null;
+        const nb = s ? nbById(s.notebookId)?.name : '';
+        const t = s ? s.title : (item.rec?.title || (item.key.startsWith('page:') ? 'Appunti liberi' : item.key));
+        return `${t}${nb ? ` (${nb})` : ''} · ${item.pages.length} ${item.pages.length === 1 ? 'pagina' : 'pagine'}`;
+      };
+
+      root.innerHTML = `
+        <h2>✍️ Essenziale dal Blocco note</h2>
+        <p class="sheet-sub">Usa gli appunti scritti a mano nel Blocco note come <b>Versione Essenziale</b> di questa sezione (in Leggi, Cloze e Presenta). I ripassi restano collegati alla Completa.</p>
+
+        <div class="ep-cfg-sec">
+          <span class="epc-lbl">1. Quali fogli del Blocco note usare?</span>
+          <label class="check ep-src-opt">
+            <input type="radio" name="epSrc" value="${esc(ownKey)}" ${selectedKey === ownKey ? 'checked' : ''}>
+            <span><b>Blocco note di questa sezione</b> · ${ownPages.length ? `${ownPages.length} ${ownPages.length === 1 ? 'pagina scritta' : 'pagine scritte'}` : 'ancora vuoto (puoi scriverci ora)'}</span>
+          </label>
+          ${archiveItems.length ? `
+            <label class="check ep-src-opt">
+              <input type="radio" name="epSrc" value="__arch" ${selectedKey !== ownKey ? 'checked' : ''}>
+              <span><b>Scegli dall’archivio Blocco note</b> (${archiveItems.length} disponibili)</span>
+            </label>
+            <select class="input ep-arch-sel" id="epArchSel" ${selectedKey === ownKey ? 'hidden' : ''}>
+              ${archiveItems.map(it => `<option value="${esc(it.key)}" ${selectedKey === it.key ? 'selected' : ''}>${esc(labelFor(it))}</option>`).join('')}
+            </select>` : ''}
+        </div>
+
+        <div class="ep-cfg-sec">
+          <span class="epc-lbl">2. Quale colore di evidenziatore rimane visibile nel Cloze?</span>
+          <p class="hint" style="margin:0 0 6px">Tutto il resto del foglio verrà <b>pixelato/sfocato</b> nel Cloze e potrai rivelarlo toccando un blocco alla volta.</p>
+          ${usedCols.length ? `<div class="epc-grid">${usedCols.map(c => pillHtml(c, true)).join('')}</div>`
+            : `<p class="hint" style="margin:0 0 6px">${curPages.length ? 'Nessun evidenziatore rilevato su questi fogli: scegli il colore che userai (o lascia vuoto per coprire tutto).' : 'Scegli il colore con cui evidenzierai le parole chiave nel Blocco note:'}</p>`}
+          ${extraCols.length ? `
+            <details class="epc-more" ${usedCols.length ? '' : 'open'}>
+              <summary>Altri colori dell’evidenziatore</summary>
+              <div class="epc-grid">${extraCols.map(c => pillHtml(c, false)).join('')}</div>
+            </details>` : ''}
+        </div>
+
+        <div class="modal-actions ess-wz-acts">
+          ${hasPadEssential(sec) ? '<button type="button" class="btn ghost danger" data-ep="del">Rimuovi essenziale a mano</button>' : ''}
+          ${!curPages.length ? '<button type="button" class="btn" data-ep="open-pad">✎ Apri Blocco note e scrivi</button>' : ''}
+          <button type="button" class="btn ghost" data-ep="no">Annulla</button>
+          <button type="button" class="btn primary" data-ep="ok">✓ Imposta come Essenziale</button>
+        </div>`;
+    };
+    draw();
+
+    root.addEventListener('change', e => {
+      if (e.target.name === 'epSrc') {
+        selectedKey = e.target.value === '__arch' ? (archiveItems[0]?.key || ownKey) : ownKey;
+        const used = essPadColorsInPages(pagesForKey(selectedKey));
+        if (used.length && !used.some(u => keepPicked.has(u.hex))) {
+          keepPicked = new Set([used[0].hex]);
+        }
+        draw();
+        return;
+      }
+      if (e.target.id === 'epArchSel') {
+        selectedKey = e.target.value;
+        const used = essPadColorsInPages(pagesForKey(selectedKey));
+        if (used.length && !used.some(u => keepPicked.has(u.hex))) {
+          keepPicked = new Set([used[0].hex]);
+        }
+        draw();
+      }
+    });
+
+    root.addEventListener('click', async e => {
+      const cb = e.target.closest('[data-epc]');
+      if (cb) {
+        const h = cb.dataset.epc;
+        if (keepPicked.has(h)) keepPicked.delete(h); else keepPicked.add(h);
+        cb.classList.toggle('on', keepPicked.has(h));
+        cb.setAttribute('aria-pressed', String(keepPicked.has(h)));
+        return;
+      }
+      const act = e.target.closest('[data-ep]')?.dataset.ep;
+      if (!act) return;
+      if (act === 'no') { sh.close(false); return; }
+      if (act === 'open-pad') {
+        sh.close(false);
+        await essPadOpenEditor(sec, 0);
+        return;
+      }
+      if (act === 'del') {
+        delete sec.essPad;
+        if (sec.essMode === 'pad') delete sec.essMode;
+        if (!hasEssential(sec)) setSectionReduced(sec.id, false);
+        await saveSection(sec);
+        toast('Essenziale dal Blocco note rimossa');
+        sh.close(true);
+        if (onSaved) onSaved(); else route();
+        return;
+      }
+      if (act === 'ok') {
+        const rec = allPads[selectedKey] || null;
+        const pages = pagesForKey(selectedKey);
+        const bg = rec?.bg || sec.essPad?.bg || (typeof Pad !== 'undefined' ? Pad.prefs().bg : 'lines') || 'lines';
+        const title = selectedKey === ownKey ? sec.title : (rec?.title || secById(selectedKey.replace(/^sec:/, ''))?.title || 'Blocco note');
+        sec.essPad = {
+          padKey: selectedKey,
+          title,
+          bg,
+          keepColors: [...keepPicked],
+          pages: JSON.parse(JSON.stringify(pages)),
+          t: +(rec?.t || Date.now())
+        };
+        sec.essMode = 'pad';
+        setSectionReduced(sec.id, true);
+        await saveSection(sec);
+        sh.close(true);
+        if (!pages.length) {
+          toast('✍️ Essenziale a mano attivata: scrivi ora nel Blocco note');
+          await essPadOpenEditor(sec, 0);
+        } else {
+          const colNames = [...keepPicked].map(h => essPadColorInfo(h).name).join(', ');
+          toast(colNames ? `✍️ Essenziale a mano attiva (visibile in Cloze: ${colNames})` : '✍️ Essenziale a mano attiva (tutto coperto a blocchi in Cloze)');
+        }
+        if (onSaved) onSaved(); else route();
+      }
+    });
+  });
+}
+
+// Vista Leggi della Versione Essenziale dal Blocco note (pagine nitide + zoom + Modifica nel Blocco note)
+function mountEssPadReadView(host, sec) {
+  let zoom = 1;
+  let alive = true;
+  let curData = null;
+
+  const paint = () => {
+    if (!alive || !host.isConnected || !curData) return;
+    const pages = curData.pages || [];
+    const keepCols = Array.isArray(sec.essPad?.keepColors) ? sec.essPad.keepColors : [];
+    const colSummary = keepCols.length
+      ? keepCols.map(h => `<span class="epc-mini" style="--c:${esc(h)}" title="${esc(essPadColorInfo(h).name)}"></span>`).join('')
+      : '<span class="muted-inline">tutto coperto</span>';
+    if (!pages.length) {
+      host.innerHTML = `
+        <div class="empty ess-pad-empty">
+          <p>Il Blocco note collegato è ancora vuoto. Scrivi i tuoi appunti essenziali a mano: compariranno subito qui e in Cloze.</p>
+          <div class="inline" style="justify-content:center">
+            <button type="button" class="btn primary" data-epr="edit">✎ Apri Blocco note e scrivi</button>
+            <button type="button" class="btn ghost" data-epr="cfg">⚙️ Scegli un altro foglio</button>
+          </div>
+        </div>`;
+      return;
+    }
+    host.innerHTML = `
+      <div class="ess-pad-bar">
+        <span class="ess-pad-info">✍️ <b>${pages.length} ${pages.length === 1 ? 'pagina a mano' : 'pagine a mano'}</b> · Visibile in Cloze: ${colSummary}</span>
+        <div class="inline">
+          <span class="ess-pad-zoom" role="group" aria-label="Zoom foglio">
+            <button type="button" class="btn sm ghost" data-epr="zout" aria-label="Rimpicciolisci">−</button>
+            <button type="button" class="btn sm ghost" data-epr="z100">${Math.round(zoom * 100)}%</button>
+            <button type="button" class="btn sm ghost" data-epr="zin" aria-label="Ingrandisci">+</button>
+          </span>
+          <button type="button" class="btn sm" data-epr="edit">✎ Modifica nel Blocco note</button>
+          <button type="button" class="btn sm ghost" data-epr="color">🎨 Colore Cloze</button>
+          <a class="btn sm primary" href="#/sec/${sec.id}/cloze">Cloze →</a>
+        </div>
+      </div>
+      <div class="ess-pad-pages" style="--ep-z:${zoom}">
+        ${pages.map((_, idx) => `
+          <figure class="ess-pad-page">
+            ${pages.length > 1 ? `<figcaption class="ess-pad-cap"><span>Pagina ${idx + 1} di ${pages.length}</span><button type="button" class="link-btn" data-epr-pg="${idx}">✎ Modifica pagina ${idx + 1}</button></figcaption>` : ''}
+            <canvas class="ess-pad-cv" data-epr-cv="${idx}"></canvas>
+          </figure>`).join('')}
+      </div>`;
+    pages.forEach((pg, idx) => {
+      const cv = $(`[data-epr-cv="${idx}"]`, host);
+      if (cv) essPadRenderPage(cv, pg, curData.bg, { cloze: false, themeAware: true, targetW: 1100 });
+    });
+  };
+
+  const reload = async () => {
+    curData = await essPadLoadData(sec);
+    paint();
+  };
+  reload();
+
+  host.addEventListener('click', async e => {
+    const pgBtn = e.target.closest('[data-epr-pg]');
+    if (pgBtn) { await essPadOpenEditor(sec, +pgBtn.dataset.eprPg); return; }
+    const act = e.target.closest('[data-epr]')?.dataset.epr;
+    if (!act) return;
+    if (act === 'edit') { await essPadOpenEditor(sec, 0); return; }
+    if (act === 'cfg') { await openEssPadConfigSheet(sec); return; }
+    if (act === 'color') {
+      const res = await openEssPadColorSheet(sec, curData?.pages || []);
+      if (res) { paint(); }
+      return;
+    }
+    if (act === 'zout') { zoom = Math.max(0.5, +(zoom - 0.15).toFixed(2)); paint(); return; }
+    if (act === 'zin') { zoom = Math.min(2, +(zoom + 0.15).toFixed(2)); paint(); return; }
+    if (act === 'z100') { zoom = 1; paint(); }
+  });
+
+  const onPadSaved = ev => { if (ev.detail?.key === sec.essPad?.padKey) reload(); };
+  window.addEventListener('nb-pad-saved', onPadSaved);
+  const mo = new MutationObserver(() => paint());
+  mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-look'] });
+  addCleanup(() => { alive = false; window.removeEventListener('nb-pad-saved', onPadSaved); mo.disconnect(); });
+}
+
+// Vista Cloze selettivo per colore evidenziatore con effetto pixelato/sfocato e rivelazione a blocchi (Opzione 3A)
+function modeClozeEssPad(sec, body, { bindFilters } = {}) {
+  let zoom = 1;
+  let alive = true;
+  let curData = null;
+  let pageStates = []; // [{ pg, part, clusters, revealed: Set, met }]
+  let gradedShown = false;
+
+  body.innerHTML = `
+    ${extraFilterBarHtml(sec, true)}
+    <div id="epCzHost"><p class="hint">Carico gli appunti scritti a mano…</p></div>
+    <div id="gradeSlot"></div>`;
+  if (bindFilters) bindFilters();
+
+  const host = $('#epCzHost', body);
+  const slot = $('#gradeSlot', body);
+
+  const totalBlocks = () => pageStates.reduce((a, ps) => a + ps.clusters.length, 0);
+  const revealedBlocks = () => pageStates.reduce((a, ps) => a + ps.revealed.size, 0);
+
+  const syncCount = () => {
+    const tot = totalBlocks(), rev = revealedBlocks();
+    const el = $('#epCzCount', host);
+    if (el) el.textContent = tot ? `${rev} di ${tot} blocchi rivelati` : 'Tutto visibile';
+    if (tot > 0 && rev === tot && !gradedShown) {
+      gradedShown = true;
+      gradeBar(sec, slot, { mode: 'cloze' });
+    }
+  };
+
+  const redrawOne = idx => {
+    const ps = pageStates[idx];
+    const cv = $(`[data-epcz-cv="${idx}"]`, host);
+    if (!ps || !cv) return;
+    const keepColors = Array.isArray(sec.essPad?.keepColors) ? sec.essPad.keepColors : [];
+    ps.met = essPadRenderPage(cv, ps.pg, curData.bg, {
+      cloze: true,
+      keepColors,
+      partition: ps.part,
+      clusters: ps.clusters,
+      revealed: ps.revealed,
+      themeAware: true,
+      targetW: 1100
+    });
+  };
+
+  const buildShell = () => {
+    if (!alive || !host.isConnected || !curData) return;
+    const pages = curData.pages || [];
+    const keepCols = Array.isArray(sec.essPad?.keepColors) ? sec.essPad.keepColors : [];
+    if (!pages.length) {
+      host.innerHTML = `
+        <div class="empty ess-pad-empty">
+          <p>Il Blocco note collegato è ancora vuoto. Scrivi i tuoi appunti a mano ed evidenzia nel colore che vuoi lasciare visibile.</p>
+          <div class="inline" style="justify-content:center">
+            <button type="button" class="btn primary" data-epcz="edit">✎ Apri Blocco note</button>
+            <button type="button" class="btn ghost" data-epcz="cfg">⚙️ Scegli un altro foglio</button>
+          </div>
+        </div>`;
+      return;
+    }
+
+    pageStates = pages.map(pg => {
+      const part = essPadPartitionStrokes(pg.strokes || [], keepCols);
+      const clusters = essPadClusterHidden(part.hidden);
+      return { pg, part, clusters, revealed: new Set(), met: null };
+    });
+
+    const keepHits = pageStates.reduce((a, ps) => a + ps.part.keepHlCount, 0);
+    const colDots = keepCols.length
+      ? keepCols.map(h => `<span class="epc-mini" style="--c:${esc(h)}" title="${esc(essPadColorInfo(h).name)}"></span>`).join('')
+      : 'nessuno';
+    const colNames = keepCols.map(h => essPadColorInfo(h).name).join(', ');
+
+    host.innerHTML = `
+      <div class="toolbar epcz-bar">
+        <span id="epCzCount" aria-live="polite">0 di ${totalBlocks()} blocchi rivelati</span>
+        <button type="button" class="btn sm" data-epcz="reveal-all">Rivela tutto</button>
+        <button type="button" class="btn sm ghost" data-epcz="hide-all">Nascondi di nuovo</button>
+        <button type="button" class="btn sm ghost" data-epcz="color" title="Scegli quale colore di evidenziatore rimane visibile">🎨 Visibile: ${colDots}</button>
+        <button type="button" class="btn sm ghost" data-epcz="edit" title="Modifica o evidenzia nel Blocco note">✎ Blocco note</button>
+        <span class="ess-pad-zoom" role="group" aria-label="Zoom">
+          <button type="button" class="btn sm ghost" data-epcz="zout" aria-label="Rimpicciolisci">−</button>
+          <button type="button" class="btn sm ghost" data-epcz="z100">${Math.round(zoom * 100)}%</button>
+          <button type="button" class="btn sm ghost" data-epcz="zin" aria-label="Ingrandisci">+</button>
+        </span>
+        ${!gradedShown ? '<button type="button" class="btn sm ghost" data-epcz="grade" title="Mostra subito i pulsanti di valutazione del ripasso">✓ Valuta</button>' : ''}
+      </div>
+      <p class="hint">${keepCols.length
+        ? (keepHits
+          ? `Le parole evidenziate in <b>${esc(colNames)}</b> restano nitide; tutto il resto è pixelato. Tocca un blocco sfocato per rivelarlo (o di nuovo per ricoprirlo).<span class="kbd-hint"> Spazio rivela il blocco successivo, 1-4 per valutare.</span>`
+          : `Nessun tratto evidenziato in <b>${esc(colNames)}</b> su questi fogli: tutto è coperto a blocchi. Tocca <b>🎨 Visibile</b> per scegliere un altro colore oppure evidenzia nel Blocco note.`)
+        : 'Nessun colore visibile selezionato: tutta la pagina è pixelata a blocchi. Tocca un blocco per rivelarlo o scegli un colore con <b>🎨 Visibile</b>.'}</p>
+      <div class="ess-pad-pages is-cloze" style="--ep-z:${zoom}">
+        ${pageStates.map((ps, idx) => `
+          <figure class="ess-pad-page">
+            ${pageStates.length > 1 ? `<figcaption class="ess-pad-cap"><span>Pagina ${idx + 1} di ${pageStates.length} · ${ps.clusters.length} ${ps.clusters.length === 1 ? 'blocco' : 'blocchi'}</span></figcaption>` : ''}
+            <canvas class="ess-pad-cv is-cloze" data-epcz-cv="${idx}" role="button" tabindex="0" aria-label="Pagina ${idx + 1} appunti a mano: tocca una zona pixelata per rivelarla"></canvas>
+          </figure>`).join('')}
+      </div>`;
+
+    pageStates.forEach((_, idx) => redrawOne(idx));
+    syncCount();
+  };
+
+  const reload = async () => {
+    curData = await essPadLoadData(sec);
+    buildShell();
+  };
+  reload();
+
+  const toggleBlockAt = (idx, clientX, clientY) => {
+    const ps = pageStates[idx];
+    const cv = $(`[data-epcz-cv="${idx}"]`, host);
+    if (!ps || !cv || !ps.met || !ps.clusters.length) return;
+    const r = cv.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const px = ((clientX - r.left) / r.width) * cv.width + ps.met.ox;
+    const py = ((clientY - r.top) / r.height) * cv.height + ps.met.oy;
+    const nx = px / ps.met.W;
+    const ny = py / ps.met.W;
+
+    // 1) Cerca il blocco che contiene esattamente il punto toccato (preferendo quello più piccolo/vicino)
+    let hit = null, bestArea = Infinity;
+    for (const cl of ps.clusters) {
+      const [x0, y0, x1, y1] = cl.box;
+      if (nx >= x0 && nx <= x1 && ny >= y0 && ny <= y1) {
+        const area = (x1 - x0) * (y1 - y0);
+        if (area < bestArea) { bestArea = area; hit = cl; }
+      }
+    }
+    // 2) Se il tocco è appena fuori dal bordo di un blocco (entro 2.5% larghezza), prendi il più vicino
+    if (!hit) {
+      let bestD = 0.032;
+      for (const cl of ps.clusters) {
+        const [x0, y0, x1, y1] = cl.box;
+        const dx = Math.max(0, x0 - nx, nx - x1);
+        const dy = Math.max(0, y0 - ny, ny - y1);
+        const d = Math.hypot(dx, dy);
+        if (d < bestD) { bestD = d; hit = cl; }
+      }
+    }
+    if (!hit) return;
+    if (ps.revealed.has(hit.idx)) ps.revealed.delete(hit.idx);
+    else ps.revealed.add(hit.idx);
+    redrawOne(idx);
+    syncCount();
+  };
+
+  const revealNext = () => {
+    for (let pi = 0; pi < pageStates.length; pi++) {
+      const ps = pageStates[pi];
+      const nextCl = ps.clusters.find(cl => !ps.revealed.has(cl.idx));
+      if (nextCl) {
+        ps.revealed.add(nextCl.idx);
+        redrawOne(pi);
+        syncCount();
+        const cv = $(`[data-epcz-cv="${pi}"]`, host);
+        if (cv && ps.met) {
+          const r = cv.getBoundingClientRect();
+          const relY = ((nextCl.box[1] * ps.met.W) - ps.met.oy) / cv.height;
+          const targetTop = r.top + relY * r.height;
+          if (targetTop < 80 || targetTop > window.innerHeight - 100) {
+            window.scrollBy({ top: targetTop - window.innerHeight * 0.38, behavior: 'smooth' });
+          }
+        }
+        return true;
+      }
+    }
+    return false;
+  };
+
+  host.addEventListener('click', async e => {
+    const cv = e.target.closest('[data-epcz-cv]');
+    if (cv) {
+      toggleBlockAt(+cv.dataset.epczCv, e.clientX, e.clientY);
+      return;
+    }
+    const act = e.target.closest('[data-epcz]')?.dataset.epcz;
+    if (!act) return;
+    if (act === 'reveal-all') {
+      pageStates.forEach((ps, idx) => { ps.clusters.forEach(cl => ps.revealed.add(cl.idx)); redrawOne(idx); });
+      syncCount();
+      return;
+    }
+    if (act === 'hide-all') {
+      pageStates.forEach((ps, idx) => { ps.revealed.clear(); redrawOne(idx); });
+      syncCount();
+      return;
+    }
+    if (act === 'color') {
+      const res = await openEssPadColorSheet(sec, curData?.pages || []);
+      if (res) {
+        // Aggiorna la barra e ridisegna subito col nuovo colore!
+        modeClozeEssPad(sec, body, { bindFilters });
+      }
+      return;
+    }
+    if (act === 'edit') { await essPadOpenEditor(sec, 0); return; }
+    if (act === 'cfg') { await openEssPadConfigSheet(sec, { onSaved: () => modeCloze(sec, body) }); return; }
+    if (act === 'grade') {
+      if (!gradedShown) { gradedShown = true; gradeBar(sec, slot, { mode: 'cloze' }); }
+      else slot.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      return;
+    }
+    if (act === 'zout' || act === 'zin' || act === 'z100') {
+      zoom = act === 'z100' ? 1 : act === 'zout' ? Math.max(0.5, +(zoom - 0.15).toFixed(2)) : Math.min(2, +(zoom + 0.15).toFixed(2));
+      const wrap = $('.ess-pad-pages', host);
+      if (wrap) wrap.style.setProperty('--ep-z', String(zoom));
+      const zb = $('[data-epcz="z100"]', host);
+      if (zb) zb.textContent = `${Math.round(zoom * 100)}%`;
+    }
+  });
+
+  const onKey = e => {
+    if (isTyping() || $('#modalRoot').children.length) return;
+    if (e.key === ' ') {
+      if (revealNext()) e.preventDefault();
+    }
+  };
+  document.addEventListener('keydown', onKey);
+  const onPadSaved = ev => { if (ev.detail?.key === sec.essPad?.padKey) reload(); };
+  window.addEventListener('nb-pad-saved', onPadSaved);
+  const mo = new MutationObserver(() => pageStates.forEach((_, idx) => redrawOne(idx)));
+  mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-look'] });
+  addCleanup(() => {
+    alive = false;
+    document.removeEventListener('keydown', onKey);
+    window.removeEventListener('nb-pad-saved', onPadSaved);
+    mo.disconnect();
+  });
+}
+
 function openEssentialWizard(sec, { onSaved = null } = {}) {
   return new Promise(resolve => {
     const units = parseEssentialUnits(sec.md);
@@ -3021,9 +4022,17 @@ function openEssentialWizard(sec, { onSaved = null } = {}) {
     };
 
     const hasExisting = hasCustomEssential(sec);
+    const hasPadEss = hasPadEssential(sec);
     const sh = openSheet(`
       <h2>✂️ Versione Essenziale</h2>
-      <p class="sheet-sub">Spunta ciò che vuoi <b>tenere</b> nella Versione Essenziale (togli i dettagli in più, anche singoli sottopunti o frasi). La versione completa resta sempre intatta.</p>
+      <p class="sheet-sub">Scegli se costruire una Versione Essenziale <b>testuale</b> (spuntando sotto cosa tenere) oppure usare gli <b>appunti scritti a mano nel Blocco note</b> (con Cloze selettivo per colore).</p>
+      <div class="ew-pad-card">
+        <div class="ew-pad-txt">
+          <strong>✍️ Appunti a mano dal Blocco note</strong>
+          <span id="ewPadSub">${hasPadEss ? `Attiva (${(sec.essPad.pages || []).length} ${(sec.essPad.pages || []).length === 1 ? 'pagina' : 'pagine'}) · cambia foglio o colore visibile in Cloze` : 'Usa i fogli scritti a mano come Versione Essenziale con Cloze pixelato per colore'}</span>
+        </div>
+        <button type="button" class="btn sm ${hasPadEss ? 'primary' : ''}" data-ew="pad">${hasPadEss ? '✍️ Configura a mano' : '✍️ Usa Blocco note'}</button>
+      </div>
       <div class="inline ess-wz-bar">
         <button type="button" class="btn sm ghost" data-ew="all">Tutto</button>
         <button type="button" class="btn sm ghost" data-ew="main" title="Tiene i paragrafi e le voci principali, escludendo i sottopunti più annidati">Solo punti principali</button>
@@ -3091,6 +4100,7 @@ function openEssentialWizard(sec, { onSaved = null } = {}) {
       if (!b) return;
       const a = b.dataset.ew;
       if (a === 'no') { sh.close(false); return; }
+      if (a === 'pad') { sh.close(false); await openEssPadConfigSheet(sec, { onSaved }); return; }
       if (a === 'all') { contentUnits.forEach(u => kept.add(u.id)); draw(); return; }
       if (a === 'none') { kept.clear(); draw(); return; }
       if (a === 'no-extra') {
@@ -3148,6 +4158,7 @@ function openEssentialWizard(sec, { onSaved = null } = {}) {
         }
         sec.essMd = draft;
         sec.essKept = keptFps;
+        sec.essMode = 'text';
         sec.essUpdated = Date.now();
         setSectionReduced(sec.id, true);
         await saveSection(sec);
@@ -3285,10 +4296,15 @@ function extractSectionMd(sec, { lane = 'all', reduced = false } = {}) {
 
 function extraFilterBarHtml(sec, reduced, { showEdit = true } = {}) {
   const hasCust = hasCustomEssential(sec);
+  const hasPad = hasPadEssential(sec);
+  const padAct = isPadEssentialActive(sec);
   const info = analyzeSectionExtras(sec);
-  if (!hasCust && !info.hasExtra) return '';
+  if (!hasCust && !hasPad && !info.hasExtra) return '';
   let redLabel = '';
-  if (hasCust) {
+  if (padAct) {
+    const nPg = essPadNonEmptyPages({ pages: sec.essPad?.pages }).length;
+    redLabel = nPg ? `✂️ Essenziale (✍️ ${nPg}p)` : '✂️ Essenziale (✍️ a mano)';
+  } else if (hasCust) {
     const fullW = secWordCount(sec.md) || 1;
     const essW = secWordCount(sec.essMd);
     const pct = Math.max(0, Math.round((1 - essW / fullW) * 100));
@@ -3296,15 +4312,32 @@ function extraFilterBarHtml(sec, reduced, { showEdit = true } = {}) {
   } else {
     redLabel = `✂️ Essenziale (−${info.extraRoots.length} in più)`;
   }
+  const keepCols = padAct && Array.isArray(sec.essPad?.keepColors) ? sec.essPad.keepColors : [];
+  const colDots = keepCols.map(h => `<span class="epc-mini" style="--c:${esc(h)}"></span>`).join('');
+  const bothKinds = hasCust && hasPad;
+  const rightBtns = !showEdit ? '' : padAct ? `
+    <span class="inline ex-acts">
+      ${bothKinds ? '<button type="button" class="btn sm ghost" data-ess-mode="text" title="Passa alla Versione Essenziale testuale">📝 Testo</button>' : ''}
+      <button type="button" class="btn sm ghost" data-ess-pad-edit title="Modifica gli appunti a mano nel Blocco note">✎ Blocco note</button>
+      <button type="button" class="btn sm ghost" data-ess-pad-col title="Scegli il colore di evidenziatore visibile in Cloze">🎨 ${colDots || 'Colore'}</button>
+      <button type="button" class="btn sm ghost" data-ess-pad-cfg title="Cambia foglio Blocco note o rimuovi">⚙️</button>
+    </span>` : hasCust ? `
+    <span class="inline ex-acts">
+      ${bothKinds ? '<button type="button" class="btn sm ghost" data-ess-mode="pad" title="Passa alla Versione Essenziale scritta a mano">✍️ A mano</button>' : ''}
+      <button type="button" class="btn sm ghost" data-ess-edit title="Modifica solo la Versione Essenziale (la Completa resta intatta)">✎ Modifica essenziale</button>
+      <button type="button" class="btn sm ghost" data-ess-wiz title="Riseleziona quali parti della Completa tenere nella Essenziale (o passa al Blocco note)">✂️ Ricrea</button>
+    </span>` : `
+    <span class="inline ex-acts">
+      <button type="button" class="btn sm ghost" data-ess-wiz title="Trasforma in Versione Essenziale modificabile o dal Blocco note">✂️ Rielabora essenziale</button>
+      <button type="button" class="btn sm ghost" data-ex-pick title="Scegli quali paragrafi sono approfondimenti “In più”">⭐ Paragrafi in più</button>
+    </span>`;
   return `
     <div class="ex-strip" role="group" aria-label="Versione della sezione">
       <div class="ex-seg" role="tablist" aria-label="Scegli versione completa o essenziale">
         <button type="button" role="tab" class="sf-chip${!reduced ? ' on' : ''}" data-exview="full" aria-selected="${!reduced}" title="Mostra tutta la sezione completa con tutti i dettagli">📄 Completa</button>
-        <button type="button" role="tab" class="sf-chip ex-chip-red${reduced ? ' on' : ''}" data-exview="reduced" aria-selected="${reduced}" title="${hasCust ? 'Versione essenziale rielaborata da te (ripassi collegati alla completa)' : 'Nasconde i paragrafi segnati “In più”'}">${redLabel}</button>
+        <button type="button" role="tab" class="sf-chip ex-chip-red${reduced ? ' on' : ''}" data-exview="reduced" aria-selected="${reduced}" title="${padAct ? 'Versione essenziale scritta a mano nel Blocco note (ripassi collegati alla completa)' : hasCust ? 'Versione essenziale rielaborata da te (ripassi collegati alla completa)' : 'Nasconde i paragrafi segnati “In più”'}">${redLabel}</button>
       </div>
-      ${showEdit ? (hasCust
-        ? '<button type="button" class="btn sm ghost" data-ess-edit title="Modifica solo la Versione Essenziale (la Completa resta intatta)">✎ Modifica essenziale</button><button type="button" class="btn sm ghost" data-ess-wiz title="Riseleziona quali parti della Completa tenere nella Essenziale">✂️ Ricrea</button>'
-        : '<button type="button" class="btn sm ghost" data-ess-wiz title="Trasforma in Versione Essenziale modificabile e fluida (anche selezionando singoli sottopunti)">✂️ Rielabora essenziale</button><button type="button" class="btn sm ghost" data-ex-pick title="Scegli quali paragrafi sono approfondimenti “In più”">⭐ Paragrafi in più</button>') : ''}
+      ${rightBtns}
     </div>`;
 }
 
@@ -3435,17 +4468,20 @@ function modeRead(sec, body) {
   const paraInfo = analyzeSectionParas(sec);
   const extraInfo = analyzeSectionExtras(sec);
   const hasCustEss = hasCustomEssential(sec);
+  const hasPadEss = hasPadEssential(sec);
+  const padEssAct = isPadEssentialActive(sec);
   const hasEss = hasEssential(sec);
   const canDiff = paraInfo.items.length >= 2;
   const canExtra = extraInfo.items.length >= 1;
   const hasDiff = paraInfo.hasDiff;
   const hasExtra = extraInfo.hasExtra;
   let reducedOn = getSectionReduced(sec);
-  const showingEssMd = reducedOn && hasCustEss;
+  const showingEssPad = reducedOn && padEssAct;
+  const showingEssMd = reducedOn && !showingEssPad && hasCustEss;
   const readField = showingEssMd ? 'essMd' : 'md';
   const readMd = showingEssMd ? String(sec.essMd || '') : String(sec.md || '');
-  const essCov = hasCustEss && !showingEssMd ? analyzeEssentialCoverage(sec) : null;
-  const essStudiedNow = hasCustEss && isEssentialStudied(sec);
+  const essCov = hasCustEss && !showingEssMd && !showingEssPad ? analyzeEssentialCoverage(sec) : null;
+  const essStudiedNow = (hasCustEss || hasPadEss) && isEssentialStudied(sec);
   const studyCount = paraInfo.studyRoots.length;
   const reviewCount = paraInfo.reviewRoots.length;
   const reviewMd = hasDiff ? extractParaLaneMd(sec, 'review') : '';
@@ -3534,10 +4570,20 @@ function modeRead(sec, body) {
             <button type="button" class="btn sm" data-ess-act="addon-extra" title="Crea un ripasso a parte (domani) solo per i dettagli in più">✨ Ripasso solo in più</button>
             <button type="button" class="btn sm ghost" data-ess-act="toggle-marks" aria-pressed="${essStudiedNow}" title="Mostra o nascondi i segni verdi (già in Essenziale) e ambra (in più) nel testo">${essStudiedNow ? '👁 Segni attivi' : '👁 Evidenzia'}</button>
           </div>
-        </div>` : ''}
+        </div>` : (!showingEssPad && hasPadEss && !hasCustEss && essStudiedNow ? `
+        <div class="ess-link-box is-studied" role="status">
+          <div class="ess-link-txt">
+            <strong>✓ Versione Essenziale a mano (✍️ Blocco note) già studiata</strong>
+            <span>I ripassi sono collegati a questa sezione: qui vedi tutti i dettagli completi per eventuali approfondimenti.</span>
+          </div>
+          <div class="ess-link-acts">
+            <a class="btn sm" href="#/sec/${sec.id}/cloze">Cloze a mano</a>
+          </div>
+        </div>` : '')}
       <div class="fp-radar" id="fpRadar" hidden></div>
       <div class="pk-bar" id="pkBar" hidden></div>
-      <div class="fold-tools"><button class="btn sm ghost read-hist-btn" type="button" data-act="read-undo" disabled aria-label="Annulla ultima modifica in Leggi">↶</button><button class="btn sm ghost read-hist-btn" type="button" data-act="read-redo" hidden aria-label="Ripeti modifica annullata">↷</button><button class="btn sm ghost ink-btn" data-act="listen" hidden>Ascolta</button><button class="btn sm ghost" data-act="listen-on" hidden title="Legge questa sezione e poi le successive del notebook">Ascolta da qui in poi</button><button class="btn sm ghost ink-btn" data-act="ink" hidden>Scrivi a mano</button><button class="btn sm ghost" type="button" data-act="ol-dock" title="Apri il popup Scaletta rapida mentre leggi: puoi trascinarci testo o inviarlo dalla selezione">📋 Scaletta${outlineOf(sec)?.points?.length ? ` (${outlineOf(sec).points.length})` : ''}</button><button class="btn sm ghost" type="button" data-act="paste-img" title="Incolla un’immagine copiata (es. dal lazo S Pen o da uno screenshot); puoi anche trascinarla qui sopra">📋 Incolla img</button><button class="btn sm ghost${hasCustEss ? ' on' : ''}" type="button" data-act="ess-wiz" aria-pressed="${hasCustEss}" title="Crea o modifica la Versione Essenziale di questa sezione (seleziona cosa tenere e rielabora solo la Essenziale)">✂️ ${hasCustEss ? 'Essenziale ✓' : 'Essenziale'}</button>${!showingEssMd && canExtra ? `<button class="btn sm ghost${hasExtra ? ' on' : ''}" type="button" data-act="para-extra" aria-pressed="${hasExtra}" title="Segna interi paragrafi “In più”">⭐ ${hasExtra ? `${extraInfo.extraRoots.length} in più` : 'In più'}</button>` : ''}${!showingEssMd && canDiff ? `<button class="btn sm ghost${hasDiff ? ' on' : ''}" type="button" data-act="para-diff" aria-pressed="${hasDiff}" title="Segna singoli paragrafi come Da studiare e tieni gli altri Da ripassare">🏷️ ${hasDiff ? 'Stati attivi' : 'Differenzia'}</button>` : ''}<button class="btn sm ghost" data-act="imgs" hidden></button><button class="btn sm ghost" data-act="fold-all" hidden></button></div><article class="notes${showingEssMd ? ' is-ess-view' : ''}">${renderMd(readMd)}</article><div id="exFootNote" class="ex-foot-note" hidden></div>` : `
+      ${showingEssPad ? `<div id="essPadReadHost" class="ess-pad-wrap"></div>` : `
+      <div class="fold-tools"><button class="btn sm ghost read-hist-btn" type="button" data-act="read-undo" disabled aria-label="Annulla ultima modifica in Leggi">↶</button><button class="btn sm ghost read-hist-btn" type="button" data-act="read-redo" hidden aria-label="Ripeti modifica annullata">↷</button><button class="btn sm ghost ink-btn" data-act="listen" hidden>Ascolta</button><button class="btn sm ghost" data-act="listen-on" hidden title="Legge questa sezione e poi le successive del notebook">Ascolta da qui in poi</button><button class="btn sm ghost ink-btn" data-act="ink" hidden>Scrivi a mano</button><button class="btn sm ghost" type="button" data-act="ol-dock" title="Apri il popup Scaletta rapida mentre leggi: puoi trascinarci testo o inviarlo dalla selezione">📋 Scaletta${outlineOf(sec)?.points?.length ? ` (${outlineOf(sec).points.length})` : ''}</button><button class="btn sm ghost" type="button" data-act="paste-img" title="Incolla un’immagine copiata (es. dal lazo S Pen o da uno screenshot); puoi anche trascinarla qui sopra">📋 Incolla img</button><button class="btn sm ghost${hasCustEss || hasPadEss ? ' on' : ''}" type="button" data-act="ess-wiz" aria-pressed="${hasCustEss || hasPadEss}" title="Crea o modifica la Versione Essenziale (testuale oppure dagli appunti a mano del Blocco note)">✂️ ${hasCustEss || hasPadEss ? 'Essenziale ✓' : 'Essenziale'}</button>${!showingEssMd && canExtra ? `<button class="btn sm ghost${hasExtra ? ' on' : ''}" type="button" data-act="para-extra" aria-pressed="${hasExtra}" title="Segna interi paragrafi “In più”">⭐ ${hasExtra ? `${extraInfo.extraRoots.length} in più` : 'In più'}</button>` : ''}${!showingEssMd && canDiff ? `<button class="btn sm ghost${hasDiff ? ' on' : ''}" type="button" data-act="para-diff" aria-pressed="${hasDiff}" title="Segna singoli paragrafi come Da studiare e tieni gli altri Da ripassare">🏷️ ${hasDiff ? 'Stati attivi' : 'Differenzia'}</button>` : ''}<button class="btn sm ghost" data-act="imgs" hidden></button><button class="btn sm ghost" data-act="fold-all" hidden></button></div><article class="notes${showingEssMd ? ' is-ess-view' : ''}">${renderMd(readMd)}</article><div id="exFootNote" class="ex-foot-note" hidden></div>`}` : `
       <div class="empty"><p>Sezione vuota. Puoi anche trascinare o incollare un’immagine qui.</p><div class="inline"><a class="btn primary" href="#/sec/${sec.id}/edit">Scrivi in Modifica</a><button class="btn" type="button" data-act="paste-img">📋 Incolla immagine</button></div></div>`}
     ${sec.md.trim() ? '<p class="hint sel-hint">Seleziona del testo per evidenziarlo, sottolinearlo, farne un cloze o una flashcard. Sul PC puoi anche usare il tasto destro.</p>' : ''}
     ${sec.studyhub ? `
@@ -3672,6 +4718,48 @@ function modeRead(sec, body) {
     } catch (err) { toast(err.message || 'Impossibile leggere gli appunti', 'err'); }
   }, body);
 
+  const bindEssBar = el => {
+    if (!el) return;
+    el.addEventListener('click', async e => {
+      const vb = e.target.closest('[data-exview]');
+      if (vb) {
+        const nextRed = vb.dataset.exview === 'reduced';
+        setSectionReduced(sec.id, nextRed);
+        if (hasCustomEssential(sec) || hasPadEssential(sec)) {
+          route();
+          return;
+        }
+        return;
+      }
+      const modeB = e.target.closest('[data-ess-mode]');
+      if (modeB) {
+        sec.essMode = modeB.dataset.essMode === 'pad' ? 'pad' : 'text';
+        setSectionReduced(sec.id, true);
+        await saveSection(sec);
+        route();
+        return;
+      }
+      if (e.target.closest('[data-ess-pad-edit]')) { await essPadOpenEditor(sec, 0); return; }
+      if (e.target.closest('[data-ess-pad-col]')) {
+        const d = await essPadLoadData(sec);
+        if (await openEssPadColorSheet(sec, d.pages)) route();
+        return;
+      }
+      if (e.target.closest('[data-ess-pad-cfg]')) { await openEssPadConfigSheet(sec); return; }
+      if (e.target.closest('[data-ess-edit]')) {
+        setSectionReduced(sec.id, true);
+        state.editVerWant = { secId: sec.id, ver: 'ess' };
+        go(`#/sec/${sec.id}/edit`);
+        return;
+      }
+      if (e.target.closest('[data-ess-wiz]')) { openEssentialWizard(sec); return; }
+    });
+  };
+  if (showingEssPad) {
+    bindEssBar($('#exStripSlot', body));
+    const padHost = $('#essPadReadHost', body);
+    if (padHost) mountEssPadReadView(padHost, sec);
+  }
   const notesEl = $('.notes', body);
   if (notesEl) {
     const readFolds = setupFolds(notesEl, sec.id);
@@ -3858,7 +4946,7 @@ function modeRead(sec, body) {
 
     const paintExtraUi = () => {
       const infoNow = analyzeSectionExtras(sec);
-      if (!infoNow.hasExtra && !hasCustomEssential(sec)) { reducedOn = false; setSectionReduced(sec.id, false); }
+      if (!infoNow.hasExtra && !hasCustomEssential(sec) && !hasPadEssential(sec)) { reducedOn = false; setSectionReduced(sec.id, false); }
       const exBtn = $('[data-act="para-extra"]', body);
       if (exBtn) {
         const active = extraEditOn || infoNow.hasExtra;
@@ -3935,12 +5023,12 @@ function modeRead(sec, body) {
       await saveSection(sec);
       paintExtraUi();
     });
-    const onExBarClick = e => {
+    const onExBarClick = async e => {
       const vb = e.target.closest('[data-exview]');
       if (vb) {
         const nextRed = vb.dataset.exview === 'reduced';
         setSectionReduced(sec.id, nextRed);
-        if (hasCustomEssential(sec)) {
+        if (hasCustomEssential(sec) || hasPadEssential(sec)) {
           route();
           return;
         }
@@ -3952,6 +5040,21 @@ function modeRead(sec, body) {
         paintExtraUi();
         return;
       }
+      const modeB = e.target.closest('[data-ess-mode]');
+      if (modeB) {
+        sec.essMode = modeB.dataset.essMode === 'pad' ? 'pad' : 'text';
+        setSectionReduced(sec.id, true);
+        await saveSection(sec);
+        route();
+        return;
+      }
+      if (e.target.closest('[data-ess-pad-edit]')) { await essPadOpenEditor(sec, 0); return; }
+      if (e.target.closest('[data-ess-pad-col]')) {
+        const d = await essPadLoadData(sec);
+        if (await openEssPadColorSheet(sec, d.pages)) route();
+        return;
+      }
+      if (e.target.closest('[data-ess-pad-cfg]')) { await openEssPadConfigSheet(sec); return; }
       if (e.target.closest('[data-ess-edit]')) {
         setSectionReduced(sec.id, true);
         state.editVerWant = { secId: sec.id, ver: 'ess' };
@@ -4127,20 +5230,28 @@ function modeCloze(sec, body) {
   const extraOn = hasEssential(sec);
   const lane = diffOn ? getSectionLane(sec) : 'all';
   const reduced = extraOn ? getSectionReduced(sec) : false;
-  const filtered = (diffOn && lane !== 'all') || reduced;
-  const activeMd = filtered ? extractSectionMd(sec, { lane, reduced }) : sec.md;
-  const clozeField = reduced && hasCustomEssential(sec) ? 'essMd' : 'md';
-  const n = countCloze(activeMd) + (!filtered ? ioMaskCount(sec) : [...sectionMasks(sec).entries()].filter(([id]) => imageRefs(activeMd).includes(id)).reduce((a, [, l]) => a + l.length, 0));
-  const hasTbl = /\n\s*\|[^\n]+\|\s*\n\s*\|[\s:|-]+\|/.test('\n' + (activeMd || ''));
   const bindClozeFilters = () => {
     if (diffOn) $$('[data-lane]', body).forEach(b => b.addEventListener('click', () => { setSectionLane(sec.id, b.dataset.lane); modeCloze(sec, body); }));
     if (extraOn) {
       $$('[data-exview]', body).forEach(b => b.addEventListener('click', () => { setSectionReduced(sec.id, b.dataset.exview === 'reduced'); modeCloze(sec, body); }));
+      $$('[data-ess-mode]', body).forEach(b => b.addEventListener('click', async () => { sec.essMode = b.dataset.essMode === 'pad' ? 'pad' : 'text'; setSectionReduced(sec.id, true); await saveSection(sec); modeCloze(sec, body); }));
+      $('[data-ess-pad-edit]', body)?.addEventListener('click', () => essPadOpenEditor(sec, 0));
+      $('[data-ess-pad-col]', body)?.addEventListener('click', async () => { const d = await essPadLoadData(sec); if (await openEssPadColorSheet(sec, d.pages)) modeCloze(sec, body); });
+      $('[data-ess-pad-cfg]', body)?.addEventListener('click', () => openEssPadConfigSheet(sec, { onSaved: () => modeCloze(sec, body) }));
       $('[data-ess-edit]', body)?.addEventListener('click', () => { setSectionReduced(sec.id, true); state.editVerWant = { secId: sec.id, ver: 'ess' }; go(`#/sec/${sec.id}/edit`); });
       $('[data-ess-wiz]', body)?.addEventListener('click', () => openEssentialWizard(sec));
       $('[data-ex-pick]', body)?.addEventListener('click', async () => { if (await openParaExtraSheet(sec)) modeCloze(sec, body); });
     }
   };
+  if (reduced && isPadEssentialActive(sec)) {
+    modeClozeEssPad(sec, body, { bindFilters: bindClozeFilters });
+    return;
+  }
+  const filtered = (diffOn && lane !== 'all') || reduced;
+  const activeMd = filtered ? extractSectionMd(sec, { lane, reduced }) : sec.md;
+  const clozeField = reduced && hasCustomEssential(sec) ? 'essMd' : 'md';
+  const n = countCloze(activeMd) + (!filtered ? ioMaskCount(sec) : [...sectionMasks(sec).entries()].filter(([id]) => imageRefs(activeMd).includes(id)).reduce((a, [, l]) => a + l.length, 0));
+  const hasTbl = /\n\s*\|[^\n]+\|\s*\n\s*\|[\s:|-]+\|/.test('\n' + (activeMd || ''));
   if (!n && !hasTbl) {
     body.innerHTML = `
       ${extraOn ? extraFilterBarHtml(sec, reduced) : ''}
@@ -4493,6 +5604,10 @@ function modeBlank(sec, body, { oral = false } = {}) {
   if (diffOn) $$('[data-lane]', body).forEach(b => b.addEventListener('click', () => { setSectionLane(sec.id, b.dataset.lane); modeBlank(sec, body, { oral }); }));
   if (extraOn) {
     $$('[data-exview]', body).forEach(b => b.addEventListener('click', () => { setSectionReduced(sec.id, b.dataset.exview === 'reduced'); modeBlank(sec, body, { oral }); }));
+    $$('[data-ess-mode]', body).forEach(b => b.addEventListener('click', async () => { sec.essMode = b.dataset.essMode === 'pad' ? 'pad' : 'text'; setSectionReduced(sec.id, true); await saveSection(sec); modeBlank(sec, body, { oral }); }));
+    $('[data-ess-pad-edit]', body)?.addEventListener('click', () => essPadOpenEditor(sec, 0));
+    $('[data-ess-pad-col]', body)?.addEventListener('click', async () => { const d = await essPadLoadData(sec); if (await openEssPadColorSheet(sec, d.pages)) modeBlank(sec, body, { oral }); });
+    $('[data-ess-pad-cfg]', body)?.addEventListener('click', () => openEssPadConfigSheet(sec, { onSaved: () => modeBlank(sec, body, { oral }) }));
     $('[data-ess-edit]', body)?.addEventListener('click', () => { setSectionReduced(sec.id, true); state.editVerWant = { secId: sec.id, ver: 'ess' }; go(`#/sec/${sec.id}/edit`); });
     $('[data-ess-wiz]', body)?.addEventListener('click', () => openEssentialWizard(sec));
     $('[data-ex-pick]', body)?.addEventListener('click', async () => { if (await openParaExtraSheet(sec)) modeBlank(sec, body, { oral }); });

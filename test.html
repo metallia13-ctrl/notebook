@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="nb-ver" content="5.13">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Notebook – Test automatici (v5.40)</title>
+  <title>Notebook – Test automatici (v5.41)</title>
   <style>
     :root { font-family: system-ui, -apple-system, sans-serif; color-scheme: dark light; }
     body { max-width: 900px; margin: 24px auto; padding: 0 16px 60px; line-height: 1.5; background: #0f172a; color: #e2e8f0; }
@@ -656,6 +656,46 @@
       const sec = { essMd: '### Strato Molecolare\n\n- Cellule stellate\n\n### Strato dei Granuli\n\n- Cellule dei granuli' };
       appendToEssential(sec, '- Cellule a canestro', { headingTitle: 'Strato Molecolare' });
       assert(sec.essMd.indexOf('Cellule a canestro') < sec.essMd.indexOf('Strato dei Granuli'), 'Deve inserirlo dentro Strato Molecolare prima del titolo successivo');
+    });
+
+    suite('19. Essenziale dal Blocco note e Cloze selettivo per colore (v5.41)');
+    test('essPadColorsInPages rileva e conta i colori di evidenziatore usati nei fogli', () => {
+      const pages = [
+        { strokes: [
+          { k: 'hl', c: '#fce883', w: 0.02, p: [[0.1, 0.1], [0.4, 0.1]] },
+          { k: 'hl', c: '#fce883', w: 0.02, p: [[0.1, 0.2], [0.3, 0.2]] },
+          { k: 'hl', c: '#a3daf9', w: 0.02, p: [[0.1, 0.3], [0.3, 0.3]] },
+          { c: 'ink', w: 0.003, p: [[0.1, 0.1], [0.2, 0.1]] }
+        ] }
+      ];
+      const cols = essPadColorsInPages(pages);
+      eq(cols.length, 2);
+      eq(cols[0].hex, '#fce883');
+      eq(cols[0].count, 2);
+      eq(cols[1].hex, '#a3daf9');
+    });
+    test('essPadPartitionStrokes mantiene nitidi i tratti sopra il colore scelto e nasconde gli altri', () => {
+      const strokes = [
+        { k: 'hl', c: '#fce883', w: 0.022, p: [[0.1, 0.1], [0.4, 0.1]] },
+        { c: 'ink', w: 0.003, p: [[0.15, 0.095], [0.25, 0.105], [0.35, 0.1]] }, // sopra il giallo -> VISIBILE
+        { k: 'hl', c: '#a3daf9', w: 0.022, p: [[0.1, 0.3], [0.4, 0.3]] },        // altro colore -> NASCOSTO
+        { c: 'ink', w: 0.003, p: [[0.12, 0.3], [0.35, 0.3]] },                   // sotto azzurro -> NASCOSTO
+        { c: 'ink', w: 0.003, p: [[0.12, 0.5], [0.45, 0.5]] }                    // non evidenziato -> NASCOSTO
+      ];
+      const part = essPadPartitionStrokes(strokes, ['#fce883']);
+      eq(part.kept.length, 2, 'Deve tenere visibili la striscia gialla e la scritta sopra di essa');
+      eq(part.hidden.length, 3, 'Deve nascondere altro evidenziatore e scritte non gialle');
+    });
+    test('essPadClusterHidden raggruppa parole sulla stessa riga e separa righe distinte in ordine', () => {
+      const hidden = [
+        { c: 'ink', w: 0.003, p: [[0.10, 0.50], [0.22, 0.50]] }, // riga 2 parola 1
+        { c: 'ink', w: 0.003, p: [[0.10, 0.20], [0.20, 0.20]] }, // riga 1 parola 1
+        { c: 'ink', w: 0.003, p: [[0.23, 0.20], [0.36, 0.20]] }  // riga 1 parola 2 (vicina -> stesso blocco)
+      ];
+      const cls = essPadClusterHidden(hidden);
+      eq(cls.length, 2, 'Deve creare 2 blocchi distinti (riga 1 e riga 2)');
+      eq(cls[0].strokes.length, 2, 'Il primo blocco (in alto) deve unire le 2 parole della riga 1');
+      eq(cls[1].strokes.length, 1, 'Il secondo blocco (sotto) deve contenere la riga 2');
     });
 
     // Render risultati

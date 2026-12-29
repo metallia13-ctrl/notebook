@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.40';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.41';
 /* StudyHub Notebook — 06-app.js
    L’app intorno: impostazioni, StudyHub, link, guida, aiuto e tutorial, pagina Altro, Affianca, blocco note, Riprendi, protezione dei dati, avvio.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -1865,6 +1865,11 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.41", title: "Versione Essenziale dagli appunti a mano (Blocco note) + Cloze selettivo per colore pixelato", html: `      <ul>
+        <li><strong>✍️ Blocco note come Versione Essenziale</strong>: dentro <em>✂️ Essenziale</em> ora puoi scegliere gli appunti scritti a mano nel <strong>Blocco note</strong> (quelli della sezione oppure qualsiasi foglio dall’archivio), in affiancamento alla Essenziale testuale. Si sincronizza anche su Google Drive insieme alla sezione.</li>
+        <li><strong>🎨 Cloze selettivo per colore con sfocatura/pixelatura</strong>: scegli quale colore di evidenziatore rimane nitido e leggibile (l’app rileva automaticamente i colori usati nei tuoi fogli). Tutto il resto del foglio viene <strong>pixelato/sfocato</strong> a blocchi cliccabili: tocca un blocco per rivelarlo uno alla volta (o premi <em>Spazio</em>, oppure <em>Rivela tutto</em> / <em>Nascondi di nuovo</em>) e valuta il ripasso in fondo.</li>
+        <li><strong>Anche in Leggi e ▶ Presenta</strong>: in <em>Leggi → Essenziale</em> vedi le pagine a mano nitide con zoom e tasto <em>✎ Modifica nel Blocco note</em> (aggiornamento dal vivo); in <em>▶ Presenta → Essenziale</em> compare una pagina a mano per diapositiva.</li>
+      </ul>` },
   { v: "5.40", title: "Versione Essenziale rielaborabile dentro la stessa sezione (con ripassi collegati)", html: `      <ul>
         <li><strong>✂️ Crea Versione Essenziale (senza duplicare sezioni)</strong>: in <em>Leggi</em> (o in <em>Modifica</em>) tocca <strong>✂️ Essenziale</strong> per spuntare esattamente quali paragrafi, voci e singoli sottopunti tenere — puoi aprirla subito in <strong>Modifica</strong> per renderla fluida, oppure usare <strong>✨ Crea e rendi fluida (AI)</strong> senza aggiungere nulla di esterno. La Versione Completa resta intatta.</li>
         <li><strong>Modifica, Cloze, evidenziazioni e Presenta separati ma dentro la stessa sezione</strong>: passa tra <strong>📄 Completa</strong> e <strong>✂️ Essenziale</strong> in <em>Leggi</em>, <em>Cloze</em>, <em>Orale</em>, <em>Prima passata</em>, <em>Presenta</em>, <em>Stampa</em> e <em>Modifica</em>. Cloze, colori e parole chiave creati sulla Essenziale restano sulla Essenziale senza sporcare la Completa.</li>
@@ -6655,7 +6660,21 @@ const Pad = {
     this.saveT = 0;
     this.dirty = false;
     const empty = this.data.pages.every(pg => !pg.strokes.length && !pg.inf);
-    if (empty) PadDB.del(this.key); else PadDB.put(this.key, { ...this.data, page: this.page, title: this.title, t: Date.now() });
+    const now = Date.now();
+    if (empty) PadDB.del(this.key); else PadDB.put(this.key, { ...this.data, page: this.page, title: this.title, t: now });
+    // v5.41: aggiorna automaticamente le sezioni che usano questo Blocco note come Versione Essenziale (e sincronizza su Drive)
+    const padKey = this.key;
+    const nonEmpty = this.data.pages.filter(pg => pg && Array.isArray(pg.strokes) && pg.strokes.length);
+    const bgNow = this.bg();
+    for (const s of (state.sections || [])) {
+      if (s && s.essPad && s.essPad.padKey === padKey) {
+        s.essPad.pages = JSON.parse(JSON.stringify(nonEmpty));
+        s.essPad.bg = bgNow;
+        s.essPad.t = now;
+        saveSection(s).catch(() => {});
+      }
+    }
+    try { window.dispatchEvent(new CustomEvent('nb-pad-saved', { detail: { key: padKey } })); } catch { /* niente */ }
   },
   saveSoon() {
     this.dirty = true;
