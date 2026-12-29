@@ -10,14 +10,14 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '5.39';
+const APP_VERSION = '5.40';
 /* v5.13: ogni file dice la sua versione (la riga in cima a ogni file e, per lo stile e la pagina,
    --nb-css-ver e <meta name="nb-ver">). Qui c’è quella che serve: se su GitHub resta un file
    vecchio, l’app se ne accorge e lo dice, invece di funzionare a metà. */
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.39';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.40';
 const NB_FILE_WANT = {
-  '01-base.js': '5.39', '02-notebook.js': '5.39', '03-flashcard.js': '5.39', '04-pdf.js': '5.32', '05-clinica.js': '5.38',
-  '06-app.js': '5.39', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.39', 'style.css': '5.39', 'index.html': '5.13'
+  '01-base.js': '5.40', '02-notebook.js': '5.40', '03-flashcard.js': '5.39', '04-pdf.js': '5.32', '05-clinica.js': '5.40',
+  '06-app.js': '5.40', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.39', 'style.css': '5.40', 'index.html': '5.13'
 };
 const verNo = v => { const m = String(v || '').match(/(\d+)\.(\d+)/); return m ? +m[1] * 1000 + +m[2] : 0; };
 function fileVersions() {
@@ -1572,6 +1572,8 @@ const StudyLog = {
     }
     if (e.kind === 'firstpass') {
       const bits = [];
+      if (e.ess) bits.push('✂️ Essenziale');
+      if (e.extraOnly) bits.push('⭐ Solo dettagli in più');
       if (e.blocks) bits.push(`${e.blocks} blocchi`);
       if (e.firstTry != null && e.blocks) bits.push(`${e.firstTry} al 1° colpo`);
       if (e.mins) bits.push(`${e.mins} min`);
@@ -1579,13 +1581,13 @@ const StudyLog = {
     }
     if (e.kind === 'review') {
       const qi = STUDY_LOG_Q[e.q] || { label: 'Valutata', tone: 'info' };
-      const bits = [modeLbl, qi.label, e.ivl > 0 ? `→ ${fmtInterval(e.ivl)}` : (e.q < 3 ? '→ resta oggi' : '')].filter(Boolean);
+      const bits = [e.ess ? '✂️ Essenziale' : '', qi.label, e.ivl > 0 ? `→ ${fmtInterval(e.ivl)}` : (e.q < 3 ? '→ resta oggi' : '')].filter(Boolean);
       return {
         icon: e.q < 3 ? '✗' : e.q === 3 ? '≈' : '✓',
         cat: 'real',
         tone: qi.tone,
         label: `Ripasso${modeLbl ? ` (${modeLbl})` : ''}`,
-        detail: bits.slice(modeLbl ? 1 : 0).join(' · ')
+        detail: bits.join(' · ')
       };
     }
     if (e.kind === 'firstread') return { icon: '👁', cat: 'lite', tone: 'info', label: 'Solo letta (senza ripetere)', detail: e.to ? `studio proposto → ${this.fmtDate(e.to)}` : '' };
@@ -3270,7 +3272,9 @@ function sectionRow(s, { showNb = false, review = false, showUpdated = false } =
     const stN = Object.values(s.paraStates).filter(v => v === 'study').length;
     if (stN) bits.push(`📖 ${stN} da studiare`);
   }
-  if (s.paraExtra && typeof s.paraExtra === 'object') {
+  if (typeof s.essMd === 'string' && s.essMd.trim()) {
+    bits.push('✂️ essenziale');
+  } else if (s.paraExtra && typeof s.paraExtra === 'object') {
     const exN = Object.values(s.paraExtra).filter(Boolean).length;
     if (exN) bits.push(`⭐ ${exN} in più`);
   }

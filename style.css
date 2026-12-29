@@ -8,7 +8,7 @@
 
 :root {
   /* v5.13: la versione di questo file (l’app controlla che tutti i file siano della stessa) */
-  --nb-css-ver: '5.39';
+  --nb-css-ver: '5.40';
   --ui-font: "Bricolage Grotesque", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono-font: ui-monospace, "Cascadia Code", Consolas, monospace;
   --r-sm: 8px;
@@ -10059,4 +10059,110 @@ html.kb-open .oldock.is-min { display: none !important; }
   align-items: center;
   gap: 5px;
   flex: none;
+}
+
+/* =====================================================================
+   v5.40: Versione Essenziale rielaborabile, wizard selezione & copertura
+   ===================================================================== */
+.ed-ver-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+.ed-ver-bar.is-ess {
+  border-color: color-mix(in srgb, var(--warn, #d97706) 55%, var(--line));
+  background: color-mix(in srgb, var(--warn, #d97706) 9%, var(--surface));
+}
+.ed-ver-hint {
+  font-size: 0.84rem;
+  color: var(--muted);
+  flex: 1 1 200px;
+}
+.ed-ver-hint b { color: var(--text); }
+.ed-ver-acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+.ess-wz-bar { margin: 6px 0 8px; flex-wrap: wrap; gap: 5px; }
+.ess-wz-cnt { margin-left: auto; font-size: 0.82rem; font-variant-numeric: tabular-nums; }
+.ess-wz-list {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 4px;
+  max-height: 48vh;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  display: grid;
+  gap: 3px;
+}
+.ew-h {
+  padding: 5px 8px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+.ew-h.lv-3 { margin-left: 10px; }
+.ew-h.lv-4 { margin-left: 20px; }
+.ew-u {
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
+  font-size: 0.86rem;
+  line-height: 1.35;
+}
+.ew-u.pad-1 { margin-left: 12px; }
+.ew-u.pad-2 { margin-left: 26px; }
+.ew-u.pad-3 { margin-left: 40px; }
+.ew-u.pad-4 { margin-left: 54px; }
+.ew-u.is-off { opacity: 0.52; text-decoration: line-through; }
+.ess-wz-acts { flex-wrap: wrap; }
+
+/* Banner copertura & ripassi collegati su Completa */
+.ess-link-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  margin: 0 0 12px;
+  padding: 11px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line));
+  border-left: 4px solid var(--accent);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+.ess-link-box.is-studied {
+  border-color: color-mix(in srgb, var(--good, #16a34a) 45%, var(--line));
+  border-left-color: var(--good, #16a34a);
+  background: color-mix(in srgb, var(--good, #16a34a) 9%, var(--surface));
+}
+.ess-link-txt {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.ess-link-txt strong { font-size: 0.92rem; color: var(--text); }
+.ess-link-txt span { font-size: 0.83rem; color: var(--muted); }
+.ess-link-acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+/* Indicatori discreti su Completa: verde = già coperto dalla Essenziale, ambra = dettaglio in più */
+.notes .ess-m-cov {
+  border-left: 3px solid color-mix(in srgb, var(--good, #16a34a) 65%, transparent);
+  padding-left: 9px;
+}
+.notes .ess-m-ext {
+  border-left: 3px dashed color-mix(in srgb, var(--warn, #d97706) 70%, transparent);
+  padding-left: 9px;
+  background: color-mix(in srgb, var(--warn, #d97706) 5%, transparent);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+}
+.notes.is-ess-view {
+  border-left: 3px solid color-mix(in srgb, var(--warn, #d97706) 55%, transparent);
+  padding-left: 14px;
 }

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="nb-ver" content="5.13">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Notebook – Test automatici (v5.39)</title>
+  <title>Notebook – Test automatici (v5.40)</title>
   <style>
     :root { font-family: system-ui, -apple-system, sans-serif; color-scheme: dark light; }
     body { max-width: 900px; margin: 24px auto; padding: 0 16px 60px; line-height: 1.5; background: #0f172a; color: #e2e8f0; }
@@ -602,6 +602,60 @@
       const sum = StudyLog.summary(sec);
       eq(sum.realCount, 0);
       assert(sum.verdict.includes('solo letta'), sum.verdict);
+    });
+
+    suite('18. Versione Essenziale rielaborabile e collegamento ripassi (v5.40)');
+    test('parseEssentialUnits e buildEssentialFromUnits escludono singoli sottopunti e mantengono la struttura pulita', () => {
+      const md = [
+        '### Strato Gangliare (Cellule del Purkinje)',
+        '',
+        'Il termine gangliare è puramente storico.',
+        '',
+        '- **Cellule del Purkinje (uniche efferenti):**',
+        '  - Morfologia: diametro 50-70 um.',
+        '  - Albero dendritico disposto su un unico piano perpendicolare alle fibre parallele.',
+        '    - Rami prossimali ricevono fibre rampicanti.',
+        '    - Rami distali ricevono fibre parallele.'
+      ].join('\n');
+      const units = parseEssentialUnits(md);
+      assert(units.length >= 6, `Attese almeno 6 unità granulari, trovate ${units.length}`);
+      // Escludo la nota storica e i diametri in um, tenendo tutto il resto
+      const kept = new Set(units.filter(u => u.kind !== 'heading' && !u.preview.includes('storico') && !u.preview.includes('50-70')).map(u => u.id));
+      const ess = buildEssentialFromUnits(units, kept);
+      assert(ess.includes('### Strato Gangliare'), 'Deve mantenere il titolo');
+      assert(!ess.includes('storico'), 'Deve escludere la nota storica');
+      assert(!ess.includes('50-70'), 'Deve escludere il dettaglio in um');
+      assert(ess.includes('fibre rampicanti'), 'Deve conservare i sottopunti tenuti');
+    });
+    test('analyzeEssentialCoverage riconosce i blocchi coperti dalla Essenziale e isola solo i dettagli in più', () => {
+      const sec = {
+        id: 'ess_t1',
+        title: 'Cervelletto',
+        md: [
+          '### Strato Gangliare',
+          '',
+          'Il termine gangliare è puramente storico e non vi sono gangli.',
+          '',
+          '- Cellule del Purkinje: uniche cellule efferenti della corteccia cerebellare.',
+          '  - Diametro verticale 50-70 micrometri e trasversale 30-35 micrometri.',
+          '  - Albero dendritico a spalliera perpendicolare alle fibre parallele.'
+        ].join('\n'),
+        essMd: [
+          '### Strato Gangliare',
+          '',
+          '- Le cellule del Purkinje sono le uniche efferenti della corteccia cerebellare, con albero dendritico a spalliera perpendicolare alle fibre parallele.'
+        ].join('\n')
+      };
+      const cov = analyzeEssentialCoverage(sec);
+      assert(cov.coveredCount >= 2, `Deve riconoscere almeno 2 blocchi coperti dalla rielaborazione fluida (${cov.coveredCount})`);
+      assert(cov.extraCount >= 2, `Deve isolare i 2 dettagli rimasti fuori (${cov.extraCount})`);
+      assert(cov.extraMd.includes('storico') && cov.extraMd.includes('50-70'), 'extraMd deve contenere i dettagli in più');
+      assert(!cov.extraMd.includes('perpendicolare'), 'extraMd non deve ripetere ciò che è già in Essenziale');
+    });
+    test('appendToEssential inserisce una parte selezionata sotto il titolo corrispondente', () => {
+      const sec = { essMd: '### Strato Molecolare\n\n- Cellule stellate\n\n### Strato dei Granuli\n\n- Cellule dei granuli' };
+      appendToEssential(sec, '- Cellule a canestro', { headingTitle: 'Strato Molecolare' });
+      assert(sec.essMd.indexOf('Cellule a canestro') < sec.essMd.indexOf('Strato dei Granuli'), 'Deve inserirlo dentro Strato Molecolare prima del titolo successivo');
     });
 
     // Render risultati

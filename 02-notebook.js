@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.39';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.40';
 /* StudyHub Notebook — 02-notebook.js
    Notebook e sezioni: elenchi, modalità di studio (Cloze, Leggi, Orale, Pagina bianca, Domande, Mappe, Video, Audio, Modifica), importazione, scrittura a mano, etichette.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -2115,9 +2115,11 @@ function gradeBar(sec, slot, { mode, suggested, lite = null } = {}) {
     graded = true;
     $$('.gbtn', slot).forEach(b => { b.disabled = true; });
     const prevSrs = sec.srs ? JSON.parse(JSON.stringify(sec.srs)) : newSrs();
+    const isEssNow = hasEssential(sec) && getSectionReduced(sec);
     sec.srs = nextSrs(sec.srs, q, mode);
     delete sec.readOnly;
-    StudyLog.add(sec, { kind: 'review', q, mode: mode || '', ivl: sec.srs.interval, to: sec.srs.due });
+    if (isEssNow) sec.essStudied = Date.now();
+    StudyLog.add(sec, { kind: 'review', q, mode: mode || '', ivl: sec.srs.interval, to: sec.srs.due, ...(isEssNow ? { ess: true } : {}) });
     await saveSection(sec);
     Stats.addReview();
     delete drafts[sec.id];
@@ -2569,10 +2571,16 @@ function analyzeSectionExtras(sec) {
   return { lines, items, byKey, hasExtra, extraRoots, coreRoots };
 }
 
+function hasCustomEssential(sec) {
+  return !!(sec && typeof sec.essMd === 'string' && sec.essMd.trim());
+}
 function hasParaExtra(sec) {
   if (!sec || !sec.paraExtra || typeof sec.paraExtra !== 'object') return false;
   if (!Object.values(sec.paraExtra).some(Boolean)) return false;
   return analyzeSectionExtras(sec).hasExtra;
+}
+function hasEssential(sec) {
+  return hasCustomEssential(sec) || hasParaExtra(sec);
 }
 
 const REDUCED_PREFS_KEY = 'nb-reduced-secs';
@@ -2583,7 +2591,7 @@ function readReducedPrefs() {
   } catch { return {}; }
 }
 function getSectionReduced(sec) {
-  if (!hasParaExtra(sec)) return false;
+  if (!hasEssential(sec)) return false;
   return !!readReducedPrefs()[sec.id];
 }
 function setSectionReduced(secId, reduced) {
@@ -2597,10 +2605,647 @@ function setSectionReduced(secId, reduced) {
   } catch { /* niente */ }
 }
 
-// Filtra sec.md combinando eventualmente corsia (lane: 'all' | 'review' | 'study') e Versione ridotta (reduced: true)
+const essNormText = s => foldAccents(stripMarks(stripCloze(String(s || ''))))
+  .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+  .replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, '$2')
+  .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+  .replace(/\^\[[^\]]*\]/g, ' ')
+  .replace(/\*\*|__|`/g, '')
+  .replace(/^\s*(?:#{1,6}|[-*+•◦▪]|\d+[.)]|>)\s+/, '')
+  .replace(/[^a-z0-9]+/g, ' ')
+  .trim();
+const essTokens = s => [...new Set(essNormText(s).split(' ').filter(w => w.length >= 4).map(w => w.slice(0, 6)))];
+const essFp = s => essNormText(s).slice(0, 96);
+
+/* =====================================================================
+   v5.40: Versione Essenziale rielaborabile (dentro la stessa sezione)
+   Permette di selezionare paragrafi e singole voci/dettagli da tenere,
+   rielaborare il testo SOLO nella versione essenziale (anche con AI) e
+   collegare lo stato di studio tra Essenziale e Completa.
+   ===================================================================== */
+function parseEssentialUnits(md) {
+  const src = String(md || '').replace(/\r\n?/g, '\n');
+  const lines = src.split('\n');
+  const units = [];
+  let inFence = false;
+  let fenceStart = -1;
+  const headingStack = []; // [{ id, level, title }]
+  const listStack = [];    // [{ id, indent }]
+  let i = 0;
+
+  const curHeading = () => (headingStack.length ? headingStack[headingStack.length - 1] : null);
+  const wordsOf = s => String(s || '').replace(/[#*_=>`|[\]()!-]+/g, ' ').split(/\s+/).filter(Boolean).length;
+
+  while (i < lines.length) {
+    const l = lines[i];
+    if (/^\s*```/.test(l)) {
+      if (!inFence) {
+        inFence = true;
+        fenceStart = i;
+        i++;
+        continue;
+      } else {
+        const raw = lines.slice(fenceStart, i + 1).join('\n');
+        const h = curHeading();
+        units.push({
+          id: units.length, kind: 'code', depth: h ? h.level : 0, indent: 0,
+          parentId: h ? h.id : -1, headingId: h ? h.id : -1,
+          raw, preview: `Schema / Codice (${i - fenceStart + 1} righe)`,
+          words: wordsOf(raw), fp: essFp(raw), startLine: fenceStart, endLine: i
+        });
+        inFence = false;
+        fenceStart = -1;
+        listStack.length = 0;
+        i++;
+        continue;
+      }
+    }
+    if (inFence) { i++; continue; }
+    if (!l.trim()) { listStack.length = 0; i++; continue; }
+
+    // Heading H1..H4
+    const hm = l.match(/^(#{1,4})\s+(.+?)\s*#*$/);
+    if (hm) {
+      const lv = hm[1].length;
+      const title = stripMarks(stripCloze(hm[2])).replace(/\*\*|__|`/g, '').trim() || hm[2].trim();
+      while (headingStack.length && headingStack[headingStack.length - 1].level >= lv) headingStack.pop();
+      const parentH = curHeading();
+      listStack.length = 0;
+      const u = {
+        id: units.length, kind: 'heading', level: lv, depth: lv - 1, indent: 0,
+        parentId: parentH ? parentH.id : -1, headingId: parentH ? parentH.id : -1,
+        raw: l, title, preview: title, words: wordsOf(title), fp: essFp(title),
+        startLine: i, endLine: i
+      };
+      units.push(u);
+      headingStack.push({ id: u.id, level: lv, title });
+      i++;
+      continue;
+    }
+
+    // Tabella Markdown
+    if (/^\s*\|/.test(l)) {
+      const start = i;
+      while (i + 1 < lines.length && /^\s*\|/.test(lines[i + 1])) i++;
+      const raw = lines.slice(start, i + 1).join('\n');
+      const h = curHeading();
+      listStack.length = 0;
+      const firstRow = lines[start].replace(/^\s*\||\|\s*$/g, '').split('|').map(x => stripMarks(stripCloze(x)).replace(/\*\*/g, '').trim()).filter(Boolean).slice(0, 3).join(' · ');
+      units.push({
+        id: units.length, kind: 'table', depth: h ? h.level : 0, indent: 0,
+        parentId: h ? h.id : -1, headingId: h ? h.id : -1,
+        raw, preview: `Tabella: ${firstRow || `${i - start + 1} righe`}`,
+        words: wordsOf(raw), fp: essFp(raw), startLine: start, endLine: i
+      });
+      i++;
+      continue;
+    }
+
+    // Voce di elenco (anche annidata, una unità per voce così puoi escludere singoli sottopunti!)
+    const lm = l.match(/^(\s*)([-*+]|\d+[.)])\s+(.+)$/);
+    if (lm) {
+      const indent = lm[1].replace(/\t/g, '  ').length;
+      const start = i;
+      // Eventuali righe di continuazione non-elenco rientrate sotto questa voce
+      while (i + 1 < lines.length && lines[i + 1].trim() && !/^\s*([-*+]|\d+[.)])\s+/.test(lines[i + 1]) && !/^#{1,6}\s/.test(lines[i + 1]) && !/^\s*```/.test(lines[i + 1]) && !/^\s*\|/.test(lines[i + 1]) && lines[i + 1].match(/^\s*/)[0].replace(/\t/g, '  ').length > indent) {
+        i++;
+      }
+      const raw = lines.slice(start, i + 1).join('\n');
+      while (listStack.length && listStack[listStack.length - 1].indent >= indent) listStack.pop();
+      const h = curHeading();
+      const parentLi = listStack.length ? listStack[listStack.length - 1] : null;
+      const listDepth = listStack.length;
+      const cleanPrev = stripMarks(stripCloze(lm[3])).replace(/\*\*|__|`/g, '').replace(/\^\[[^\]]*\]/g, '').trim();
+      const u = {
+        id: units.length, kind: 'list', listDepth, indent, depth: (h ? h.level : 0) + listDepth,
+        parentId: parentLi ? parentLi.id : (h ? h.id : -1),
+        headingId: h ? h.id : -1,
+        raw, preview: cleanPrev, words: wordsOf(raw), fp: essFp(raw),
+        startLine: start, endLine: i
+      };
+      units.push(u);
+      listStack.push({ id: u.id, indent });
+      i++;
+      continue;
+    }
+
+    // Citazione (> ...)
+    if (/^\s*>/.test(l)) {
+      const start = i;
+      while (i + 1 < lines.length && /^\s*>/.test(lines[i + 1])) i++;
+      const raw = lines.slice(start, i + 1).join('\n');
+      const h = curHeading();
+      listStack.length = 0;
+      const cleanPrev = stripMarks(stripCloze(raw.replace(/^\s*>\s?/gm, ''))).replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim();
+      units.push({
+        id: units.length, kind: 'quote', depth: h ? h.level : 0, indent: 0,
+        parentId: h ? h.id : -1, headingId: h ? h.id : -1,
+        raw, preview: cleanPrev, words: wordsOf(raw), fp: essFp(raw),
+        startLine: start, endLine: i
+      });
+      i++;
+      continue;
+    }
+
+    // Paragrafo normale (o immagine standalone)
+    const start = i;
+    while (i + 1 < lines.length && lines[i + 1].trim() && !/^#{1,6}\s/.test(lines[i + 1]) && !/^\s*([-*+]|\d+[.)])\s+/.test(lines[i + 1]) && !/^\s*```/.test(lines[i + 1]) && !/^\s*\|/.test(lines[i + 1]) && !/^\s*>/.test(lines[i + 1])) {
+      i++;
+    }
+    const raw = lines.slice(start, i + 1).join('\n');
+    const h = curHeading();
+    listStack.length = 0;
+    const isImg = /^!\[[^\]]*\]\(img:[a-z0-9]+\)/.test(raw.trim());
+    const cleanPrev = isImg ? '🖼 Immagine / schema' : stripMarks(stripCloze(raw)).replace(/\*\*|__|`/g, '').replace(/\^\[[^\]]*\]/g, '').replace(/\s+/g, ' ').trim();
+    units.push({
+      id: units.length, kind: isImg ? 'img' : 'para', depth: h ? h.level : 0, indent: 0,
+      parentId: h ? h.id : -1, headingId: h ? h.id : -1,
+      raw, preview: cleanPrev, words: wordsOf(raw), fp: essFp(raw),
+      startLine: start, endLine: i
+    });
+    i++;
+  }
+  return units;
+}
+
+function buildEssentialFromUnits(units, keptSet) {
+  if (!units.length) return '';
+  // Calcola quali titoli hanno almeno un discendente tenuto (per non lasciare titoli vuoti)
+  const childrenOf = new Map();
+  units.forEach(u => {
+    if (u.parentId >= 0) {
+      if (!childrenOf.has(u.parentId)) childrenOf.set(u.parentId, []);
+      childrenOf.get(u.parentId).push(u.id);
+    }
+  });
+  const hasKeptContent = id => {
+    const u = units[id];
+    if (!u) return false;
+    if (u.kind !== 'heading' && keptSet.has(id)) return true;
+    return (childrenOf.get(id) || []).some(cid => hasKeptContent(cid));
+  };
+
+  const out = [];
+  let prevKind = '';
+  for (const u of units) {
+    if (u.kind === 'heading') {
+      if (!hasKeptContent(u.id)) continue;
+      if (out.length) out.push('');
+      out.push(u.raw);
+      out.push('');
+      prevKind = 'heading';
+      continue;
+    }
+    if (!keptSet.has(u.id)) continue;
+    if (u.kind === 'list') {
+      // Calcola rientro effettivo contando solo gli antenati elenco effettivamente tenuti
+      let effDepth = 0;
+      let p = u.parentId;
+      while (p >= 0 && units[p] && units[p].kind === 'list') {
+        if (keptSet.has(p)) effDepth++;
+        p = units[p].parentId;
+      }
+      const pad = '  '.repeat(effDepth);
+      const dedented = u.raw.split('\n').map((ln, idx) => {
+        const t = ln.replace(/^\s+/, '');
+        return idx === 0 ? `${pad}${t}` : `${pad}  ${t}`;
+      }).join('\n');
+      if (out.length && prevKind !== 'list' && prevKind !== 'heading' && out[out.length - 1] !== '') out.push('');
+      out.push(dedented);
+      prevKind = 'list';
+    } else {
+      if (out.length && prevKind !== 'heading' && out[out.length - 1] !== '') out.push('');
+      out.push(u.raw);
+      prevKind = u.kind;
+    }
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+const ESS_AI_SYS = `Sei un editor didattico per uno studente di medicina.
+Ricevi una bozza di "Versione Essenziale" ricavata dagli appunti completi dello studente dopo aver escluso alcuni dettagli secondari.
+Il tuo compito è rendere il testo SCORREVOLE, FLUIDO e CHIARO per lo studio orale:
+- NON aggiungere MAI concetti, dettagli, cifre o informazioni esterne che non siano presenti nel testo fornito.
+- NON eliminare concetti medici essenziali presenti nella bozza.
+- Mantieni la struttura in Markdown (titoli ##/###, elenchi puntati puliti) e conserva TUTTI gli eventuali cloze (==...==), le parole chiave ({{k|...}}), i colori ({{c|...}}) e le immagini (![...](img:...)).
+- Unisci o snellisci eventuali frasi rimaste spezzate o ridondanti dopo il taglio dei dettagli.
+Restituisci SOLO il Markdown pulito della Versione Essenziale, senza commenti introduttivi né finali.`;
+
+async function essFluidifyWithAI(title, draftMd) {
+  const r = await AI.generate({
+    system: ESS_AI_SYS,
+    text: `SEZIONE: ${title}\n\nBOZZA VERSIONE ESSENZIALE DA RENDERE FLUIDA:\n${draftMd}`,
+    maxTokens: 8000
+  });
+  return String(r.text || '').trim().replace(/^```(?:markdown|md)?\s*/i, '').replace(/\s*```$/i, '').trim();
+}
+
+// Analizza quali parti della Completa (sec.md) sono già coperte dalla Versione Essenziale e quali sono "dettagli in più"
+function analyzeEssentialCoverage(sec) {
+  const fullMd = String(sec?.md || '');
+  const essMd = hasCustomEssential(sec) ? String(sec.essMd || '') : (hasParaExtra(sec) ? extractParaExtraReducedMd(sec) : '');
+  const units = parseEssentialUnits(fullMd);
+  if (!essMd.trim() || !units.length) {
+    return { units, coveredIds: new Set(), extraIds: new Set(), coveredCount: 0, extraCount: 0, extraMd: '' };
+  }
+  const keptFps = new Set(Array.isArray(sec.essKept) ? sec.essKept : []);
+  const essTokSet = new Set(essTokens(essMd));
+  const essNormFull = ` ${essNormText(essMd)} `;
+  const eInfo = hasParaExtra(sec) ? analyzeSectionExtras(sec) : null;
+  const extraLineSet = new Set();
+  if (eInfo && eInfo.hasExtra) {
+    eInfo.items.forEach(it => {
+      if (it.effective === 'extra') {
+        for (let ln = it.line; ln < it.nextAny; ln++) extraLineSet.add(ln);
+      }
+    });
+  }
+
+  const coveredIds = new Set();
+  const extraIds = new Set();
+  for (const u of units) {
+    if (u.kind === 'heading') continue;
+    if (u.kind === 'img') {
+      const ids = imageRefs(u.raw);
+      if (ids.length && ids.every(id => essMd.includes(`(img:${id})`))) coveredIds.add(u.id);
+      else extraIds.add(u.id);
+      continue;
+    }
+    if (!hasCustomEssential(sec) && extraLineSet.has(u.startLine)) {
+      extraIds.add(u.id);
+      continue;
+    }
+    if (u.fp && u.fp.length >= 12 && (keptFps.has(u.fp) || essNormFull.includes(` ${u.fp.slice(0, 48)} `))) {
+      coveredIds.add(u.id);
+      continue;
+    }
+    const toks = essTokens(u.raw);
+    if (!toks.length) {
+      coveredIds.add(u.id);
+      continue;
+    }
+    const hits = toks.filter(t => essTokSet.has(t)).length;
+    const ratio = hits / toks.length;
+    if (ratio >= 0.56 || (toks.length <= 3 && hits >= 2)) coveredIds.add(u.id);
+    else extraIds.add(u.id);
+  }
+  const extraMd = buildEssentialFromUnits(units, extraIds);
+  return {
+    units,
+    coveredIds,
+    extraIds,
+    coveredCount: coveredIds.size,
+    extraCount: extraIds.size,
+    extraMd
+  };
+}
+
+function isEssentialStudied(sec) {
+  if (!sec || !hasEssential(sec)) return false;
+  return !!(sec.essStudied || sec.studyhub || (sec.srs?.history && sec.srs.history.length > 0));
+}
+
+// Appende un testo (dalla selezione in Leggi o da Modifica) alla Versione Essenziale sotto il titolo corrispondente o in fondo
+function appendToEssential(sec, snippetMd, { headingTitle = '' } = {}) {
+  const add = String(snippetMd || '').trim();
+  if (!add) return false;
+  const cur = String(sec.essMd || '').replace(/\s+$/, '');
+  if (!cur) {
+    sec.essMd = headingTitle ? `## ${headingTitle}\n\n${add}` : add;
+    return true;
+  }
+  if (headingTitle) {
+    const targetNorm = essNormText(headingTitle);
+    const lines = cur.split('\n');
+    let hLine = -1, hLv = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const m = lines[i].match(/^(#{1,4})\s+(.+)$/);
+      if (m && essNormText(m[2]) === targetNorm) { hLine = i; hLv = m[1].length; break; }
+    }
+    if (hLine >= 0) {
+      let insAt = lines.length;
+      for (let j = hLine + 1; j < lines.length; j++) {
+        const m = lines[j].match(/^(#{1,4})\s+/);
+        if (m && m[1].length <= hLv) { insAt = j; break; }
+      }
+      while (insAt > hLine + 1 && !lines[insAt - 1].trim()) insAt--;
+      const before = lines.slice(0, insAt).join('\n').replace(/\s+$/, '');
+      const after = lines.slice(insAt).join('\n').replace(/^\s+/, '');
+      sec.essMd = after ? `${before}\n\n${add}\n\n${after}` : `${before}\n\n${add}`;
+      return true;
+    }
+    sec.essMd = `${cur}\n\n### ${headingTitle}\n\n${add}`;
+    return true;
+  }
+  sec.essMd = `${cur}\n\n${add}`;
+  return true;
+}
+
+// Ripasso a parte dedicato SOLO ai dettagli "in più" rimasti fuori dalla Versione Essenziale
+async function planEssentialExtraAsAddon(sec, { when = 'tomorrow' } = {}) {
+  const cov = analyzeEssentialCoverage(sec);
+  if (!cov.extraMd.trim()) { toast('Nessun dettaglio in più da pianificare: la Versione Essenziale copre già tutto'); return null; }
+  const due = when === 'today' ? todayStr() : addDays(todayStr(), 1);
+  const title = `Dettagli in più · ${sec.title}`;
+  sec.addReviews = addReviewsOf(sec).slice();
+  const existing = sec.addReviews.find(a => a.fromEssExtra);
+  const parts = [...new Set(cov.units.filter(u => u.kind === 'heading' && cov.units.some(c => cov.extraIds.has(c.id) && c.headingId === u.id)).map(u => u.title))].slice(0, 6);
+  let rec;
+  if (existing) {
+    Object.assign(existing, { title, parts, md: cov.extraMd, fromEssExtra: true, updated: Date.now() });
+    if (!existing.srs || !existing.srs.due) {
+      existing.srs = { ef: 2.5, interval: when === 'today' ? 0 : 1, reps: 0, due, history: [] };
+    }
+    rec = existing;
+  } else {
+    rec = {
+      id: uid(), title, parts, md: cov.extraMd, fromEssExtra: true, created: Date.now(),
+      srs: { ef: 2.5, interval: when === 'today' ? 0 : 1, reps: 0, due, history: [] }
+    };
+    sec.addReviews.push(rec);
+  }
+  await saveSection(sec);
+  toast(existing ? 'Ripasso a parte sui dettagli in più aggiornato' : `Ripasso a parte creato per ${when === 'today' ? 'oggi' : 'domani'} (solo dettagli in più)`);
+  return rec;
+}
+
+// Wizard A+B: seleziona cosa tenere nella Versione Essenziale (paragrafi, voci, sottopunti) -> modifica o rendi fluida con AI
+function openEssentialWizard(sec, { onSaved = null } = {}) {
+  return new Promise(resolve => {
+    const units = parseEssentialUnits(sec.md);
+    if (!units.length) {
+      toast('Scrivi prima qualche appunto nella sezione');
+      resolve(false);
+      return;
+    }
+    const contentUnits = units.filter(u => u.kind !== 'heading');
+    const totalWords = contentUnits.reduce((a, u) => a + u.words, 0) || 1;
+    const eInfo = hasParaExtra(sec) ? analyzeSectionExtras(sec) : null;
+    const extraLineSet = new Set();
+    if (eInfo && eInfo.hasExtra) {
+      eInfo.items.forEach(it => {
+        if (it.effective === 'extra') {
+          for (let ln = it.line; ln < it.nextAny; ln++) extraLineSet.add(ln);
+        }
+      });
+    }
+
+    // Stato iniziale: se esiste già essMd pre-spunta i blocchi coperti; altrimenti tutto tranne eventuali ⭐ In più
+    const kept = new Set();
+    if (hasCustomEssential(sec)) {
+      const cov = analyzeEssentialCoverage(sec);
+      cov.coveredIds.forEach(id => kept.add(id));
+    } else {
+      contentUnits.forEach(u => {
+        if (!extraLineSet.has(u.startLine)) kept.add(u.id);
+      });
+    }
+    // Mappa figli per propagare spunta/despunta cliccando su un titolo o su una voce padre
+    const childrenOf = new Map();
+    units.forEach(u => {
+      if (u.parentId >= 0) {
+        if (!childrenOf.has(u.parentId)) childrenOf.set(u.parentId, []);
+        childrenOf.get(u.parentId).push(u.id);
+      }
+    });
+    const descContent = id => {
+      const out = [];
+      const walk = cur => {
+        (childrenOf.get(cur) || []).forEach(cid => {
+          if (units[cid].kind !== 'heading') out.push(cid);
+          walk(cid);
+        });
+      };
+      walk(id);
+      return out;
+    };
+
+    const hasExisting = hasCustomEssential(sec);
+    const sh = openSheet(`
+      <h2>✂️ Versione Essenziale</h2>
+      <p class="sheet-sub">Spunta ciò che vuoi <b>tenere</b> nella Versione Essenziale (togli i dettagli in più, anche singoli sottopunti o frasi). La versione completa resta sempre intatta.</p>
+      <div class="inline ess-wz-bar">
+        <button type="button" class="btn sm ghost" data-ew="all">Tutto</button>
+        <button type="button" class="btn sm ghost" data-ew="main" title="Tiene i paragrafi e le voci principali, escludendo i sottopunti più annidati">Solo punti principali</button>
+        ${eInfo && eInfo.hasExtra ? '<button type="button" class="btn sm ghost" data-ew="no-extra">Escludi ⭐ in più</button>' : ''}
+        <button type="button" class="btn sm ghost" data-ew="none">Nessuno</button>
+        <span class="muted-inline ess-wz-cnt" id="ewCnt"></span>
+      </div>
+      <ul class="ess-wz-list" id="ewList"></ul>
+      <div class="modal-actions ess-wz-acts">
+        ${hasExisting ? '<button type="button" class="btn ghost danger" data-ew="del">Elimina essenziale</button>' : ''}
+        ${hasExisting ? '<button type="button" class="btn ghost" data-ew="edit-cur">✎ Modifica attuale</button>' : ''}
+        <button type="button" class="btn ghost" data-ew="no">Annulla</button>
+        ${AI.ready() ? '<button type="button" class="btn" data-ew="ai" title="Crea la bozza dai punti spuntati e la rende scorrevole con l’AI senza aggiungere concetti esterni">✨ Crea e rendi fluida (AI)</button>' : ''}
+        <button type="button" class="btn primary" data-ew="ok">✂️ Crea e modifica</button>
+      </div>`, { label: 'Crea Versione Essenziale', onClose: v => resolve(!!v) });
+
+    const listEl = $('#ewList', sh.el);
+    const cntEl = $('#ewCnt', sh.el);
+
+    const paintCnt = () => {
+      const w = contentUnits.filter(u => kept.has(u.id)).reduce((a, u) => a + u.words, 0);
+      const pct = Math.max(0, Math.round((1 - w / totalWords) * 100));
+      cntEl.textContent = `~${w} / ${totalWords} parole (${pct ? `−${pct}%` : 'uguale'})`;
+    };
+    const draw = () => {
+      listEl.innerHTML = units.map(u => {
+        if (u.kind === 'heading') {
+          const kids = descContent(u.id);
+          const allOn = kids.length > 0 && kids.every(cid => kept.has(cid));
+          const someOn = kids.some(cid => kept.has(cid));
+          return `<li class="ew-h lv-${u.level}"><label class="check"><input type="checkbox" data-ew-h="${u.id}" ${allOn ? 'checked' : ''} ${!allOn && someOn ? 'data-indet="1"' : ''}><span><span class="ed-ol-lv">H${u.level}</span> <b>${esc(u.title)}</b></span></label></li>`;
+        }
+        const on = kept.has(u.id);
+        const pad = Math.min(4, u.kind === 'list' ? u.listDepth + 1 : 0);
+        const tag = u.kind === 'table' ? '▦ ' : u.kind === 'quote' ? '❝ ' : u.kind === 'code' ? '📐 ' : u.kind === 'list' ? '• ' : '';
+        return `<li class="ew-u pad-${pad}${on ? '' : ' is-off'}"><label class="check"><input type="checkbox" data-ew-u="${u.id}" ${on ? 'checked' : ''}><span>${tag}${esc(u.preview.slice(0, 175))}${u.preview.length > 175 ? '…' : ''}</span></label></li>`;
+      }).join('');
+      $$('[data-indet="1"]', listEl).forEach(cb => { cb.indeterminate = true; });
+      paintCnt();
+    };
+    draw();
+
+    listEl.addEventListener('change', e => {
+      const hcb = e.target.closest('[data-ew-h]');
+      if (hcb) {
+        const kids = descContent(+hcb.dataset.ewH);
+        kids.forEach(cid => { if (hcb.checked) kept.add(cid); else kept.delete(cid); });
+        draw();
+        return;
+      }
+      const ucb = e.target.closest('[data-ew-u]');
+      if (ucb) {
+        const id = +ucb.dataset.ewU;
+        if (ucb.checked) kept.add(id); else kept.delete(id);
+        // Se deselezioni una voce elenco padre, deseleziona anche i suoi sottopunti
+        if (units[id].kind === 'list' && !ucb.checked) {
+          descContent(id).forEach(cid => kept.delete(cid));
+        }
+        draw();
+      }
+    });
+
+    sh.el.addEventListener('click', async e => {
+      const b = e.target.closest('[data-ew]');
+      if (!b) return;
+      const a = b.dataset.ew;
+      if (a === 'no') { sh.close(false); return; }
+      if (a === 'all') { contentUnits.forEach(u => kept.add(u.id)); draw(); return; }
+      if (a === 'none') { kept.clear(); draw(); return; }
+      if (a === 'no-extra') {
+        kept.clear();
+        contentUnits.forEach(u => { if (!extraLineSet.has(u.startLine)) kept.add(u.id); });
+        draw();
+        return;
+      }
+      if (a === 'main') {
+        kept.clear();
+        contentUnits.forEach(u => {
+          if (extraLineSet.has(u.startLine)) return;
+          if (u.kind === 'list' && u.listDepth >= 1) return;
+          kept.add(u.id);
+        });
+        draw();
+        return;
+      }
+      if (a === 'edit-cur') {
+        setSectionReduced(sec.id, true);
+        state.editVerWant = { secId: sec.id, ver: 'ess' };
+        sh.close(true);
+        go(`#/sec/${sec.id}/edit`);
+        return;
+      }
+      if (a === 'del') {
+        const ok = await modal({ title: 'Eliminare la Versione Essenziale?', text: 'La Versione Completa, i ripassi e la cronologia restano intatti.', confirm: 'Elimina essenziale', danger: true });
+        if (!ok) return;
+        delete sec.essMd;
+        delete sec.essKept;
+        delete sec.essStudied;
+        if (!hasParaExtra(sec)) setSectionReduced(sec.id, false);
+        await saveSection(sec);
+        toast('Versione Essenziale eliminata');
+        sh.close(true);
+        if (onSaved) onSaved(); else route();
+        return;
+      }
+      if (a === 'ok' || a === 'ai') {
+        if (!kept.size) { toast('Spunta almeno un elemento da tenere nella Versione Essenziale', 'err'); return; }
+        let draft = buildEssentialFromUnits(units, kept);
+        if (!draft.trim()) { toast('Nessun contenuto selezionato', 'err'); return; }
+        const keptFps = contentUnits.filter(u => kept.has(u.id) && u.fp).map(u => u.fp);
+        if (a === 'ai') {
+          b.disabled = true;
+          const lbl = b.textContent;
+          b.textContent = '✨ Rendo fluido il testo…';
+          try {
+            const polished = await essFluidifyWithAI(sec.title, draft);
+            if (polished) draft = polished;
+          } catch (err) {
+            toast(err.message || 'AI non disponibile: uso la bozza selezionata', 'err');
+            if (b.isConnected) { b.disabled = false; b.textContent = lbl; }
+          }
+        }
+        sec.essMd = draft;
+        sec.essKept = keptFps;
+        sec.essUpdated = Date.now();
+        setSectionReduced(sec.id, true);
+        await saveSection(sec);
+        sh.close(true);
+        state.editVerWant = { secId: sec.id, ver: 'ess' };
+        toast(a === 'ai' ? '✨ Versione Essenziale creata e resa fluida: rifiniscila qui e Salva' : '✂️ Versione Essenziale creata: puoi renderla fluida qui (la Completa resta intatta)');
+        if (onSaved) onSaved('edit-ess');
+        else go(`#/sec/${sec.id}/edit`);
+      }
+    });
+  });
+}
+
+// Quando modifichi la Completa e scegli "Invia aggiunte alla Essenziale": mostra i blocchi nuovi/modificati da spuntare
+function openSendChangesToEssentialSheet(sec, oldFullMd, newFullMd) {
+  return new Promise(resolve => {
+    const oldUnits = parseEssentialUnits(oldFullMd);
+    const newUnits = parseEssentialUnits(newFullMd);
+    const oldFps = new Set(oldUnits.filter(u => u.kind !== 'heading').map(u => u.fp));
+    const headTitle = id => (id >= 0 && newUnits[id] ? newUnits[id].title : '');
+    const added = newUnits.filter(u => u.kind !== 'heading' && (!u.fp || !oldFps.has(u.fp)));
+    const pool = added.length ? added : newUnits.filter(u => u.kind !== 'heading');
+    const picked = new Set(added.map(u => u.id));
+    const sh = openSheet(`
+      <h2>✂️ Invia alla Versione Essenziale</h2>
+      <p class="sheet-sub">${added.length ? `Ho trovato <b>${added.length}</b> ${added.length === 1 ? 'parte nuova o modificata' : 'parti nuove o modificate'} nella Completa: spunta quali aggiungere alla Versione Essenziale.` : 'Spunta le parti della Completa che vuoi aggiungere alla Versione Essenziale.'}</p>
+      <ul class="ess-wz-list" id="esSendList">${pool.map(u => {
+        const ht = headTitle(u.headingId);
+        return `<li class="ew-u"><label class="check"><input type="checkbox" value="${u.id}" ${picked.has(u.id) ? 'checked' : ''}><span>${ht ? `<small class="muted-inline">${esc(ht)} › </small>` : ''}${esc(u.preview.slice(0, 175))}${u.preview.length > 175 ? '…' : ''}</span></label></li>`;
+      }).join('')}</ul>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" data-es="no">Lascia Essenziale com’è</button>
+        <button type="button" class="btn primary" data-es="ok">Invia selezionate</button>
+      </div>`, { label: 'Invia alla Versione Essenziale', onClose: v => resolve(!!v) });
+
+    $('#esSendList', sh.el).addEventListener('change', e => {
+      const cb = e.target.closest('input[type="checkbox"]');
+      if (!cb) return;
+      if (cb.checked) picked.add(+cb.value); else picked.delete(+cb.value);
+    });
+    sh.el.addEventListener('click', e => {
+      const b = e.target.closest('[data-es]');
+      if (!b) return;
+      if (b.dataset.es === 'no') { sh.close(false); return; }
+      const chosen = pool.filter(u => picked.has(u.id));
+      if (!chosen.length) { sh.close(false); return; }
+      // Raggruppa per titolo e appende
+      const byHead = new Map();
+      chosen.forEach(u => {
+        const ht = headTitle(u.headingId);
+        if (!byHead.has(ht)) byHead.set(ht, []);
+        byHead.get(ht).push(u);
+      });
+      const fps = new Set(Array.isArray(sec.essKept) ? sec.essKept : []);
+      byHead.forEach((arr, ht) => {
+        const mdChunk = arr.map(u => u.raw.replace(/^\s+/, '')).join('\n');
+        appendToEssential(sec, mdChunk, { headingTitle: ht });
+        arr.forEach(u => { if (u.fp) fps.add(u.fp); });
+      });
+      sec.essKept = [...fps];
+      sec.essUpdated = Date.now();
+      sh.close(true);
+    });
+  });
+}
+
+function extractParaExtraReducedMd(sec) {
+  const raw = String(sec?.md || '');
+  if (!sec || !hasParaExtra(sec)) return raw;
+  const eInfo = analyzeSectionExtras(sec);
+  const { lines } = eInfo;
+  if (!eInfo.items.length) return raw;
+  const keepOwn = i => eInfo.items[i].effective !== 'extra';
+  const hasKeptDesc = new Array(eInfo.items.length).fill(false);
+  for (let i = eInfo.items.length - 1; i >= 0; i--) {
+    hasKeptDesc[i] = eInfo.items[i].children.some(c => keepOwn(c) || hasKeptDesc[c]);
+  }
+  const out = [];
+  const intro = lines.slice(0, eInfo.items[0].line).join('\n').trim();
+  if (intro) out.push(intro);
+  for (let i = 0; i < eInfo.items.length; i++) {
+    const it = eInfo.items[i];
+    if (keepOwn(i)) {
+      if (!it.hasOwnBody && it.children.length > 0 && !hasKeptDesc[i]) continue;
+      const seg = lines.slice(it.line, it.nextAny).join('\n').trim();
+      if (seg) out.push(seg);
+    } else if (hasKeptDesc[i]) {
+      out.push(lines[it.line]);
+    }
+  }
+  return out.join('\n\n').trim();
+}
+
+// Filtra sec.md combinando eventualmente corsia (lane: 'all' | 'review' | 'study') e Versione Essenziale / Ridotta (reduced: true)
 function extractSectionMd(sec, { lane = 'all', reduced = false } = {}) {
   const raw = String(sec?.md || '');
   if (!sec) return raw;
+  if (reduced && hasCustomEssential(sec)) return String(sec.essMd || '');
   const useLane = lane !== 'all' && hasParaDiff(sec);
   const useRed = !!reduced && hasParaExtra(sec);
   if (!useLane && !useRed) return raw;
@@ -2628,7 +3273,6 @@ function extractSectionMd(sec, { lane = 'all', reduced = false } = {}) {
   for (let i = 0; i < pInfo.items.length; i++) {
     const it = pInfo.items[i];
     if (keepOwn(i)) {
-      // Salta contenitore puro senza testo proprio se tutti i figli sono stati filtrati fuori
       if (!it.hasOwnBody && it.children.length > 0 && !hasKeptDesc[i]) continue;
       const seg = lines.slice(it.line, it.nextAny).join('\n').trim();
       if (seg) out.push(seg);
@@ -2640,16 +3284,27 @@ function extractSectionMd(sec, { lane = 'all', reduced = false } = {}) {
 }
 
 function extraFilterBarHtml(sec, reduced, { showEdit = true } = {}) {
+  const hasCust = hasCustomEssential(sec);
   const info = analyzeSectionExtras(sec);
-  if (!info.hasExtra) return '';
-  const n = info.extraRoots.length;
+  if (!hasCust && !info.hasExtra) return '';
+  let redLabel = '';
+  if (hasCust) {
+    const fullW = secWordCount(sec.md) || 1;
+    const essW = secWordCount(sec.essMd);
+    const pct = Math.max(0, Math.round((1 - essW / fullW) * 100));
+    redLabel = pct >= 5 ? `✂️ Essenziale (−${pct}%)` : '✂️ Essenziale';
+  } else {
+    redLabel = `✂️ Essenziale (−${info.extraRoots.length} in più)`;
+  }
   return `
     <div class="ex-strip" role="group" aria-label="Versione della sezione">
-      <div class="ex-seg" role="tablist" aria-label="Scegli versione completa o ridotta">
-        <button type="button" role="tab" class="sf-chip${!reduced ? ' on' : ''}" data-exview="full" aria-selected="${!reduced}" title="Mostra tutta la sezione, inclusi i paragrafi “In più”">📄 Completa</button>
-        <button type="button" role="tab" class="sf-chip ex-chip-red${reduced ? ' on' : ''}" data-exview="reduced" aria-selected="${reduced}" title="Versione essenziale per passare l’esame: nasconde i paragrafi segnati “In più”">✂️ Versione ridotta (−${n} in più)</button>
+      <div class="ex-seg" role="tablist" aria-label="Scegli versione completa o essenziale">
+        <button type="button" role="tab" class="sf-chip${!reduced ? ' on' : ''}" data-exview="full" aria-selected="${!reduced}" title="Mostra tutta la sezione completa con tutti i dettagli">📄 Completa</button>
+        <button type="button" role="tab" class="sf-chip ex-chip-red${reduced ? ' on' : ''}" data-exview="reduced" aria-selected="${reduced}" title="${hasCust ? 'Versione essenziale rielaborata da te (ripassi collegati alla completa)' : 'Nasconde i paragrafi segnati “In più”'}">${redLabel}</button>
       </div>
-      ${showEdit ? '<button type="button" class="btn sm ghost" data-ex-pick title="Scegli quali paragrafi sono approfondimenti “In più”">⭐ Scegli in più</button>' : ''}
+      ${showEdit ? (hasCust
+        ? '<button type="button" class="btn sm ghost" data-ess-edit title="Modifica solo la Versione Essenziale (la Completa resta intatta)">✎ Modifica essenziale</button><button type="button" class="btn sm ghost" data-ess-wiz title="Riseleziona quali parti della Completa tenere nella Essenziale">✂️ Ricrea</button>'
+        : '<button type="button" class="btn sm ghost" data-ess-wiz title="Trasforma in Versione Essenziale modificabile e fluida (anche selezionando singoli sottopunti)">✂️ Rielabora essenziale</button><button type="button" class="btn sm ghost" data-ex-pick title="Scegli quali paragrafi sono approfondimenti “In più”">⭐ Paragrafi in più</button>') : ''}
     </div>`;
 }
 
@@ -2715,27 +3370,29 @@ function openParaExtraSheet(sec) {
    ===================================================================== */
 const ReadHist = {
   MAX: 20,
-  map: new Map(), // secId -> { undo: string[], redo: string[] }
-  slot(id) {
-    let s = this.map.get(id);
-    if (!s) { s = { undo: [], redo: [] }; this.map.set(id, s); }
+  map: new Map(), // key -> { undo: string[], redo: string[] }
+  keyOf(secId, field = 'md') { return field === 'essMd' ? `${secId}:ess` : secId; },
+  slot(key) {
+    let s = this.map.get(key);
+    if (!s) { s = { undo: [], redo: [] }; this.map.set(key, s); }
     return s;
   },
-  push(secId, prevMd) {
+  push(secId, prevMd, field = 'md') {
     if (!secId || typeof prevMd !== 'string') return;
-    const s = this.slot(secId);
+    const k = this.keyOf(secId, field);
+    const s = this.slot(k);
     if (s.undo.length && s.undo[s.undo.length - 1] === prevMd) return;
     s.undo.push(prevMd);
     if (s.undo.length > this.MAX) s.undo.shift();
     s.redo = [];
-    this.paint(secId);
+    this.paint(secId, field);
   },
-  counts(secId) {
-    const s = this.map.get(secId);
+  counts(secId, field = 'md') {
+    const s = this.map.get(this.keyOf(secId, field));
     return { u: s ? s.undo.length : 0, r: s ? s.redo.length : 0 };
   },
-  paint(secId) {
-    const { u, r } = this.counts(secId);
+  paint(secId, field = 'md') {
+    const { u, r } = this.counts(secId, field);
     $$('[data-act="read-undo"]').forEach(b => {
       b.disabled = !u;
       b.title = u ? `Annulla l’ultima modifica in Leggi (${u} disponibili · Ctrl+Z)` : 'Nessuna modifica da annullare';
@@ -2747,25 +3404,25 @@ const ReadHist = {
       b.title = r ? `Ripeti modifica annullata (${r} disponibili · Ctrl+Shift+Z)` : '';
     });
   },
-  async undo(sec) {
-    const s = this.map.get(sec.id);
+  async undo(sec, field = 'md') {
+    const s = this.map.get(this.keyOf(sec.id, field));
     if (!s || !s.undo.length) { toast('Niente da annullare'); return; }
     const prev = s.undo.pop();
-    s.redo.push(sec.md);
+    s.redo.push(String(sec[field] || ''));
     if (s.redo.length > this.MAX) s.redo.shift();
-    sec.md = prev;
+    sec[field] = prev;
     await saveSection(sec);
     const y = pageScrollY();
     route();
     pageScrollTo(y);
     toast(`Modifica annullata${s.undo.length ? ` (${s.undo.length} rimaste)` : ''}`);
   },
-  async redo(sec) {
-    const s = this.map.get(sec.id);
+  async redo(sec, field = 'md') {
+    const s = this.map.get(this.keyOf(sec.id, field));
     if (!s || !s.redo.length) return;
     const next = s.redo.pop();
-    s.undo.push(sec.md);
-    sec.md = next;
+    s.undo.push(String(sec[field] || ''));
+    sec[field] = next;
     await saveSection(sec);
     const y = pageScrollY();
     route();
@@ -2777,11 +3434,18 @@ const ReadHist = {
 function modeRead(sec, body) {
   const paraInfo = analyzeSectionParas(sec);
   const extraInfo = analyzeSectionExtras(sec);
+  const hasCustEss = hasCustomEssential(sec);
+  const hasEss = hasEssential(sec);
   const canDiff = paraInfo.items.length >= 2;
   const canExtra = extraInfo.items.length >= 1;
   const hasDiff = paraInfo.hasDiff;
   const hasExtra = extraInfo.hasExtra;
   let reducedOn = getSectionReduced(sec);
+  const showingEssMd = reducedOn && hasCustEss;
+  const readField = showingEssMd ? 'essMd' : 'md';
+  const readMd = showingEssMd ? String(sec.essMd || '') : String(sec.md || '');
+  const essCov = hasCustEss && !showingEssMd ? analyzeEssentialCoverage(sec) : null;
+  const essStudiedNow = hasCustEss && isEssentialStudied(sec);
   const studyCount = paraInfo.studyRoots.length;
   const reviewCount = paraInfo.reviewRoots.length;
   const reviewMd = hasDiff ? extractParaLaneMd(sec, 'review') : '';
@@ -2859,9 +3523,21 @@ function modeRead(sec, body) {
       </div>
       ${typeof Train !== 'undefined' ? Train.barHtml(sec) : ''}
       <div id="exStripSlot">${extraFilterBarHtml(sec, reducedOn)}</div>
+      ${essCov && essCov.extraCount > 0 ? `
+        <div class="ess-link-box${essStudiedNow ? ' is-studied' : ''}" id="essLinkBox" role="status">
+          <div class="ess-link-txt">
+            <strong>${essStudiedNow ? `✓ Parti della Versione Essenziale già studiate (${essCov.coveredCount}) · restano ${essCov.extraCount} ${essCov.extraCount === 1 ? 'dettaglio in più' : 'dettagli in più'}` : `✂️ Versione Essenziale pronta · ${essCov.extraCount} ${essCov.extraCount === 1 ? 'dettaglio extra' : 'dettagli extra'} nella Completa`}</strong>
+            <span>${essStudiedNow ? 'Le parti che hai già studiato nella Essenziale sono segnate in verde; puoi fare Prima passata o un ripasso a parte solo sui dettagli in più.' : 'Quando studi la Versione Essenziale, i ripassi si collegano automaticamente: qui vedrai subito ciò che è già coperto e cosa resta da integrare.'}</span>
+          </div>
+          <div class="ess-link-acts">
+            <button type="button" class="btn sm ${essStudiedNow ? 'primary' : ''}" data-ess-act="fp-extra" title="Studia solo i dettagli in più rimasti fuori dalla Versione Essenziale">▶ Prima passata solo in più</button>
+            <button type="button" class="btn sm" data-ess-act="addon-extra" title="Crea un ripasso a parte (domani) solo per i dettagli in più">✨ Ripasso solo in più</button>
+            <button type="button" class="btn sm ghost" data-ess-act="toggle-marks" aria-pressed="${essStudiedNow}" title="Mostra o nascondi i segni verdi (già in Essenziale) e ambra (in più) nel testo">${essStudiedNow ? '👁 Segni attivi' : '👁 Evidenzia'}</button>
+          </div>
+        </div>` : ''}
       <div class="fp-radar" id="fpRadar" hidden></div>
       <div class="pk-bar" id="pkBar" hidden></div>
-      <div class="fold-tools"><button class="btn sm ghost read-hist-btn" type="button" data-act="read-undo" disabled aria-label="Annulla ultima modifica in Leggi">↶</button><button class="btn sm ghost read-hist-btn" type="button" data-act="read-redo" hidden aria-label="Ripeti modifica annullata">↷</button><button class="btn sm ghost ink-btn" data-act="listen" hidden>Ascolta</button><button class="btn sm ghost" data-act="listen-on" hidden title="Legge questa sezione e poi le successive del notebook">Ascolta da qui in poi</button><button class="btn sm ghost ink-btn" data-act="ink" hidden>Scrivi a mano</button><button class="btn sm ghost" type="button" data-act="ol-dock" title="Apri il popup Scaletta rapida mentre leggi: puoi trascinarci testo o inviarlo dalla selezione">📋 Scaletta${outlineOf(sec)?.points?.length ? ` (${outlineOf(sec).points.length})` : ''}</button><button class="btn sm ghost" type="button" data-act="paste-img" title="Incolla un’immagine copiata (es. dal lazo S Pen o da uno screenshot); puoi anche trascinarla qui sopra">📋 Incolla img</button>${canExtra ? `<button class="btn sm ghost${hasExtra ? ' on' : ''}" type="button" data-act="para-extra" aria-pressed="${hasExtra}" title="Segna paragrafi “In più” (approfondimenti non necessari per passare) da nascondere nella Versione ridotta">⭐ ${hasExtra ? `${extraInfo.extraRoots.length} in più` : 'In più'}</button>` : ''}${canDiff ? `<button class="btn sm ghost${hasDiff ? ' on' : ''}" type="button" data-act="para-diff" aria-pressed="${hasDiff}" title="Segna singoli paragrafi come Da studiare e tieni gli altri Da ripassare">🏷️ ${hasDiff ? 'Stati attivi' : 'Differenzia'}</button>` : ''}<button class="btn sm ghost" data-act="imgs" hidden></button><button class="btn sm ghost" data-act="fold-all" hidden></button></div><article class="notes">${renderMd(sec.md)}</article><div id="exFootNote" class="ex-foot-note" hidden></div>` : `
+      <div class="fold-tools"><button class="btn sm ghost read-hist-btn" type="button" data-act="read-undo" disabled aria-label="Annulla ultima modifica in Leggi">↶</button><button class="btn sm ghost read-hist-btn" type="button" data-act="read-redo" hidden aria-label="Ripeti modifica annullata">↷</button><button class="btn sm ghost ink-btn" data-act="listen" hidden>Ascolta</button><button class="btn sm ghost" data-act="listen-on" hidden title="Legge questa sezione e poi le successive del notebook">Ascolta da qui in poi</button><button class="btn sm ghost ink-btn" data-act="ink" hidden>Scrivi a mano</button><button class="btn sm ghost" type="button" data-act="ol-dock" title="Apri il popup Scaletta rapida mentre leggi: puoi trascinarci testo o inviarlo dalla selezione">📋 Scaletta${outlineOf(sec)?.points?.length ? ` (${outlineOf(sec).points.length})` : ''}</button><button class="btn sm ghost" type="button" data-act="paste-img" title="Incolla un’immagine copiata (es. dal lazo S Pen o da uno screenshot); puoi anche trascinarla qui sopra">📋 Incolla img</button><button class="btn sm ghost${hasCustEss ? ' on' : ''}" type="button" data-act="ess-wiz" aria-pressed="${hasCustEss}" title="Crea o modifica la Versione Essenziale di questa sezione (seleziona cosa tenere e rielabora solo la Essenziale)">✂️ ${hasCustEss ? 'Essenziale ✓' : 'Essenziale'}</button>${!showingEssMd && canExtra ? `<button class="btn sm ghost${hasExtra ? ' on' : ''}" type="button" data-act="para-extra" aria-pressed="${hasExtra}" title="Segna interi paragrafi “In più”">⭐ ${hasExtra ? `${extraInfo.extraRoots.length} in più` : 'In più'}</button>` : ''}${!showingEssMd && canDiff ? `<button class="btn sm ghost${hasDiff ? ' on' : ''}" type="button" data-act="para-diff" aria-pressed="${hasDiff}" title="Segna singoli paragrafi come Da studiare e tieni gli altri Da ripassare">🏷️ ${hasDiff ? 'Stati attivi' : 'Differenzia'}</button>` : ''}<button class="btn sm ghost" data-act="imgs" hidden></button><button class="btn sm ghost" data-act="fold-all" hidden></button></div><article class="notes${showingEssMd ? ' is-ess-view' : ''}">${renderMd(readMd)}</article><div id="exFootNote" class="ex-foot-note" hidden></div>` : `
       <div class="empty"><p>Sezione vuota. Puoi anche trascinare o incollare un’immagine qui.</p><div class="inline"><a class="btn primary" href="#/sec/${sec.id}/edit">Scrivi in Modifica</a><button class="btn" type="button" data-act="paste-img">📋 Incolla immagine</button></div></div>`}
     ${sec.md.trim() ? '<p class="hint sel-hint">Seleziona del testo per evidenziarlo, sottolinearlo, farne un cloze o una flashcard. Sul PC puoi anche usare il tasto destro.</p>' : ''}
     ${sec.studyhub ? `
@@ -3004,20 +3680,21 @@ function modeRead(sec, body) {
     if (typeof attachInlineAtlasAnn === 'function') attachInlineAtlasAnn(notesEl, sec);
     markGlossary(notesEl);
     bindGlossaryClicks(notesEl);
-    setupReadingTools(notesEl, sec);
-    ReadHist.paint(sec.id);
+    setupReadingTools(notesEl, sec, { field: readField });
+    ReadHist.paint(sec.id, readField);
+    on('[data-act="ess-wiz"]', 'click', () => openEssentialWizard(sec), body);
     on('[data-act="ol-dock"]', 'click', () => { if (typeof OutlineDock !== 'undefined') OutlineDock.toggle(sec); }, body);
-    on('[data-act="read-undo"]', 'click', () => ReadHist.undo(sec), body);
-    on('[data-act="read-redo"]', 'click', () => ReadHist.redo(sec), body);
+    on('[data-act="read-undo"]', 'click', () => ReadHist.undo(sec, readField), body);
+    on('[data-act="read-redo"]', 'click', () => ReadHist.redo(sec, readField), body);
     const onReadHistKey = e => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       if (isTyping() || document.activeElement?.isContentEditable || $('#modalRoot').children.length) return;
       if (notesEl.classList.contains('inking')) return;
       const k = e.key.toLowerCase();
       if (k === 'z' && !e.shiftKey) {
-        if (ReadHist.counts(sec.id).u) { e.preventDefault(); ReadHist.undo(sec); }
+        if (ReadHist.counts(sec.id, readField).u) { e.preventDefault(); ReadHist.undo(sec, readField); }
       } else if ((k === 'z' && e.shiftKey) || k === 'y') {
-        if (ReadHist.counts(sec.id).r) { e.preventDefault(); ReadHist.redo(sec); }
+        if (ReadHist.counts(sec.id, readField).r) { e.preventDefault(); ReadHist.redo(sec, readField); }
       }
     };
     document.addEventListener('keydown', onReadHistKey);
@@ -3107,9 +3784,81 @@ function modeRead(sec, body) {
     let extraEditOn = sessionStorage.getItem(`nb-pextra-ed:${sec.id}`) === '1';
     const exStripSlot = $('#exStripSlot', body);
     const exFootNote = $('#exFootNote', body);
+    // v5.40: Evidenziazione visiva su Completa delle parti già coperte dalla Versione Essenziale vs dettagli in più
+    let essMarksOn = !!(essCov && essStudiedNow);
+    const paintEssCoverageMarks = () => {
+      if (!essCov || showingEssMd) return;
+      const coveredFps = new Set();
+      const extraFps = new Set();
+      const essTokSet = new Set(essTokens(sec.essMd || ''));
+      essCov.units.forEach(u => {
+        if (u.kind === 'heading' || !u.fp) return;
+        if (essCov.coveredIds.has(u.id)) coveredFps.add(u.fp);
+        else if (essCov.extraIds.has(u.id)) extraFps.add(u.fp);
+      });
+      $$('p, li, table, blockquote', notesEl).forEach(el => {
+        if (el.closest('.html-embed')) return;
+        el.classList.remove('ess-m-cov', 'ess-m-ext');
+        el.removeAttribute('data-ess-tip');
+        if (!essMarksOn) return;
+        // Per <li> valuta il testo proprio (senza figli annidati) così i sottopunti possono avere stato diverso dal padre!
+        let txt = '';
+        if (el.tagName === 'LI') {
+          el.childNodes.forEach(n => {
+            if (n.nodeType === 3) txt += n.nodeValue;
+            else if (n.nodeType === 1 && n.tagName !== 'UL' && n.tagName !== 'OL' && !n.matches('.pnote, button')) txt += ' ' + n.textContent;
+          });
+        } else if (el.closest('li')) {
+          return;
+        } else {
+          txt = el.textContent || '';
+        }
+        const fp = essFp(txt);
+        if (!fp || fp.length < 4) return;
+        let isCov = coveredFps.has(fp);
+        let isExt = extraFps.has(fp);
+        if (!isCov && !isExt) {
+          const toks = essTokens(txt);
+          if (toks.length) {
+            const hits = toks.filter(t => essTokSet.has(t)).length;
+            if (hits / toks.length >= 0.56 || (toks.length <= 3 && hits >= 2)) isCov = true;
+            else isExt = true;
+          }
+        }
+        if (isCov) {
+          el.classList.add('ess-m-cov');
+          el.setAttribute('data-ess-tip', 'Già studiata nella Versione Essenziale');
+        } else if (isExt) {
+          el.classList.add('ess-m-ext');
+          el.setAttribute('data-ess-tip', 'Dettaglio in più (non presente nella Versione Essenziale)');
+        }
+      });
+      const tb = $('[data-ess-act="toggle-marks"]', body);
+      if (tb) {
+        tb.setAttribute('aria-pressed', String(essMarksOn));
+        tb.textContent = essMarksOn ? '👁 Segni attivi' : '👁 Evidenzia';
+      }
+    };
+    paintEssCoverageMarks();
+    $('#essLinkBox', body)?.addEventListener('click', async e => {
+      const b = e.target.closest('[data-ess-act]');
+      if (!b) return;
+      const a = b.dataset.essAct;
+      if (a === 'toggle-marks') { essMarksOn = !essMarksOn; paintEssCoverageMarks(); return; }
+      if (a === 'fp-extra') {
+        const cov = analyzeEssentialCoverage(sec);
+        if (!cov.extraMd.trim()) { toast('Nessun dettaglio in più rimasto'); return; }
+        openFirstPass(sec, { onlyMd: cov.extraMd, scopeLabel: 'Solo dettagli in più', extraOnly: true, onDone: refresh => { if (refresh) route(); } });
+        return;
+      }
+      if (a === 'addon-extra') {
+        if (await planEssentialExtraAsAddon(sec, { when: 'tomorrow' })) route();
+      }
+    });
+
     const paintExtraUi = () => {
       const infoNow = analyzeSectionExtras(sec);
-      if (!infoNow.hasExtra) { reducedOn = false; setSectionReduced(sec.id, false); }
+      if (!infoNow.hasExtra && !hasCustomEssential(sec)) { reducedOn = false; setSectionReduced(sec.id, false); }
       const exBtn = $('[data-act="para-extra"]', body);
       if (exBtn) {
         const active = extraEditOn || infoNow.hasExtra;
@@ -3155,7 +3904,10 @@ function modeRead(sec, body) {
           : isExtra ? 'Tocca per renderlo essenziale (non più nascosto nella versione ridotta)' : 'Tocca per segnarlo come approfondimento “In più”';
       });
       if (exFootNote) {
-        if (reducedOn && infoNow.hasExtra) {
+        if (showingEssMd) {
+          exFootNote.hidden = false;
+          exFootNote.innerHTML = `<span>✂️ <strong>Versione Essenziale attiva</strong>: Cloze, evidenziazioni e modifiche fatte qui si salvano solo sulla Essenziale (la Completa resta intatta).</span><span class="inline"><button type="button" class="btn sm ghost" data-ess-edit>✎ Modifica essenziale</button><button type="button" class="btn sm ghost" data-exview="full">Passa a Completa</button></span>`;
+        } else if (reducedOn && infoNow.hasExtra) {
           const n = infoNow.extraRoots.length;
           exFootNote.hidden = false;
           exFootNote.innerHTML = `<span>✂️ <strong>Versione ridotta attiva</strong>: ${n === 1 ? '1 paragrafo “In più” nascosto' : `${n} paragrafi “In più” nascosti`}.</span><button type="button" class="btn sm ghost" data-exview="full">Mostra versione completa</button>`;
@@ -3186,13 +3938,28 @@ function modeRead(sec, body) {
     const onExBarClick = e => {
       const vb = e.target.closest('[data-exview]');
       if (vb) {
-        reducedOn = vb.dataset.exview === 'reduced';
-        setSectionReduced(sec.id, reducedOn);
+        const nextRed = vb.dataset.exview === 'reduced';
+        setSectionReduced(sec.id, nextRed);
+        if (hasCustomEssential(sec)) {
+          route();
+          return;
+        }
+        reducedOn = nextRed;
         if (reducedOn && extraEditOn) {
           extraEditOn = false;
           try { sessionStorage.removeItem(`nb-pextra-ed:${sec.id}`); } catch { /* niente */ }
         }
         paintExtraUi();
+        return;
+      }
+      if (e.target.closest('[data-ess-edit]')) {
+        setSectionReduced(sec.id, true);
+        state.editVerWant = { secId: sec.id, ver: 'ess' };
+        go(`#/sec/${sec.id}/edit`);
+        return;
+      }
+      if (e.target.closest('[data-ess-wiz]')) {
+        openEssentialWizard(sec);
         return;
       }
       if (e.target.closest('[data-ex-pick]')) {
@@ -3357,17 +4124,20 @@ function modeRead(sec, body) {
 /* Cloze */
 function modeCloze(sec, body) {
   const diffOn = hasParaDiff(sec);
-  const extraOn = hasParaExtra(sec);
+  const extraOn = hasEssential(sec);
   const lane = diffOn ? getSectionLane(sec) : 'all';
   const reduced = extraOn ? getSectionReduced(sec) : false;
   const filtered = (diffOn && lane !== 'all') || reduced;
   const activeMd = filtered ? extractSectionMd(sec, { lane, reduced }) : sec.md;
+  const clozeField = reduced && hasCustomEssential(sec) ? 'essMd' : 'md';
   const n = countCloze(activeMd) + (!filtered ? ioMaskCount(sec) : [...sectionMasks(sec).entries()].filter(([id]) => imageRefs(activeMd).includes(id)).reduce((a, [, l]) => a + l.length, 0));
   const hasTbl = /\n\s*\|[^\n]+\|\s*\n\s*\|[\s:|-]+\|/.test('\n' + (activeMd || ''));
   const bindClozeFilters = () => {
     if (diffOn) $$('[data-lane]', body).forEach(b => b.addEventListener('click', () => { setSectionLane(sec.id, b.dataset.lane); modeCloze(sec, body); }));
     if (extraOn) {
       $$('[data-exview]', body).forEach(b => b.addEventListener('click', () => { setSectionReduced(sec.id, b.dataset.exview === 'reduced'); modeCloze(sec, body); }));
+      $('[data-ess-edit]', body)?.addEventListener('click', () => { setSectionReduced(sec.id, true); state.editVerWant = { secId: sec.id, ver: 'ess' }; go(`#/sec/${sec.id}/edit`); });
+      $('[data-ess-wiz]', body)?.addEventListener('click', () => openEssentialWizard(sec));
       $('[data-ex-pick]', body)?.addEventListener('click', async () => { if (await openParaExtraSheet(sec)) modeCloze(sec, body); });
     }
   };
@@ -3402,7 +4172,7 @@ function modeCloze(sec, body) {
   bindFoldAll($('[data-act="fold-all"]', body), folds);
   bindImagesToggle($('[data-act="imgs"]', body), prepareImages($('.notes', body), sec, { cloze: true }).count);
   setupClozeMarks($('.notes', body), sec);
-  setupReadingTools($('.notes', body), sec);
+  setupReadingTools($('.notes', body), sec, { field: clozeField });
   if (!filtered) setupNotesInk($('.notes', body), sec, $('[data-act="ink"]', body));
   const weak = czWeakOf(sec);
   if (weak.length) {
@@ -3684,7 +4454,7 @@ function appendSpoken(ta, t) {
 /* Pagina bianca e Orale */
 function modeBlank(sec, body, { oral = false } = {}) {
   const diffOn = hasParaDiff(sec);
-  const extraOn = hasParaExtra(sec);
+  const extraOn = hasEssential(sec);
   const lane = diffOn ? getSectionLane(sec) : 'all';
   const reduced = extraOn ? getSectionReduced(sec) : false;
   const activeMd = (diffOn && lane !== 'all') || reduced ? extractSectionMd(sec, { lane, reduced }) : sec.md;
@@ -3723,6 +4493,8 @@ function modeBlank(sec, body, { oral = false } = {}) {
   if (diffOn) $$('[data-lane]', body).forEach(b => b.addEventListener('click', () => { setSectionLane(sec.id, b.dataset.lane); modeBlank(sec, body, { oral }); }));
   if (extraOn) {
     $$('[data-exview]', body).forEach(b => b.addEventListener('click', () => { setSectionReduced(sec.id, b.dataset.exview === 'reduced'); modeBlank(sec, body, { oral }); }));
+    $('[data-ess-edit]', body)?.addEventListener('click', () => { setSectionReduced(sec.id, true); state.editVerWant = { secId: sec.id, ver: 'ess' }; go(`#/sec/${sec.id}/edit`); });
+    $('[data-ess-wiz]', body)?.addEventListener('click', () => openEssentialWizard(sec));
     $('[data-ex-pick]', body)?.addEventListener('click', async () => { if (await openParaExtraSheet(sec)) modeBlank(sec, body, { oral }); });
   }
   const ta = $('#recall', body);
@@ -4911,6 +5683,13 @@ async function transferSectionExtras(target, secondaries, { deleteSecondaries = 
   }
   if (tAddons.length) target.addReviews = tAddons;
 
+  // 15b. Versione Essenziale (conserva o concatena se una delle sezioni unite la aveva)
+  const essParts = [target, ...secondaries].map(s => String(s.essMd || '').trim()).filter(Boolean);
+  if (essParts.length) {
+    target.essMd = essParts.join('\n\n');
+    target.essUpdated = Date.now();
+  }
+
   // 16. Cronologia dello studio (unita e ordinata cronologicamente)
   const mergedLog = [...StudyLog.eventsOf(target)];
   const logKeys = new Set(mergedLog.map(e => `${e.date}|${e.at || 0}|${e.kind}|${e.q || ''}|${e.to || ''}`));
@@ -5521,7 +6300,18 @@ function mergeSectionsFlow({ nb, folder = null, primarySec = null, preselect = [
 }
 
 function modeEdit(sec, body, opts = {}) {
-  const edMd0 = sec.md; // com’era quando hai aperto Modifica
+  const edMd0 = String(sec.md || ''); // Completa com’era quando hai aperto Modifica
+  const edEss0 = String(sec.essMd || '');
+  const hasCustEss0 = hasCustomEssential(sec);
+  let wantVer = '';
+  if (state.editVerWant && state.editVerWant.secId === sec.id) {
+    wantVer = state.editVerWant.ver;
+    state.editVerWant = null;
+  }
+  let editVer = (wantVer === 'ess' && hasCustEss0) || (!wantVer && hasCustEss0 && getSectionReduced(sec)) ? 'ess' : 'full';
+  let draftFull = edMd0;
+  let draftEss = edEss0;
+  const curDraft0 = () => (editVer === 'ess' ? edEss0 : edMd0);
   const otherNbs = state.notebooks.filter(n => n.id !== sec.notebookId);
   const savedView = (() => {
     try {
@@ -5536,6 +6326,21 @@ function modeEdit(sec, body, opts = {}) {
   const curTags = tagsOf(sec);
 
   body.innerHTML = `
+    <div class="ed-ver-bar${editVer === 'ess' ? ' is-ess' : ''}" id="edVerBar">
+      ${hasCustEss0 ? `
+        <div class="ex-seg" role="tablist" aria-label="Versione da modificare">
+          <button type="button" role="tab" class="sf-chip${editVer === 'full' ? ' on' : ''}" data-edver="full" aria-selected="${editVer === 'full'}">📄 Completa</button>
+          <button type="button" role="tab" class="sf-chip ex-chip-red${editVer === 'ess' ? ' on' : ''}" data-edver="ess" aria-selected="${editVer === 'ess'}">✂️ Essenziale</button>
+        </div>
+        <span class="ed-ver-hint" id="edVerHint">${editVer === 'ess' ? 'Stai modificando <b>SOLO la Versione Essenziale</b> (la Completa resta intatta).' : 'Stai modificando la <b>Versione Completa</b> (esiste anche una Essenziale).'}</span>
+        <span class="ed-ver-acts">
+          ${AI.ready() ? `<button type="button" class="btn sm ghost" data-edv-act="ai-fluid" ${editVer === 'ess' ? '' : 'hidden'} title="Rende scorrevole e fluida la Versione Essenziale senza aggiungere concetti esterni">✨ Rendi fluida (AI)</button>` : ''}
+          <button type="button" class="btn sm ghost" data-edv-act="send-sel" ${editVer === 'full' ? '' : 'hidden'} title="Invia il testo selezionato qui nella Versione Essenziale">✂️ Invia selezione a Essenziale</button>
+          <button type="button" class="btn sm ghost" data-edv-act="wiz" title="Riseleziona quali parti tenere nella Essenziale">✂️ Ricrea</button>
+        </span>` : `
+        <span class="ed-ver-hint">Stai modificando la <b>Versione Completa</b>.</span>
+        <button type="button" class="btn sm ghost" data-edv-act="wiz" title="Crea una Versione Essenziale rielaborabile dentro questa stessa sezione">✂️ Crea Versione Essenziale</button>`}
+    </div>
     <div class="ed-top">
       <label class="field ed-title-f">
         <span>Titolo del micro-argomento</span>
@@ -5681,7 +6486,7 @@ function modeEdit(sec, body, opts = {}) {
           <small class="muted-inline">Tab rientra · Invio continua l’elenco</small>
         </div>
         <label class="sr-only" for="edMd">Testo della sezione in Markdown</label>
-        <textarea id="edMd" class="input md-edit" spellcheck="false">${esc(sec.md)}</textarea>
+        <textarea id="edMd" class="input md-edit" spellcheck="false">${esc(editVer === 'ess' ? draftEss : draftFull)}</textarea>
       </div>
     </div>
 
@@ -5734,7 +6539,10 @@ function modeEdit(sec, body, opts = {}) {
   };
   const syncDirty = () => {
     if (!saveBtn) return;
-    const dirtyNow = ta.value !== edMd0
+    const curFull = editVer === 'full' ? ta.value : draftFull;
+    const curEss = editVer === 'ess' ? ta.value : draftEss;
+    const dirtyNow = curFull !== edMd0
+      || curEss !== edEss0
       || $('#edTitle', body).value.trim() !== sec.title
       || $('#edQs', body).value !== serializeQs(sec.questions);
     saveBtn.textContent = dirtyNow ? 'Salva •' : 'Salva';
@@ -6411,27 +7219,161 @@ function modeEdit(sec, body, opts = {}) {
     btn.textContent = `Aggiungi domande con ${AI.name()}`;
   }, body);
 
+  // v5.40: Switch Completa ↔ Essenziale e azioni barra versione dentro Modifica
+  const edVerBar = $('#edVerBar', body);
+  if (edVerBar) {
+    const syncVerUi = () => {
+      edVerBar.classList.toggle('is-ess', editVer === 'ess');
+      $$('[data-edver]', edVerBar).forEach(b => {
+        const on = b.dataset.edver === editVer;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-selected', String(on));
+      });
+      const hint = $('#edVerHint', edVerBar);
+      if (hint) {
+        hint.innerHTML = editVer === 'ess'
+          ? 'Stai modificando <b>SOLO la Versione Essenziale</b> (la Completa resta intatta).'
+          : 'Stai modificando la <b>Versione Completa</b> (esiste anche una Essenziale).';
+      }
+      const bAi = $('[data-edv-act="ai-fluid"]', edVerBar);
+      const bSend = $('[data-edv-act="send-sel"]', edVerBar);
+      if (bAi) bAi.hidden = editVer !== 'ess';
+      if (bSend) bSend.hidden = editVer !== 'full';
+    };
+    edVerBar.addEventListener('click', async e => {
+      const vb = e.target.closest('[data-edver]');
+      if (vb) {
+        const nextV = vb.dataset.edver;
+        if (nextV === editVer) return;
+        wy.flush();
+        if (editVer === 'full') draftFull = ta.value; else draftEss = ta.value;
+        editVer = nextV;
+        ta.value = editVer === 'ess' ? draftEss : draftFull;
+        hist = [ta.value];
+        hi = 0;
+        syncUndoBtns();
+        wy.render();
+        renderOutline();
+        syncVerUi();
+        syncDirty();
+        return;
+      }
+      const ab = e.target.closest('[data-edv-act]');
+      if (!ab) return;
+      const a = ab.dataset.edvAct;
+      if (a === 'wiz') {
+        wy.flush();
+        if (editVer === 'full' && ta.value !== edMd0) {
+          sec.md = ta.value;
+          await saveSection(sec);
+        }
+        await openEssentialWizard(sec, { onSaved: () => route() });
+        return;
+      }
+      if (a === 'ai-fluid' && editVer === 'ess') {
+        wy.flush();
+        if (!ta.value.trim()) { toast('La Versione Essenziale è vuota'); return; }
+        ab.disabled = true;
+        const lbl = ab.textContent;
+        ab.textContent = '✨ Rendo fluida…';
+        try {
+          const polished = await essFluidifyWithAI($('#edTitle', body).value.trim() || sec.title, ta.value);
+          if (polished && ta.isConnected) {
+            applyValue(polished);
+            toast('✨ Versione Essenziale resa fluida: controlla e premi Salva', '', { label: 'Annulla', fn: doUndo });
+          }
+        } catch (err) {
+          toast(err.message || 'Errore AI', 'err');
+        } finally {
+          if (ab.isConnected) { ab.disabled = false; ab.textContent = lbl; }
+        }
+        return;
+      }
+      if (a === 'send-sel' && editVer === 'full' && hasCustEss0) {
+        wy.flush();
+        let selTxt = '';
+        const sel = document.getSelection();
+        const wyEl = $('#edWy', body);
+        if (wyEl && sel && sel.rangeCount && !sel.isCollapsed && wyEl.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+          selTxt = extractSelectedListMd(wyEl, sel.getRangeAt(0)) || sel.toString().trim();
+        } else if (ta.selectionStart !== ta.selectionEnd) {
+          selTxt = ta.value.slice(ta.selectionStart, ta.selectionEnd).trim();
+        }
+        if (!selTxt) { toast('Seleziona prima il testo da inviare alla Versione Essenziale'); return; }
+        const tmp = { essMd: draftEss };
+        appendToEssential(tmp, selTxt);
+        draftEss = tmp.essMd;
+        syncDirty();
+        toast('✂️ Aggiunto alla Versione Essenziale (premi Salva per confermare)');
+      }
+    });
+  }
+
   on('[data-act="save"]', 'click', async () => {
     wy.flush();
-    const before = imageRefs(sec.md);
+    if (editVer === 'full') draftFull = ta.value; else draftEss = ta.value;
+    const before = [...imageRefs(sec.md), ...imageRefs(sec.essMd || '')];
     const oldTitle = sec.title;
     sec.title = $('#edTitle', body).value.trim() || 'Senza titolo';
     sec.tags = parseTags($('#edTags', body).value);
     const gv = $('#edGroup', body).value;
     sec.groupId = gv && gv !== '__new' ? gv : null;
-    // v3.91: se mentre scrivevi la sezione è stata aggiornata da un altro dispositivo, le due versioni si uniscono
-    if (sec.md !== edMd0 && ta.value !== sec.md) {
-      const mg = mergeText3(edMd0, ta.value, sec.md);
+
+    const fullChanged = draftFull !== edMd0;
+    const essChanged = draftEss !== edEss0;
+    let reopenWizardAfter = false;
+
+    // v5.40 (Punto 4): se hai modificato la Completa ed esiste già una Essenziale non toccata in questa sessione, chiedi cosa fare!
+    if (fullChanged && hasCustEss0 && !essChanged) {
+      const ch = await actionSheet('Hai modificato la Versione Completa', [
+        { key: 'keep', label: '✓ Mantieni la Versione Essenziale attuale com’è' },
+        { key: 'send', label: '✂️ Scegli cosa inviare alla Versione Essenziale…' },
+        { key: 'recreate', label: '🔄 Ricrea la Versione Essenziale dalla nuova Completa' }
+      ]);
+      if (!ch) return;
+      if (ch === 'send') {
+        const tmp = { essMd: draftEss, essKept: Array.isArray(sec.essKept) ? [...sec.essKept] : [] };
+        const sent = await openSendChangesToEssentialSheet(tmp, edMd0, draftFull);
+        if (sent) {
+          draftEss = tmp.essMd;
+          sec.essKept = tmp.essKept;
+          sec.essUpdated = Date.now();
+        }
+      } else if (ch === 'recreate') {
+        reopenWizardAfter = true;
+      }
+    }
+
+    // v3.91: unione automatica se la Completa è cambiata nel frattempo su un altro dispositivo
+    if (sec.md !== edMd0 && draftFull !== sec.md) {
+      const mg = mergeText3(edMd0, draftFull, sec.md);
       sec.md = mg.text;
       toast(mg.conflicts ? 'Questa sezione era stata modificata anche su un altro dispositivo: ho unito le due versioni; dove toccavano le stesse righe le trovi entrambe, segnate con ⚠️' : 'Questa sezione era stata modificata anche su un altro dispositivo: ho unito le due versioni');
-    } else sec.md = ta.value;
+    } else sec.md = draftFull;
+
+    if (hasCustEss0 || draftEss.trim()) {
+      if (draftEss.trim()) {
+        sec.essMd = draftEss;
+        if (essChanged) sec.essUpdated = Date.now();
+      } else {
+        delete sec.essMd;
+        delete sec.essKept;
+        if (!hasParaExtra(sec)) setSectionReduced(sec.id, false);
+      }
+    }
+
     sec.questions = parseQuestions($('#edQs', body).value);
     sec.links = parseSecLinks($('#edLinks', body).value);
     sec.needsFormat = false;
     await saveSection(sec);
     await removeOrphanImages(before);
     const moved = await renameXrefs(oldTitle, sec.title, sec.id);
-    toast(moved ? `Sezione salvata, collegamenti aggiornati in ${moved} ${moved === 1 ? 'sezione' : 'sezioni'}` : 'Sezione salvata');
+    if (editVer === 'ess' && hasCustomEssential(sec)) setSectionReduced(sec.id, true);
+    toast(moved ? `Sezione salvata, collegamenti aggiornati in ${moved} ${moved === 1 ? 'sezione' : 'sezioni'}` : (editVer === 'ess' ? 'Versione Essenziale salvata (Completa intatta)' : 'Sezione salvata'));
+    if (reopenWizardAfter) {
+      await openEssentialWizard(sec);
+      return;
+    }
     if (opts.onDone) { opts.onDone(); return; }
     go(`#/sec/${sec.id}/read`);
   }, body);
@@ -7746,6 +8688,7 @@ function readingToolsHtml() {
     <button type="button" class="rt-btn" data-rt="none" title="Togli evidenziatura e sottolineatura" aria-label="Togli evidenziatura e sottolineatura">✕</button>
     <button type="button" class="rt-btn" data-rt="link" title="Collega queste parole a un’altra sezione (anche a un suo paragrafo): toccandole si apre in Affianca">🔗 Collega</button>
     <button type="button" class="rt-btn" data-rt="lavagna" title="Crea un’immagine “Lavagna” con schemi e appunti a mano da questo testo">🖍 Lavagna</button>
+    <button type="button" class="rt-btn rt-to-ess" data-rt="to-ess" title="Invia questo testo nella Versione Essenziale della sezione">✂️ Invia a Essenziale</button>
     <button type="button" class="rt-btn" data-rt="outline" title="Invia questo testo al popup Scaletta (come nuovo punto o parola chiave del punto selezionato)">📋 Alla scaletta</button>
     <button type="button" class="rt-btn" data-rt="map" title="Aggiunge questo testo come nodo nella mappa aperta (in Affianca o nella sezione)">Alla mappa</button>
     <button type="button" class="rt-btn" data-rt="gloss" title="Aggiungi al glossario">Glossario</button>
@@ -8124,21 +9067,23 @@ async function promoteRangeInteractive(md, ranges) {
   return promoteProseToSubparagraph(src, ranges[0].start, ranges[0].end, title);
 }
 
-async function subparagraphFlow(sec, pieces) {
+async function subparagraphFlow(sec, pieces, { field = 'md' } = {}) {
+  const curSrc = String(sec[field] || '');
   const ranges = [];
   for (const pc of (pieces || [])) {
-    const r = findSourceRangeLoose(sec.md, pc.text, pc.occurrence);
+    const r = findSourceRangeLoose(curSrc, pc.text, pc.occurrence);
     if (r) ranges.push(r);
   }
   if (!ranges.length) {
     toast('Non trovo questo testo negli appunti: prova a selezionare il titolo della voce o aprilo in Modifica', 'err');
     return false;
   }
-  const prevMd = sec.md;
+  const prevMd = curSrc;
   const res = await promoteRangeInteractive(prevMd, ranges);
   if (!res || !res.count || res.md === prevMd) return false;
-  ReadHist.push(sec.id, prevMd);
-  sec.md = res.md;
+  ReadHist.push(sec.id, prevMd, field);
+  sec[field] = res.md;
+  if (field === 'essMd') sec.essUpdated = Date.now();
   await saveSection(sec);
   const y = pageScrollY();
   route();
@@ -8146,8 +9091,8 @@ async function subparagraphFlow(sec, pieces) {
   toast(res.count === 1 ? `Sottoparagrafo creato: “${res.titles[0] || ''}”` : `${res.count} sottoparagrafi creati`, '', {
     label: 'Annulla',
     fn: async () => {
-      if (sec.md !== res.md) { toast('Non posso annullare: gli appunti sono cambiati nel frattempo', 'err'); return; }
-      sec.md = prevMd;
+      if (sec[field] !== res.md) { toast('Non posso annullare: gli appunti sono cambiati nel frattempo', 'err'); return; }
+      sec[field] = prevMd;
       await saveSection(sec);
       const yy = pageScrollY();
       route();
@@ -8490,7 +9435,9 @@ function extractSelectedListMd(container, range) {
   }
   return out;
 }
-function setupReadingTools(container, sec) {
+function setupReadingTools(container, sec, { field = 'md' } = {}) {
+  const getMd = () => String(sec[field] || '');
+  const setMd = v => { sec[field] = v; if (field === 'essMd') sec.essUpdated = Date.now(); };
   const bar = document.createElement('div');
   bar.className = 'sel-bar rt-bar';
   bar.hidden = true;
@@ -8504,6 +9451,9 @@ function setupReadingTools(container, sec) {
   menu.setAttribute('role', 'menu');
   menu.innerHTML = readingToolsHtml();
   document.body.appendChild(menu);
+  if (field === 'essMd') {
+    [bar, menu].forEach(el => { const b = $('[data-rt="to-ess"]', el); if (b) b.hidden = true; });
+  }
 
   let last = null; // { text, occurrence, listText }
   let hideTimer = null;
@@ -8693,26 +9643,63 @@ function setupReadingTools(container, sec) {
       if (useKw) bits.push('🔑 Chiave');
       return bits.length > 1 ? bits.join(' + ') : 'Fatto';
     };
-    if (kind === 'subpar') {
-      await subparagraphFlow(sec, pieces.length ? pieces : [c]);
+    if (kind === 'to-ess') {
+      const list = pieces.length ? pieces : [c];
+      const snippet = list.map(p => p.listText || p.text).join('\n\n').trim();
+      if (!snippet) return;
+      const prevEss = typeof sec.essMd === 'string' ? sec.essMd : null;
+      const prevKept = Array.isArray(sec.essKept) ? [...sec.essKept] : null;
+      // Prova a capire il titolo del paragrafo corrente nella Completa per inserirlo lì
+      let hTitle = '';
+      const r0 = findSourceRangeLoose(sec.md, c.text, c.occurrence);
+      if (r0) {
+        const beforeLines = sec.md.slice(0, r0.start).split('\n');
+        for (let i = beforeLines.length - 1; i >= 0; i--) {
+          const hm = beforeLines[i].match(/^#{1,4}\s+(.+?)\s*#*$/);
+          if (hm) { hTitle = stripMarks(stripCloze(hm[1])).replace(/\*\*|__|`/g, '').trim(); break; }
+        }
+      }
+      appendToEssential(sec, snippet, { headingTitle: hTitle });
+      const fps = new Set(Array.isArray(sec.essKept) ? sec.essKept : []);
+      list.forEach(p => { const fp = essFp(p.listText || p.text); if (fp) fps.add(fp); });
+      sec.essKept = [...fps];
+      sec.essUpdated = Date.now();
+      await saveSection(sec);
+      const y = pageScrollY();
+      route();
+      pageScrollTo(y);
+      toast(prevEss ? '✂️ Aggiunto alla Versione Essenziale' : '✂️ Creata la Versione Essenziale con questa parte', '', {
+        label: 'Annulla',
+        fn: async () => {
+          if (prevEss === null) delete sec.essMd; else sec.essMd = prevEss;
+          if (prevKept === null) delete sec.essKept; else sec.essKept = prevKept;
+          await saveSection(sec);
+          const yy = pageScrollY(); route(); pageScrollTo(yy);
+        }
+      });
       return;
     }
-    if (pieces.length > 1 && !['gloss', 'clin', 'move', 'edit', 'card', 'map', 'link', 'lavagna', 'outline'].includes(kind)) {
+    if (kind === 'subpar') {
+      await subparagraphFlow(sec, pieces.length ? pieces : [c], { field });
+      return;
+    }
+    if (pieces.length > 1 && !['gloss', 'clin', 'move', 'edit', 'card', 'map', 'link', 'lavagna', 'outline', 'to-ess'].includes(kind)) {
       // tutte le parti in un colpo, dalla più in fondo, così le posizioni prima non cambiano
+      const curSrc = getMd();
       const rs = [];
       let lost = 0;
       const needOnePara = kind === 'cloze' || useCz;
-      pieces.forEach(pc => { const r = findSourceRange(sec.md, pc.text, pc.occurrence); if (r && !(needOnePara && /\n\s*\n/.test(sec.md.slice(r.start, r.end)))) rs.push(r); else lost++; });
+      pieces.forEach(pc => { const r = findSourceRange(curSrc, pc.text, pc.occurrence); if (r && !(needOnePara && /\n\s*\n/.test(curSrc.slice(r.start, r.end)))) rs.push(r); else lost++; });
       rs.sort((a, b) => b.start - a.start);
       const keep = rs.filter((r, i) => i === 0 || r.end <= rs[i - 1].start);
       lost += rs.length - keep.length;
       if (!keep.length) { toast('Non riesco a trovare queste parti negli appunti', 'err'); return; }
-      const prevMd = sec.md;
-      let md = sec.md;
+      const prevMd = curSrc;
+      let md = curSrc;
       keep.forEach(r => { md = applyComboToMd(md, r, kind, { cloze: useCz, kw: useKw }); });
       if (md === prevMd) return;
-      ReadHist.push(sec.id, prevMd);
-      sec.md = md;
+      ReadHist.push(sec.id, prevMd, field);
+      setMd(md);
       await saveSection(sec);
       const y = pageScrollY();
       route();
@@ -8720,8 +9707,8 @@ function setupReadingTools(container, sec) {
       toast(`${comboLabel()} su ${keep.length} parti${lost ? ` (${lost} non trovate)` : ''}`, '', {
         label: 'Annulla',
         fn: async () => {
-          if (sec.md !== md) { toast('Non posso annullare: gli appunti sono cambiati nel frattempo', 'err'); return; }
-          sec.md = prevMd;
+          if (getMd() !== md) { toast('Non posso annullare: gli appunti sono cambiati nel frattempo', 'err'); return; }
+          setMd(prevMd);
           await saveSection(sec);
           const yy = pageScrollY();
           route();
@@ -8780,12 +9767,13 @@ function setupReadingTools(container, sec) {
     if (kind === 'move') { await moveBlockFlow(sec, c.text, c.occurrence); return; }
     if (kind === 'link') { await xrefFromSelection(sec, c); return; }
     if (kind === 'pnote') {
-      const r = findSourceRange(sec.md, c.text, c.occurrence);
+      const curSrc = getMd();
+      const r = findSourceRange(curSrc, c.text, c.occurrence);
       if (!r) { toast('Non trovo questo punto negli appunti: aggiungila da Modifica', 'err'); return; }
       const note = await askPnote();
       if (!note) return;
-      ReadHist.push(sec.id, sec.md);
-      sec.md = `${sec.md.slice(0, r.end)}^[${note}]${sec.md.slice(r.end)}`;
+      ReadHist.push(sec.id, curSrc, field);
+      setMd(`${curSrc.slice(0, r.end)}^[${note}]${curSrc.slice(r.end)}`);
       await saveSection(sec);
       const y = pageScrollY();
       route();
@@ -8794,8 +9782,10 @@ function setupReadingTools(container, sec) {
       return;
     }
     if (kind === 'edit') {
-      const r0 = findSourceRange(sec.md, c.text, c.occurrence);
+      const curSrc = getMd();
+      const r0 = findSourceRange(curSrc, c.text, c.occurrence);
       editJump = { secId: sec.id, start: r0 ? r0.start : -1, end: r0 ? r0.end : -1, text: c.text };
+      state.editVerWant = { secId: sec.id, ver: field === 'essMd' ? 'ess' : 'full' };
       go(`#/sec/${sec.id}/edit`);
       return;
     }
@@ -8805,14 +9795,15 @@ function setupReadingTools(container, sec) {
       if (card) route();
       return;
     }
-    const r = findSourceRange(sec.md, c.text, c.occurrence);
+    const curSrc = getMd();
+    const r = findSourceRange(curSrc, c.text, c.occurrence);
     if (!r) { toast('Non riesco a trovare questo testo negli appunti: selezionalo dentro una sola riga o cella', 'err'); return; }
-    if ((kind === 'cloze' || useCz) && /\n\s*\n/.test(sec.md.slice(r.start, r.end))) { toast('Per il cloze seleziona testo di un solo paragrafo', 'err'); return; }
-    const prevMd = sec.md;
-    const next = applyComboToMd(sec.md, r, kind, { cloze: useCz, kw: useKw });
+    if ((kind === 'cloze' || useCz) && /\n\s*\n/.test(curSrc.slice(r.start, r.end))) { toast('Per il cloze seleziona testo di un solo paragrafo', 'err'); return; }
+    const prevMd = curSrc;
+    const next = applyComboToMd(curSrc, r, kind, { cloze: useCz, kw: useKw });
     if (next === prevMd) return;
-    ReadHist.push(sec.id, prevMd);
-    sec.md = next;
+    ReadHist.push(sec.id, prevMd, field);
+    setMd(next);
     await saveSection(sec);
     const y = pageScrollY();
     route();
@@ -8823,8 +9814,8 @@ function setupReadingTools(container, sec) {
     toast(msg, '', {
       label: 'Annulla',
       fn: async () => {
-        if (sec.md !== next) { toast('Non posso annullare: gli appunti sono cambiati nel frattempo', 'err'); return; }
-        sec.md = prevMd;
+        if (getMd() !== next) { toast('Non posso annullare: gli appunti sono cambiati nel frattempo', 'err'); return; }
+        setMd(prevMd);
         await saveSection(sec);
         const yy = pageScrollY();
         route();
@@ -15550,7 +16541,7 @@ function viewPrint(kind, id) {
   } else return notFound('Questa pagina');
   const back = kind === 'sec' ? `#/sec/${id}/read` : `#/nb/${id}`;
   const nbName = kind === 'sec' ? nbById(secs[0].notebookId)?.name || '' : '';
-  const anyExtra = secs.some(s => hasParaExtra(s));
+  const anyExtra = secs.some(s => hasEssential(s));
   let printRed = kind === 'sec' && secs[0] ? getSectionReduced(secs[0]) : false;
   const renderPrintSecs = () => secs.map(s => `
         <section class="print-sec">
@@ -20266,7 +21257,7 @@ function openPreTest(sec, { onRadarSaved = () => {}, onStartFirstPass = null } =
 /* ---------- 4. Prima passata (Metodo 3R + Coda Criterio = 1 + Dividi/Unisci + Cloze) ---------- */
 function fpStateKey(secId) { return `nb-fp:${secId}`; }
 
-function openFirstPass(sec, { onDone = () => {}, onlyMd = null, scopeLabel = '', studyKeys = null, studyTitles = null } = {}) {
+function openFirstPass(sec, { onDone = () => {}, onlyMd = null, scopeLabel = '', studyKeys = null, studyTitles = null, isEssential = false, extraOnly = false } = {}) {
   let curOnlyMd = onlyMd;
   const isScoped = typeof curOnlyMd === 'string';
   let scopedCustom = null;
@@ -20864,7 +21855,8 @@ function openFirstPass(sec, { onDone = () => {}, onlyMd = null, scopeLabel = '',
       st.loggedDone = true;
       const mins = Math.max(1, Math.round((Date.now() - st.startedAt) / 60000));
       delete sec.readOnly;
-      StudyLog.add(sec, { kind: 'firstpass', blocks: chunks.length, firstTry: st.fixedFirst.length, mins });
+      if (isEssential) sec.essStudied = Date.now();
+      StudyLog.add(sec, { kind: 'firstpass', blocks: chunks.length, firstTry: st.fixedFirst.length, mins, ...(isEssential ? { ess: true } : {}), ...(extraOnly ? { extraOnly: true } : {}) });
       saveSection(sec);
     }
     render();
@@ -21004,7 +21996,7 @@ function setupFirstPassControls(sec, body, notesEl) {
     if (peek.isOn()) peek.setOn(false);
     const useRed = getSectionReduced(sec);
     const opts = useRed
-      ? { onlyMd: extractSectionMd(sec, { reduced: true }), scopeLabel: 'Versione ridotta (essenziale)', onDone: refresh => { if (refresh) route(); else syncPretestBtn(); } }
+      ? { onlyMd: extractSectionMd(sec, { reduced: true }), scopeLabel: 'Versione Essenziale', isEssential: true, onDone: refresh => { if (refresh) route(); else syncPretestBtn(); } }
       : { onDone: refresh => { if (refresh) route(); else syncPretestBtn(); } };
     openFirstPass(sec, opts);
   };

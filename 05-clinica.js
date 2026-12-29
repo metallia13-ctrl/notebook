@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['05-clinica.js'] = '5.38';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['05-clinica.js'] = '5.40';
 /* StudyHub Notebook — 05-clinica.js
    Materie cliniche: glossario e note cliniche, diagnosi differenziale, sezioni speciali (microbiologia, atlanti, farmacologia, diario), score, domande d’esame, semeiotica, laboratorio, casi clinici.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -10251,7 +10251,7 @@ function presChunk(slide) {
 // (voci, paragrafi, tabelle) e si dividono o uniscono come lì; la divisione si salva
 // nella sezione (presCustom). Se non l’hai mai cambiata parte da quella della Prima passata.
 const presCustomOf = (sec, reduced = false) => (reduced ? (sec.presCustomRed || null) : (sec.presCustom || sec.fpCustom || null));
-const presMdOf = (sec, reduced = false) => (reduced && typeof hasParaExtra === 'function' && hasParaExtra(sec) ? extractSectionMd(sec, { reduced: true }) : String(sec?.md || ''));
+const presMdOf = (sec, reduced = false) => (reduced && typeof hasEssential === 'function' && hasEssential(sec) ? extractSectionMd(sec, { reduced: true }) : String(sec?.md || ''));
 const presModelOf = (sec, reduced = false) => buildFirstPassModel({ ...sec, md: presMdOf(sec, reduced), fpCustom: presCustomOf(sec, reduced) });
 // v4.99: titoli scelti da te per le diapositive (sec.presTitles), legati alla prima parte della diapositiva
 const presTitleKey = md => { const t = String(md || '').replace(/\s+/g, ' ').trim().slice(0, 300); let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return `t${(h >>> 0).toString(36)}`; };
@@ -10308,14 +10308,15 @@ function presSlidesFromMap(sec, map) {
   return slides.flatMap(presChunk);
 }
 function presSource(kind, a, b, { reduced = false } = {}) {
-  const secExtraCount = s => (typeof hasParaExtra === 'function' && hasParaExtra(s) ? analyzeSectionExtras(s).extraRoots.length : 0);
+  const secHasEss = s => (typeof hasEssential === 'function' && hasEssential(s));
+  const secExtraCount = s => (typeof hasCustomEssential === 'function' && hasCustomEssential(s) ? analyzeEssentialCoverage(s).extraCount : (typeof hasParaExtra === 'function' && hasParaExtra(s) ? analyzeSectionExtras(s).extraRoots.length : 0));
   if (kind === 'sec') {
     const sec = secById(a);
     if (!sec) return null;
+    const hasExtra = secHasEss(sec);
     const extraCount = secExtraCount(sec);
-    const hasExtra = extraCount > 0;
     const useRed = !!(reduced && hasExtra);
-    return { title: sec.title, back: `#/sec/${sec.id}/read`, backLabel: sec.title, secs: [sec], slides: presSlidesFromSec(sec, { reduced: useRed }), gradeSec: sec, hasExtra, extraCount, reduced: useRed };
+    return { title: sec.title, back: `#/sec/${sec.id}/read`, backLabel: sec.title, secs: [sec], slides: presSlidesFromSec(sec, { reduced: useRed }), gradeSec: sec, hasExtra, extraCount, hasCustEss: typeof hasCustomEssential === 'function' && hasCustomEssential(sec), reduced: useRed };
   }
   if (kind === 'grp') {
     const nb = nbById(a);
@@ -10323,8 +10324,8 @@ function presSource(kind, a, b, { reduced = false } = {}) {
     if (!g) return null;
     const ids = groupTreeIds(nb, g);
     const secs = nbReadingOrder(nb).filter(s => ids.has(s.groupId) && String(s.md || '').trim());
+    const hasExtra = secs.some(secHasEss);
     const extraCount = secs.reduce((acc, s) => acc + secExtraCount(s), 0);
-    const hasExtra = extraCount > 0;
     const useRed = !!(reduced && hasExtra);
     const slides = [];
     secs.forEach(s => { const sl = presSlidesFromSec(s, { withSecCrumb: true, reduced: useRed }); if (sl.length) { sl[0].newSec = s.title; slides.push(...sl); } });
@@ -10411,11 +10412,11 @@ function viewPresent(kind, a, b) {
         <article class="pres-card is-end pres-pick-card" id="presCard" tabindex="0">
           <div class="pres-pick">
             <h2>Quale versione vuoi presentare?</h2>
-            <p class="pres-end-sub">${kind === 'grp' ? 'In questa cartella ci sono' : 'In questa sezione ci sono'} <strong>${extraCount === 1 ? '1 paragrafo “In più”' : `${extraCount} paragrafi “In più”`}</strong> (approfondimenti non indispensabili per passare l’esame).</p>
+            <p class="pres-end-sub">${src.hasCustEss ? 'Questa sezione ha una <strong>Versione Essenziale</strong> rielaborata oltre a quella completa.' : `${kind === 'grp' ? 'In questa cartella ci sono' : 'In questa sezione ci sono'} <strong>${extraCount === 1 ? '1 parte “In più”' : `${extraCount} parti “In più”`}</strong> (approfondimenti non indispensabili per passare l’esame).`}</p>
             <div class="pres-pick-grid">
               <button type="button" class="pres-pick-opt${P.prefRed ? ' is-pref' : ''}" data-pr-ver="reduced">
                 <span class="pres-pick-ic" aria-hidden="true">✂️</span>
-                <strong>Versione ridotta</strong>
+                <strong>Versione essenziale</strong>
                 <span>${red} ${red === 1 ? 'diapositiva' : 'diapositive'} · solo l’essenziale per l’esame</span>
               </button>
               <button type="button" class="pres-pick-opt${!P.prefRed ? ' is-pref' : ''}" data-pr-ver="full">

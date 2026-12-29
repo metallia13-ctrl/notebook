@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.39';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.40';
 /* StudyHub Notebook — 06-app.js
    L’app intorno: impostazioni, StudyHub, link, guida, aiuto e tutorial, pagina Altro, Affianca, blocco note, Riprendi, protezione dei dati, avvio.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -1865,6 +1865,12 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.40", title: "Versione Essenziale rielaborabile dentro la stessa sezione (con ripassi collegati)", html: `      <ul>
+        <li><strong>✂️ Crea Versione Essenziale (senza duplicare sezioni)</strong>: in <em>Leggi</em> (o in <em>Modifica</em>) tocca <strong>✂️ Essenziale</strong> per spuntare esattamente quali paragrafi, voci e singoli sottopunti tenere — puoi aprirla subito in <strong>Modifica</strong> per renderla fluida, oppure usare <strong>✨ Crea e rendi fluida (AI)</strong> senza aggiungere nulla di esterno. La Versione Completa resta intatta.</li>
+        <li><strong>Modifica, Cloze, evidenziazioni e Presenta separati ma dentro la stessa sezione</strong>: passa tra <strong>📄 Completa</strong> e <strong>✂️ Essenziale</strong> in <em>Leggi</em>, <em>Cloze</em>, <em>Orale</em>, <em>Prima passata</em>, <em>Presenta</em>, <em>Stampa</em> e <em>Modifica</em>. Cloze, colori e parole chiave creati sulla Essenziale restano sulla Essenziale senza sporcare la Completa.</li>
+        <li><strong>Ripassi collegati</strong>: un unico ciclo di ripasso per la sezione. Quando studi la Versione Essenziale e poi passi alla <em>Completa</em>, le parti già coperte dalla Essenziale risultano segnate come <strong>già studiate</strong>, mentre i dettagli rimasti fuori hanno i tasti diretti <strong>▶ Prima passata solo in più</strong> e <strong>✨ Ripasso solo in più</strong>.</li>
+        <li><strong>Aggiornamenti alla Completa + ✂️ Invia a Essenziale</strong>: se modifichi la Completa quando hai già una Essenziale, al salvataggio l’app ti chiede se <em>mantenere la Essenziale com’è</em>, <em>scegliere quali novità inviarle</em> o <em>ricrearla</em>; in più puoi sempre selezionare un pezzo in <em>Leggi</em> (o in <em>Modifica</em>) e toccare <strong>✂️ Invia a Essenziale</strong>.</li>
+      </ul>` },
   { v: "5.39", title: "Modalità “📖 Solo letta” (propone lo studio il giorno dopo) e correzione FSRS dopo “Riletta”", html: `      <ul>
         <li><strong>📖 Solo letta (per i giorni di stanchezza)</strong>: sulle sezioni non ancora studiate trovi il pulsante <strong>📖 Solo letta</strong> (in cima e in fondo a <em>Leggi</em> e nel menu <em>↺ Ripasso</em>). Registra che l’hai solo letta senza ripetere (senza avviare né alterare l’algoritmo di ripasso), la salva nella <em>Cronologia studio</em> e <strong>il giorno successivo ti propone automaticamente di studiarla</strong> in <em>Ripasso</em>, nel <em>Calendario</em> e nella Home (con tasto rapido <em>▶ Prima passata</em> o <em>🕒 Domani</em>).</li>
         <li><strong>Controllo e correzione algoritmo FSRS dopo “Riletta”</strong>: durante il controllo di sicurezza abbiamo rilevato che, se una sezione già in ripasso veniva segnata <em>Riletta</em> per più giorni di fila, al ripasso vero successivo FSRS contava anche quei giorni come ricordo “a freddo” gonfiando l’intervallo successivo. Ora, dopo una o più versioni leggere, i giorni trascorsi vengono limitati all’intervallo originario così FSRS resta fedele e non sovrastima la memoria.</li>
