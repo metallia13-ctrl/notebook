@@ -15,6 +15,7 @@ L’app è una pagina web (GitHub Pages) senza passaggi di compilazione: quello 
 | `06-app.js` | Impostazioni, collegamento con StudyHub, link, guida, aiuto e tutorial, pagina Altro, Affianca, blocco note, Riprendi, protezione dei dati, novità; alla fine `init()` avvia l’app |
 | `07-schemi.js` | Schemi da riordinare: estratti dalle sezioni, salvati nella sezione e usati in Allenamento |
 | `08-vie.js` | Vie nervose: una scheda per via (record `{ kind: 'via' }` in `links`, sincronizzato), esercizio “Completa la scheda” con ripassi a intervalli, importazione del pacchetto `.json` (`nb-vie-pack`) |
+| `10-connessioni.js` | Afferenze & Efferenze delle strutture neuroanatomiche (`{ kind: 'conn' }` in `links`, sincronizzato): vista 3 colonne IN/OUT, smistamento con distrattori, richiamo a memoria, coppie inverse, estrazione AI, flashcard direzionali e risultati collegati ai ripassi delle sezioni |
 | `style.css` | Tutto lo stile |
 | `sw.js` | Service worker: funziona anche offline; `VERSION` va aumentata a ogni aggiornamento |
 | `manifest.webmanifest` | L’app installabile: nome, icone, scorciatoie, condivisione da Android, “Apri con” per i PDF su Windows |

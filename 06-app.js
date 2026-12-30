@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.42';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.43';
 /* StudyHub Notebook — 06-app.js
    L’app intorno: impostazioni, StudyHub, link, guida, aiuto e tutorial, pagina Altro, Affianca, blocco note, Riprendi, protezione dei dati, avvio.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -1283,6 +1283,7 @@ const MORE_ITEMS = [
   ['misto', 'Sessione mista (Interleaving)', 'Mescola Cloze, Flashcard e Parole chiave di argomenti diversi per allenare la discriminazione'],
   ['quiz', 'Allenamento', 'Tutti i quiz, Occludi, Etichette, Cloze, Mappe e simulazioni in un unico posto'],
   ['scioltezza', 'Scioltezza all’orale', 'Rispondi a voce: partenza, pause lunghe, intercalari e velocità, con il riascolto e i progressi'],
+  ['conn', 'Afferenze & Efferenze', 'Strutture neuroanatomiche: smistamento IN/OUT, richiamo a memoria, coppie inverse e collegamento ai ripassi'],
   ['vie', 'Vie nervose', 'Le schede delle vie da completare a memoria: tappe, sinapsi e percorso a frecce'],
   ['pad', 'Blocco note', 'Tutte le pagine scritte a mano (blocco note e fogli nei PDF), divise per cartelle'],
   ['fs', 'Schermo intero', 'Nasconde le barre del tablet, in alto e in basso'],
@@ -1421,7 +1422,7 @@ function initEmbed() {
       return { kind: g ? n.name : 'Notebook', title: g ? g.name : (n ? n.name : 'Notebook') };
     }
     const labels = {
-      notebooks: 'Notebook', recenti: 'Sezioni recenti', misto: 'Sessione mista', quiz: 'Allenamento', vie: 'Vie nervose', cards: 'Flashcard', deck: 'Flashcard', study: 'Studio flashcard', card: 'Flashcard',
+      notebooks: 'Notebook', recenti: 'Sezioni recenti', misto: 'Sessione mista', quiz: 'Allenamento', conn: 'Afferenze & Efferenze', vie: 'Vie nervose', cards: 'Flashcard', deck: 'Flashcard', study: 'Studio flashcard', card: 'Flashcard',
       review: 'Ripasso', pdfs: 'Libreria PDF', anat: 'Atlante di anatomia', atlas: 'Atlante diagnostico',
       clinic: 'Note cliniche', examq: 'Domande d’esame', cases: 'Casi clinici', lab: 'Laboratorio',
       semei: 'Semeiotica', pharma: 'Farmacologia', micro: 'Microbiologia', diary: 'Diario di tirocinio',
@@ -1865,6 +1866,12 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.43", title: "Afferenze & Efferenze in Allenamento (IN/OUT, Coppie inverse) collegate ai Ripassi", html: `      <ul>
+        <li><strong>⇄ Nuovo modulo Afferenze &amp; Efferenze</strong> (in <em>Allenamento</em> e <em>Altro</em>): scheda visiva a 3 colonne (<code>← IN · Struttura · OUT →</code>) con fascio, segno (<code>+</code>/<code>−</code>/<code>±</code>), neurotrasmettitore e ruolo funzionale.</li>
+        <li><strong>Tre allenamenti anti-inversione</strong>: <em>Smistamento IN/OUT</em> con distrattori plausibili (e fasci nascosti fino alla risposta), <em>Richiamo a memoria</em> a colonne vuote con SRS e <em>Coppie inverse (“Chi proietta a chi?”)</em> focalizzato sulle coppie che inverti più spesso.</li>
+        <li><strong>Collegamento diretto ai Ripassi e alle sezioni</strong>: collega ogni struttura alla sua sezione per vedere gli ultimi risultati (<code>%</code>, <code>IN x/y · OUT x/y</code> e connessioni invertite) dentro la sezione, nella riga del <em>Ripasso</em>, sopra i pulsanti di valutazione (<code>gradeBar</code>) e nella <em>Cronologia studio</em> / <em>Calendario</em>.</li>
+        <li><strong>Creazione rapida</strong>: editor manuale con scambio <code>⇄</code>, estrazione automatica <em>✨ AI</em> dagli appunti della sezione, import/export JSON e generazione di <em>🃏 flashcard direzionali atomiche</em> in un clic.</li>
+      </ul>` },
   { v: "5.42", title: "Layout pulito in Preparazione all’esame (Piano giornaliero, Priorità e Domande reali)", html: `      <ul>
         <li><strong>Schede leggibili a tutta larghezza</strong>: nel <em>Piano fino all’esame</em>, in <em>Tutti gli argomenti, per priorità</em> e in <em>💬 Domande reali</em> i pulsanti di azione (<em>↺ Ristudia</em>, <em>Scaletta</em>, <em>▶ Ripeti</em>, <em>Interrogami</em>) stanno ora ordinati in una barra dedicata sotto il contenuto, così titoli, badge difficoltà e domande reali non vengono più schiacciati né spezzati lettera per lettera su tablet e finestre con menu laterale aperto.</li>
         <li><strong>Niente più parole troncate o badge spezzati</strong>: i badge (<em>facile / media / difficile</em>, <em>↑ difficile?</em>, frequenza <em>12×</em>) restano sempre su una sola riga senza sovrapporsi ai pulsanti.</li>
@@ -9402,6 +9409,26 @@ function viewQuizHub(tabParam = '') {
         </div>
       </section>`);
 
+    // Afferenze & Efferenze delle strutture (10-connessioni.js)
+    if (typeof connsAll === 'function') {
+      const conns = connsAll().filter(c => !curNb || c.notebookId === curNb.id);
+      const cDue = conns.filter(connDue).length;
+      const cInv = conns.reduce((a, c) => a + connStats(c).invN, 0);
+      parts.push(`
+      <section class="qh-sec">
+        <div class="qh-sechead"><h2>⇄ Strutture: Afferenze &amp; Efferenze</h2></div>
+        <div class="qh-box">
+          <div class="qh-box-top">
+            <div><h3>Smistamento IN/OUT, Richiamo &amp; Coppie inverse</h3><p class="hint">${conns.length ? `${conns.length} ${conns.length === 1 ? 'struttura' : 'strutture'} · ${cDue ? `${cDue} da ripassare oggi` : 'tutto in pari oggi'}${cInv ? ` · ⇄ ${cInv} inversioni da fissare` : ''}` : 'Allena la direzionalità (IN → Struttura → OUT) con distrattori e risultati collegati ai ripassi delle tue sezioni.'}</p></div>
+          </div>
+          <div class="inline">
+            ${conns.length ? `<a class="btn sm primary" href="#/conn/sort">${cDue ? `⇄ Smista (${cDue})` : '⇄ Smista IN/OUT'}</a><a class="btn sm" href="#/conn/recall">Richiamo</a><a class="btn sm ghost" href="#/conn/pairs">Coppie inverse</a>` : ''}
+            <a class="btn sm ${conns.length ? 'ghost' : 'primary'}" href="#/conn">${conns.length ? 'Tutte le strutture' : 'Apri / Crea schede'}</a>
+          </div>
+        </div>
+      </section>`);
+    }
+
     // Vie nervose: schede da completare (08-vie.js)
     if (typeof viasAll === 'function') {
       const vie = viasAll().filter(v => !curNb || v.notebookId === curNb.id);
@@ -9497,7 +9524,7 @@ function viewQuizHub(tabParam = '') {
     curData = d;
     const visCount = d.labelItems.length + d.htmlItems.length + d.ioCards.length + d.pdfOccs.length + d.mapSecs.length;
     const quizCount = d.qSecs.length + d.allEq.length;
-    const recCount = d.clozeSecs.length + d.allCards.length + (typeof viasAll === 'function' ? viasAll().filter(v => !quizHubState.nb || v.notebookId === quizHubState.nb).length : 0);
+    const recCount = d.clozeSecs.length + d.allCards.length + (typeof viasAll === 'function' ? viasAll().filter(v => !quizHubState.nb || v.notebookId === quizHubState.nb).length : 0) + (typeof connsAll === 'function' ? connsAll().filter(c => !quizHubState.nb || c.notebookId === quizHubState.nb).length : 0);
     const clinCount = d.casesList.length + d.cnQuizReady + d.labCount;
 
     const nbLabel = quizHubState.nb ? nbById(quizHubState.nb)?.name : 'tutte le materie';

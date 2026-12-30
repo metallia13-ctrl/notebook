@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['03-flashcard.js'] = '5.39';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['03-flashcard.js'] = '5.43';
 /* StudyHub Notebook — 03-flashcard.js
    Flashcard e ripasso: algoritmo di Anki, viste delle flashcard, ripasso, calendario, simulazione e modalità esame.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -16,6 +16,7 @@ function viewReview(onlyExam = false) {
   const due = pool.filter(isDue).sort(sortDue);
   const dueAds = dueAddonsOf(pool);
   const dueTr = typeof Train !== 'undefined' ? Train.due(pool) : [];
+  const dueConn = typeof connDueForReview === 'function' ? connDueForReview(pool, onlyExam ? ex : null) : [];
   const dueRo = FirstRead.dueToday(pool);
   const upRo = FirstRead.upcoming(pool);
   const upAds = [];
@@ -59,7 +60,8 @@ function viewReview(onlyExam = false) {
     due.length ? `${due.length} ${due.length === 1 ? 'sezione da ripassare' : 'sezioni da ripassare'}` : '',
     dueRo.length ? `${dueRo.length} ${dueRo.length === 1 ? 'sezione solo letta da studiare' : 'sezioni solo lette da studiare'}` : '',
     dueAds.length ? `${dueAds.length} ${dueAds.length === 1 ? 'blocco di nuove aggiunte' : 'blocchi di nuove aggiunte'}` : '',
-    dueTr.length ? `${dueTr.length} ${dueTr.length === 1 ? 'allenamento' : 'allenamenti'}` : ''
+    dueTr.length ? `${dueTr.length} ${dueTr.length === 1 ? 'allenamento' : 'allenamenti'}` : '',
+    dueConn.length ? `${dueConn.length} ${dueConn.length === 1 ? 'scheda IN/OUT' : 'schede IN/OUT'}` : ''
   ].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' e $1');
   setView(`
     <header class="page-head">
@@ -71,6 +73,7 @@ function viewReview(onlyExam = false) {
         ${due.length || dueAds.length ? '<button class="btn primary" data-act="start">Inizia il ripasso</button>' : ''}
         ${!due.length && !dueAds.length && dueRo.length ? `<button class="btn primary" type="button" data-ro-study="${dueRo[0].id}">▶ Studia “${esc(dueRo[0].title.slice(0, 26))}${dueRo[0].title.length > 26 ? '…' : ''}”</button>` : ''}
         ${!due.length && !dueAds.length && !dueRo.length && dueTr.length ? `<a class="btn primary" href="#/allena/${dueTr[0].sec.id}/${dueTr[0].tr.id}/${Train.weakest(dueTr[0].tr)}">🎯 Inizia gli allenamenti</a>` : ''}
+        ${!due.length && !dueAds.length && !dueRo.length && !dueTr.length && dueConn.length ? '<a class="btn primary" href="#/conn/sort">⇄ Inizia Afferenze &amp; Efferenze</a>' : ''}
         ${!due.length && !dueAds.length && !dueRo.length && (upcoming.length || upAds.length) ? '<button class="btn primary" type="button" data-act="rev-ahead" title="Oggi è libero: anticipa subito il prossimo ripasso in arrivo">⏮ Anticipa un ripasso</button>' : ''}
         <a class="btn" href="#/misto${onlyExam ? '/exam' : ''}" title="Mescola Cloze, Flashcard e Parole chiave di argomenti diversi (interleaving) per allenare la discriminazione">🔀 Sessione mista</a>
         ${due.length ? '<button class="btn" data-act="lite-start" title="Non riesci a ripetere? Rileggi le sezioni una dopo l’altra: per ognuna il ripasso vero torna domani">🌧 Ripasso leggero</button>' : ''}
@@ -101,6 +104,7 @@ function viewReview(onlyExam = false) {
     ${dueAds.length ? `<h2 class="sub">✨ Nuove aggiunte da ripassare</h2><ul class="list">${dueAds.map(addonRow).join('')}</ul>` : ''}
     ${due.length ? `${dueAds.length || dueRo.length ? '<h2 class="sub">Sezioni da ripassare</h2>' : ''}<ul class="list">${due.map(s => sectionRow(s, { showNb: true, review: true })).join('')}</ul>` : ''}
     ${dueTr.length ? `<h2 class="sub">🎯 Allenamenti da ripassare</h2><p class="hint">Ognuno riparte dal livello che sai peggio.</p><ul class="list">${dueTr.map(x => Train.row(x)).join('')}</ul>` : ''}
+    ${dueConn.length ? `<h2 class="sub">⇄ Afferenze &amp; Efferenze da ripassare</h2><p class="hint">Strutture in scadenza: i risultati si aggiornano anche nelle sezioni collegate.</p><ul class="list via-list">${dueConn.map(connReviewRowHtml).join('')}</ul>` : ''}
     ${linked ? `<p class="hint">${linked} ${linked === 1 ? 'sezione è pianificata' : 'sezioni sono pianificate'} da StudyHub e non compaiono qui.</p>` : ''}
     ${upcoming.length || upAds.length || upRo.length ? `<div class="rv-up-head"><h2 class="sub">In arrivo</h2>${upcoming.length || upAds.length ? '<button type="button" class="btn sm ghost" data-act="rev-ahead" title="Inizia subito il prossimo ripasso in arrivo senza aspettare domani">⏮ Anticipa il prossimo</button>' : ''}</div><ul class="list">${upRo.slice(0, 8).map(roRow).join('')}${upAds.slice(0, 6).map(addonRow).join('')}${upcoming.map(s => sectionRow(s, { showNb: true, review: true })).join('')}</ul>` : ''}
     ${fresh.length ? `

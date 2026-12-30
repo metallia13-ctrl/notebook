@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.41';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['02-notebook.js'] = '5.43';
 /* StudyHub Notebook — 02-notebook.js
    Notebook e sezioni: elenchi, modalità di studio (Cloze, Leggi, Orale, Pagina bianca, Domande, Mappe, Video, Audio, Modifica), importazione, scrittura a mano, etichette.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -1902,10 +1902,12 @@ function viewSection(id, mode) {
         ${Focus.on() ? '' : '<button class="btn sm" type="button" data-act="focus" title="Un obiettivo e un timer: il menu sparisce finché non hai finito">🎯 Fuoco</button>'}
         ${nb && !sec.archived && secsOf(nb.id).length >= 2 ? '<button class="btn sm" type="button" data-act="merge-sec" title="Unisci questa sezione con una o più sezioni doppie o correlate">🔀 Unisci</button>' : ''}
         ${(sec.studyhub || sec.srs?.due || (sec.srs?.history && sec.srs.history.length) || addReviewsOf(sec).length || sec.md.trim()) ? '<button class="btn sm" type="button" data-act="srs-manage" title="Gestisci il ripasso o crea un ripasso a parte per nuove aggiunte">↺ Ripasso</button>' : ''}
+        ${typeof connsOfSection === 'function' ? `<button class="btn sm" type="button" data-act="sec-conn" title="Schede Afferenze & Efferenze collegate a questa sezione">⇄ Afferenze/Efferenze${connsOfSection(sec.id).length ? ` (${connsOfSection(sec.id).length})` : ''}</button>` : ''}
         ${imageRefs(sec.md).some(x => imageById(x)) ? `<button class="btn sm" type="button" data-act="labels" title="Rimetti le etichette sugli schemi">Etichette${labelImages(sec).length ? ` (${labelImages(sec).length})` : ''}</button>` : ''}
         ${secLinksOf(sec).map(l => `<a class="btn sm ghost sec-link" href="${esc(safeUrl(l.url))}" target="_blank" rel="noopener noreferrer" title="${esc(l.url)}">↗ ${esc(l.title)}</a>`).join('')}
       </div>
     </header>
+    ${typeof connSecBannerHtml === 'function' ? connSecBannerHtml(sec) : ''}
     ${(() => {
       const ord = typeof TabCfg !== 'undefined' ? TabCfg.ordered(modes) : modes;
       const moreSet = typeof TabCfg !== 'undefined' ? TabCfg.moreSet() : new Set();
@@ -1938,6 +1940,7 @@ function viewSection(id, mode) {
   if (sec.archived) bindArchiveBanner(sec);
   on('[data-act="sec-tags"]', 'click', async () => { if (await secTagsSheet(sec)) route(); });
   on('[data-act="srs-manage"]', 'click', () => resetSectionReview(sec));
+  on('[data-act="sec-conn"]', 'click', () => { if (typeof connSectionSheet === 'function') connSectionSheet(sec); });
   on('[data-act="study-hist"]', 'click', () => StudyLog.sheet(sec));
   on('[data-act="lite"]', 'click', () => Lite.sheet(sec));
   on('[data-act="labels"]', 'click', () => startLabels(sec));
@@ -2099,6 +2102,7 @@ async function resetSectionReview(sec) {
 function gradeBar(sec, slot, { mode, suggested, lite = null } = {}) {
   slot.innerHTML = `
     <div class="grade">
+      ${typeof connGradeHintHtml === 'function' ? connGradeHintHtml(sec) : ''}
       <p class="grade-q"><span>${suggested ? 'Valutazione suggerita evidenziata. Quanto ricordavi?' : 'Quanto ricordavi?'}</span>${typeof helpBtn === 'function' ? helpBtn('srsAlgo') : ''}</p>
       <div class="grade-btns">
         ${GRADES.map((g, i) => {

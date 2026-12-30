@@ -10,14 +10,14 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '5.42';
+const APP_VERSION = '5.43';
 /* v5.13: ogni file dice la sua versione (la riga in cima a ogni file e, per lo stile e la pagina,
    --nb-css-ver e <meta name="nb-ver">). Qui c’è quella che serve: se su GitHub resta un file
    vecchio, l’app se ne accorge e lo dice, invece di funzionare a metà. */
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.42';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.43';
 const NB_FILE_WANT = {
-  '01-base.js': '5.42', '02-notebook.js': '5.41', '03-flashcard.js': '5.39', '04-pdf.js': '5.32', '05-clinica.js': '5.41',
-  '06-app.js': '5.42', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.39', 'style.css': '5.42', 'index.html': '5.13'
+  '01-base.js': '5.43', '02-notebook.js': '5.43', '03-flashcard.js': '5.43', '04-pdf.js': '5.32', '05-clinica.js': '5.41',
+  '06-app.js': '5.43', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.39', '10-connessioni.js': '5.43', 'style.css': '5.43', 'index.html': '5.43'
 };
 const verNo = v => { const m = String(v || '').match(/(\d+)\.(\d+)/); return m ? +m[1] * 1000 + +m[2] : 0; };
 function fileVersions() {
@@ -1436,7 +1436,8 @@ const Load = {
 const STUDY_LOG_MODES = {
   cloze: 'Cloze', blank: 'Pagina bianca', oral: 'Orale', quiz: 'Domande',
   dquiz: 'Quiz', active: '2 minuti attivi', train: 'Allenamento',
-  notebook: 'Notebook', studyhub: 'StudyHub', firstpass: 'Prima passata'
+  notebook: 'Notebook', studyhub: 'StudyHub', firstpass: 'Prima passata',
+  sort: 'Smistamento IN/OUT', recall: 'Richiamo IN/OUT', pairs: 'Coppie inverse'
 };
 const STUDY_LOG_Q = {
   1: { label: 'Di nuovo', tone: 'ko' },
@@ -1606,6 +1607,20 @@ const StudyLog = {
       const v = +e.vote;
       const tone = Number.isFinite(v) ? (v >= 24 ? 'ok' : v >= 18 ? 'warn' : 'ko') : 'info';
       return { icon: '🎤', cat: 'real', tone, label: 'Interrogazione orale', detail: Number.isFinite(v) ? `voto ${v}/30` : '' };
+    }
+    if (e.kind === 'conn') {
+      const sc = Number.isFinite(+e.score) ? +e.score : null;
+      const tone = sc === null ? 'info' : (sc >= 80 && !e.inv ? 'ok' : sc >= 55 ? 'warn' : 'ko');
+      const det = [
+        sc !== null ? `${sc}%` : '',
+        (e.inTot || e.outTot) ? `IN ${e.inOk}/${e.inTot} · OUT ${e.outOk}/${e.outTot}` : '',
+        e.inv ? `⇄ ${e.inv} ${e.inv === 1 ? 'invertita' : 'invertite'}` : ''
+      ].filter(Boolean).join(' · ');
+      return {
+        icon: '⇄', cat: 'real', tone,
+        label: `Afferenze/Efferenze${e.name ? ` · ${e.name}` : ''}${modeLbl ? ` (${modeLbl})` : ''}`,
+        detail: det
+      };
     }
     if (e.kind === 'reset') {
       return {
@@ -3280,6 +3295,10 @@ function sectionRow(s, { showNb = false, review = false, showUpdated = false } =
     const exN = Object.values(s.paraExtra).filter(Boolean).length;
     if (exN) bits.push(`⭐ ${exN} in più`);
   }
+  if (typeof connSecRowBadge === 'function') {
+    const cb = connSecRowBadge(s);
+    if (cb) bits.push(esc(cb));
+  }
   const href = review ? `#/sec/${s.id}/${defaultMode(s)}` : `#/sec/${s.id}/${openMode(s)}`;
   const dupTags = isDup
     ? `<span class="dup-dot-tag" title="Ci sono ${peers.length + 1} sezioni con questo titolo">${peers.length + 1} copie</span>${isNewestDup ? '<span class="rec-newest-tag" title="La copia modificata più di recente">★ più recente</span>' : ''}`
@@ -3406,6 +3425,7 @@ function route() {
     }
     case 'incomplete': return viewIncomplete();
     case 'vie': return viewVie(p1, p2);
+    case 'conn': return viewConn(p1, p2);
     case 'ascolta': return viewListen(p1, p2);
     case 'sfoglia': return viewBrowse(p1);
     case 'attivo': return viewActive(p1);
@@ -5979,7 +5999,8 @@ const ICONS = {
   guide: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.4"/><path d="M12 16.8v.2"/></svg>',
   settings: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>',
   quiz: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/></svg>',
-  search: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>'
+  search: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+  conn: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M3 12h6M6 9l3 3-3 3M15 12h6M18 9l3 3-3 3"/></svg>'
 };
 const hueOf = str => { let h = 0; for (const ch of String(str)) h = (h * 31 + ch.codePointAt(0)) % 360; return h; };
 const foldAccents = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();

@@ -2,9 +2,9 @@
 <html lang="it">
 <head>
   <meta charset="utf-8">
-  <meta name="nb-ver" content="5.13">
+  <meta name="nb-ver" content="5.43">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Notebook – Test automatici (v5.41)</title>
+  <title>Notebook – Test automatici (v5.43)</title>
   <style>
     :root { font-family: system-ui, -apple-system, sans-serif; color-scheme: dark light; }
     body { max-width: 900px; margin: 24px auto; padding: 0 16px 60px; line-height: 1.5; background: #0f172a; color: #e2e8f0; }
@@ -37,6 +37,7 @@
   <script src="03-flashcard.js"></script>
   <script src="05-clinica.js"></script>
   <script src="09-cura.js"></script>
+  <script src="10-connessioni.js"></script>
   <script>
   (function () {
     const groups = [];
@@ -696,6 +697,73 @@
       eq(cls.length, 2, 'Deve creare 2 blocchi distinti (riga 1 e riga 2)');
       eq(cls[0].strokes.length, 2, 'Il primo blocco (in alto) deve unire le 2 parole della riga 1');
       eq(cls[1].strokes.length, 1, 'Il secondo blocco (sotto) deve contenere la riga 2');
+    });
+
+    suite('Afferenze & Efferenze (v5.43 — 10-connessioni.js)');
+    test('connNormRec normalizza segno, sinonimi, IN/OUT e conserva secIds e storico su aggiornamento', () => {
+      const prev = connNormRec({
+        name: 'Nucleo subtalamico',
+        alt: 'STN, Corpo di Luys',
+        group: 'Nuclei della base',
+        secIds: ['sec_stn'],
+        in: [{ target: 'GPe', sign: 'inibitoria', nt: 'GABA' }],
+        out: [{ target: 'GPi', sign: 'eccitatoria', nt: 'Glutammato' }],
+        hist: [{ d: '2026-12-20', mode: 'sort', s: 0.8, inOk: 1, inTot: 1, outOk: 1, outTot: 1, inv: 0 }]
+      });
+      eq(prev.kind, 'conn');
+      eq(prev.alt.length, 2);
+      eq(prev.in[0].sign, '-');
+      eq(prev.out[0].sign, '+');
+      const upd = connNormRec({
+        name: 'Nucleo subtalamico',
+        secIds: ['sec_stn2'],
+        in: [{ target: 'GPe', sign: '-' }],
+        out: [{ target: 'GPi', sign: '+' }]
+      }, prev);
+      eq(upd.id, prev.id, 'Deve mantenere lo stesso id su aggiornamento');
+      eq(upd.secIds.length, 2, 'Deve unire le sezioni collegate');
+      eq(upd.hist.length, 1, 'Deve conservare lo storico SRS');
+    });
+    test('connStats, connSecRowBadge e connGradeHintHtml espongono i risultati della struttura collegata alla sezione', () => {
+      const bakLinks = state.links.slice();
+      try {
+        const c = connNormRec({
+          name: 'Nucleo dentato',
+          secIds: ['sec_test_dent'],
+          in: [{ id: 'i1', target: 'Purkinje', sign: '-', nt: 'GABA' }],
+          out: [{ id: 'o1', target: 'Talamo VL', sign: '+', nt: 'Glutammato' }],
+          hist: [{ d: todayStr(), mode: 'sort', s: 0.5, inOk: 1, inTot: 1, outOk: 0, outTot: 1, inv: 1 }],
+          weak: { 'out:o1': { err: 1, inv: 2 } }
+        });
+        state.links.push(c);
+        const st = connStats(c);
+        eq(st.pct, 50);
+        eq(st.invN, 1);
+        const badge = connSecRowBadge({ id: 'sec_test_dent' });
+        assert(badge.includes('50%') && badge.includes('1 inv.'), badge);
+        const hint = connGradeHintHtml({ id: 'sec_test_dent' });
+        assert(hint.includes('Nucleo dentato') && hint.includes('Talamo VL'), hint);
+      } finally {
+        state.links = bakLinks;
+      }
+    });
+    test('connBuildFlashcards genera carte direzionali atomiche + carta di discriminazione per le inversioni', () => {
+      const c = connNormRec({
+        name: 'Nucleo rosso',
+        in: [{ id: 'i1', target: 'Nucleo dentato', tract: 'PCS', sign: '+' }],
+        out: [{ id: 'o1', target: 'Midollo spinale', tract: 'Fascio rubro-spinale', sign: '+' }],
+        weak: { 'in:i1': { err: 1, inv: 2 } }
+      });
+      const cards = connBuildFlashcards(c);
+      eq(cards.length, 3, '2 carte direzionali + 1 carta di discriminazione per l’inversione');
+      assert(cards[0].front.includes('Nucleo dentato → Nucleo rosso'));
+      assert(cards[2].front.includes('Discriminazione IN/OUT'));
+    });
+    test('StudyLog.formatEvent formatta correttamente gli eventi kind: conn', () => {
+      const f = StudyLog.formatEvent({ kind: 'conn', name: 'Nucleo subtalamico', mode: 'sort', score: 85, inOk: 2, inTot: 2, outOk: 2, outTot: 3, inv: 1 });
+      eq(f.icon, '⇄');
+      assert(f.label.includes('Nucleo subtalamico') && f.label.includes('Smistamento IN/OUT'), f.label);
+      assert(f.detail.includes('85%') && f.detail.includes('1 invertita'), f.detail);
     });
 
     // Render risultati
