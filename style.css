@@ -8,7 +8,7 @@
 
 :root {
   /* v5.13: la versione di questo file (l’app controlla che tutti i file siano della stessa) */
-  --nb-css-ver: '5.41';
+  --nb-css-ver: '5.42';
   --ui-font: "Bricolage Grotesque", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono-font: ui-monospace, "Cascadia Code", Consolas, monospace;
   --r-sm: 8px;
@@ -10296,4 +10296,123 @@ html.kb-open .oldock.is-min { display: none !important; }
   margin: 0 auto;
   border-radius: var(--r-md);
   border: 1px solid var(--line);
+}
+
+/* =====================================================================
+   v5.42: Fix layout Preparazione all’esame (Piano, Priorità, Domande reali)
+   Elimina lo schiacciamento 1fr+auto su tablet/sidebar mettendo il testo a
+   tutta larghezza e la barra dei pulsanti ordinata sotto con separatore.
+   ===================================================================== */
+.plan-list { gap: 10px; }
+.plan-it {
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 8px 10px;
+  align-items: start;
+  padding: 12px 14px;
+}
+.plan-chk { padding-top: 2px; }
+.plan-tx {
+  grid-column: 2;
+  min-width: 0;
+  line-height: 1.5;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+.plan-acts {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+
+.prep-list { gap: 10px; }
+.prep-row {
+  grid-template-columns: 6px minmax(0, 1fr);
+  gap: 10px 12px;
+  align-items: start;
+  padding: 12px 14px;
+}
+.prep-bar { grid-row: 1 / span 2; }
+.prep-main { grid-column: 2; min-width: 0; }
+.prep-q {
+  display: block;
+  margin: 0;
+  font-weight: 650;
+  line-height: 1.48;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+.prep-q::before {
+  content: counter(prep) ".";
+  display: inline-block;
+  margin-right: 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.prep-q .eq-n,
+.plan-tx .eq-n {
+  display: inline-block;
+  margin-right: 4px;
+  vertical-align: 1px;
+  white-space: nowrap;
+}
+.prep-acts {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+
+.plan-kind,
+.plan-diff,
+.plan-diff-btn,
+.diff-sugg,
+.diff-sugg-ok,
+.diff-sugg-no,
+.plan-adv-tag,
+.eq-nosec-tag,
+.eq-restudy-tag {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.plan-diff { margin-left: 4px; }
+.diff-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  vertical-align: middle;
+  margin-left: 2px;
+}
+.prep-real-box summary {
+  overflow-wrap: break-word;
+  word-break: normal;
+  line-height: 1.4;
+}
+
+.pdb-card,
+.pdb-exam-qs li {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.pdb-q {
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+.pdb-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-start;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
 }

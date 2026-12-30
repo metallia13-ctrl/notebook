@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.41';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.42';
 /* StudyHub Notebook — 06-app.js
    L’app intorno: impostazioni, StudyHub, link, guida, aiuto e tutorial, pagina Altro, Affianca, blocco note, Riprendi, protezione dei dati, avvio.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -1865,6 +1865,10 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.42", title: "Layout pulito in Preparazione all’esame (Piano giornaliero, Priorità e Domande reali)", html: `      <ul>
+        <li><strong>Schede leggibili a tutta larghezza</strong>: nel <em>Piano fino all’esame</em>, in <em>Tutti gli argomenti, per priorità</em> e in <em>💬 Domande reali</em> i pulsanti di azione (<em>↺ Ristudia</em>, <em>Scaletta</em>, <em>▶ Ripeti</em>, <em>Interrogami</em>) stanno ora ordinati in una barra dedicata sotto il contenuto, così titoli, badge difficoltà e domande reali non vengono più schiacciati né spezzati lettera per lettera su tablet e finestre con menu laterale aperto.</li>
+        <li><strong>Niente più parole troncate o badge spezzati</strong>: i badge (<em>facile / media / difficile</em>, <em>↑ difficile?</em>, frequenza <em>12×</em>) restano sempre su una sola riga senza sovrapporsi ai pulsanti.</li>
+      </ul>` },
   { v: "5.41", title: "Versione Essenziale dagli appunti a mano (Blocco note) + Cloze selettivo per colore pixelato", html: `      <ul>
         <li><strong>✍️ Blocco note come Versione Essenziale</strong>: dentro <em>✂️ Essenziale</em> ora puoi scegliere gli appunti scritti a mano nel <strong>Blocco note</strong> (quelli della sezione oppure qualsiasi foglio dall’archivio), in affiancamento alla Essenziale testuale. Si sincronizza anche su Google Drive insieme alla sezione.</li>
         <li><strong>🎨 Cloze selettivo per colore con sfocatura/pixelatura</strong>: scegli quale colore di evidenziatore rimane nitido e leggibile (l’app rileva automaticamente i colori usati nei tuoi fogli). Tutto il resto del foglio viene <strong>pixelato/sfocato</strong> a blocchi cliccabili: tocca un blocco per rivelarlo uno alla volta (o premi <em>Spazio</em>, oppure <em>Rivela tutto</em> / <em>Nascondi di nuovo</em>) e valuta il ripasso in fondo.</li>
