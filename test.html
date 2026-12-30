@@ -2,9 +2,9 @@
 <html lang="it">
 <head>
   <meta charset="utf-8">
-  <meta name="nb-ver" content="5.43">
+  <meta name="nb-ver" content="5.44">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Notebook – Test automatici (v5.43)</title>
+  <title>Notebook – Test automatici (v5.44)</title>
   <style>
     :root { font-family: system-ui, -apple-system, sans-serif; color-scheme: dark light; }
     body { max-width: 900px; margin: 24px auto; padding: 0 16px 60px; line-height: 1.5; background: #0f172a; color: #e2e8f0; }
@@ -764,6 +764,37 @@
       eq(f.icon, '⇄');
       assert(f.label.includes('Nucleo subtalamico') && f.label.includes('Smistamento IN/OUT'), f.label);
       assert(f.detail.includes('85%') && f.detail.includes('1 invertita'), f.detail);
+    });
+
+    suite('21. Pausa rigenerante (Nonogram, Mini-2048) e Sblocca lo studio (v5.44)');
+    test('Nonogram.cluesOf e Nonogram.isSolved riconoscono correttamente una griglia risolta', () => {
+      eq(JSON.stringify(Nonogram.cluesOf([1, 1, 0, 1, 0])), JSON.stringify([2, 1]));
+      eq(JSON.stringify(Nonogram.cluesOf([0, 0, 0, 0, 0])), JSON.stringify([0]));
+      const g = Nonogram.make(5);
+      eq(g.n, 5);
+      assert(!Nonogram.isSolved(g), 'Una griglia nuova vuota non deve risultare risolta');
+      g.cur = g.sol.slice();
+      assert(Nonogram.isSolved(g), 'Copiando la soluzione la griglia deve risultare risolta');
+    });
+    test('Mini2048.slideLine e Mini2048.move fondono correttamente e rilevano l’obiettivo finito', () => {
+      const s1 = Mini2048.slideLine([2, 2, 4, 4]);
+      eq(JSON.stringify(s1.line), JSON.stringify([4, 8, 0, 0]));
+      eq(s1.gained, 12);
+      const g = { board: [128, 128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], goal: 256, score: 0, moves: 0, won: false, keepGoing: false, over: false };
+      const r = Mini2048.move(g, 'left');
+      assert(r.moved, 'La mossa deve spostare e fondere');
+      eq(g.board[0], 256);
+      assert(g.won, 'Deve segnare vittoria al raggiungimento di 256');
+    });
+    test('Unblock genera micro-azioni da 2 minuti e gestisce le regole Se… allora…', () => {
+      const rules = Unblock.rules();
+      assert(rules.length >= 3, 'Deve avere i modelli predefiniti Se… allora…');
+      const prevSecs = state.sections;
+      state.sections = [{ id: 'ub_s1', title: 'Cervelletto', md: '## Anatomia\nTesto', srs: { due: todayStr(), history: [] } }];
+      const picks = Unblock.microStarters();
+      state.sections = prevSecs;
+      assert(picks.length >= 1, 'Deve proporre almeno una micro-azione reale');
+      assert(picks[0].t.includes('Cervelletto'), picks[0].t);
     });
 
     // Render risultati

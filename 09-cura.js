@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['09-cura.js'] = '5.39';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['09-cura.js'] = '5.44';
 /* StudyHub Notebook — 09-cura.js
    v4.72: per i giorni in cui studiare costa fatica. “Come va oggi?” e la giornata no, la ripartenza
    dolce dopo una pausa, “Solo 5 minuti”, l’ascolto delle flashcard a occhi chiusi; e, per l’app,
@@ -474,7 +474,7 @@ function careHome() {
   const r = Restart.check();
   if (r) return { html: Restart.html(r), hideNow: true, restart: r };
   const lv = Energy.level();
-  const micro = '<button class="btn sm" type="button" data-care="micro" title="Quando è difficile cominciare: una cosa piccola, poi puoi fermarti">⏱ Solo 5 minuti</button>';
+  const micro = '<button class="btn sm ub-home-btn" type="button" data-care="unblock" title="Bloccata o in doomscrolling? 10 s di stop + micro-avvio da 2 minuti e regole Se… allora…">🚀 Sblocca (2 min)</button><button class="btn sm" type="button" data-care="micro" title="Quando è difficile cominciare: una cosa piccola, poi puoi fermarti">⏱ Solo 5 minuti</button>';
   if (lv === 'no' || Energy.restart()) {
     const t = Energy.today();
     const mv = t?.moved;
@@ -527,6 +527,7 @@ function bindCareHome(info) {
   }));
   root.querySelectorAll('[data-care]').forEach(b => b.addEventListener('click', async () => {
     const k = b.dataset.care;
+    if (k === 'unblock') { Unblock.open(); return; }
     if (k === 'micro') { Micro.open(); return; }
     if (k === 'lowstim') { S().lowStim = !S().lowStim; Settings.save(); applyTheme(); updateBadge(); again(); return; }
     if (k === 'noask') { S().askEnergy = false; Settings.save(); again(); toast('Non te lo chiedo più: lo riattivi in Impostazioni → Giornate difficili'); return; }
@@ -2005,3 +2006,1000 @@ const UpdateBar = {
     });
   }
 };
+
+/* =====================================================================
+   v5.44: 🚀 Sblocca lo studio (anti-procrastinazione e anti-doomscrolling)
+   Tre leve replicate in letteratura:
+   1) Frizione intenzionale “Stop Scroll” da 10 s (ispirata a One Sec, PNAS 2023)
+   2) Micro-avvio da 2 minuti su 1 sola azione minuscola reale (abbassa l’avversione al compito)
+   3) Regole personali “Se… allora…” (Implementation Intentions, Gollwitzer & Sheeran 2006)
+      salvate in state.links ({ id: '_if_then', kind: 'ifthen' }) e sincronizzate su Drive.
+   ===================================================================== */
+const IFTHEN_ID = '_if_then';
+const IFTHEN_DEFAULTS = [
+  { id: 'r1', cue: 'mi siedo per studiare e sento voglia di aprire i social', act: 'premo 🚀 Sblocca e faccio solo 2 minuti', hits: 0 },
+  { id: 'r2', cue: 'una sezione mi sembra troppo lunga o pesante', act: 'apro la Versione Essenziale o solo la 1ª diapositiva', hits: 0 },
+  { id: 'r3', cue: 'finisce la pausa e fatico a rientrare', act: 'faccio solo 3 flashcard in scadenza', hits: 0 }
+];
+
+const Unblock = {
+  rec() { return state.links.find(l => l.id === IFTHEN_ID) || null; },
+  rules() {
+    const r = this.rec();
+    if (r && Array.isArray(r.rules)) return r.rules.slice();
+    return IFTHEN_DEFAULTS.map(x => ({ ...x }));
+  },
+  async saveRules(list) {
+    let r = this.rec();
+    if (!r) r = { id: IFTHEN_ID, kind: 'ifthen', notebookId: '_ifthen', rules: [], created: Date.now() };
+    r.rules = list.slice(0, 12);
+    await saveLink(r);
+    return r;
+  },
+  async bumpRule(id) {
+    const list = this.rules();
+    const it = list.find(x => x.id === id);
+    if (!it) return;
+    it.hits = (+it.hits || 0) + 1;
+    it.last = todayStr();
+    await this.saveRules(list);
+  },
+  // Genera micro-azioni minuscole da 2 minuti pescate dai dati reali dell'utente
+  microStarters() {
+    const out = [];
+    const cc = cardCounts(state.cards);
+    if (cc.l || cc.r) {
+      out.push({
+        k: 'cards',
+        t: 'Solo 3 flashcard in scadenza',
+        s: 'Senza guardare il totale: fai 3 carte e al suono del timer decidi se fermarti.',
+        href: '#/study/all/ripassa',
+        goal: 'Solo 3 flashcard (2 min)'
+      });
+    }
+    const ro = typeof FirstRead !== 'undefined' ? FirstRead.dueToday(liveSecs())[0] : null;
+    if (ro) {
+      out.push({
+        k: 'ro',
+        t: `Leggi solo il 1° blocco di “${ro.title}”`,
+        s: 'L’avevi solo letta: 2 minuti per rompere il ghiaccio.',
+        href: `#/sec/${ro.id}/read`,
+        goal: `1° blocco di ${ro.title}`
+      });
+    }
+    const due = liveSecs().filter(isDue).sort(sortDue)[0];
+    if (due) {
+      out.push({
+        k: 'due-pres',
+        t: `Guarda solo la 1ª diapositiva di “${due.title}”`,
+        s: 'In scadenza oggi: un solo pezzo alla volta, zero pressione.',
+        href: `#/presenta/sec/${due.id}`,
+        goal: `1ª diapositiva: ${due.title}`
+      });
+    }
+    const ex = typeof eqPrepOf === 'function' ? examTodayPick() : null;
+    if (ex && !ex.done) {
+      const q = ex.o.x.q.length > 54 ? `${ex.o.x.q.slice(0, 53)}…` : ex.o.x.q;
+      if (ex.kind === 'rev') {
+        out.push({
+          k: 'exam-ol',
+          t: `Ripeti solo la frase d’apertura: “${q}”`,
+          s: 'Piano d’esame di oggi: basta iniziare dalla prima riga della scaletta.',
+          href: `#/scaletta/eq/${ex.o.x.id}`,
+          goal: `Apertura scaletta: ${q}`
+        });
+      } else if (ex.o.secs?.[0]) {
+        out.push({
+          k: 'exam-sec',
+          t: `Leggi solo i titoli di “${ex.o.secs[0].title}”`,
+          s: 'Piano d’esame di oggi: orientamento rapido da 2 minuti.',
+          href: `#/sec/${ex.o.secs[0].id}/read`,
+          goal: `Titoli di ${ex.o.secs[0].title}`
+        });
+      }
+    }
+    const r = Resume.target();
+    if (r && !out.some(o => o.href.includes(r.sec.id))) {
+      out.push({
+        k: 'resume',
+        t: `Riprendi 2 minuti da “${r.sec.title}”`,
+        s: 'Esattamente dal punto in cui eri rimasta.',
+        href: '#/resume',
+        goal: `Riprendi: ${r.sec.title}`
+      });
+    }
+    if (!out.length) {
+      const any = liveSecs().find(s => String(s.md || '').trim());
+      if (any) {
+        out.push({
+          k: 'any',
+          t: `Leggi solo le prime 5 righe di “${any.title}”`,
+          s: 'Il passo più piccolo possibile per riaccendere il flusso.',
+          href: `#/sec/${any.id}/read`,
+          goal: `Prime righe: ${any.title}`
+        });
+      }
+    }
+    return out;
+  },
+  open({ skipFriction = false } = {}) {
+    if ($('#modalRoot').children.length) return;
+    const starters = this.microStarters();
+    let pickIdx = 0;
+    let phase = skipFriction ? 'start' : 'stop'; // 'stop' (10s) | 'start' (2 min) | 'rules'
+    let secLeft = 10;
+    let timer = 0;
+    let activeRuleId = '';
+
+    const sh = openSheet('<div id="ubRoot"></div>', {
+      label: 'Sblocca lo studio',
+      onClose: () => { clearInterval(timer); }
+    });
+    const root = $('#ubRoot', sh.el);
+
+    const stopTimer = () => { clearInterval(timer); timer = 0; };
+
+    const startFrictionCountdown = () => {
+      stopTimer();
+      secLeft = 10;
+      timer = setInterval(() => {
+        secLeft--;
+        const num = $('#ubSec', root);
+        const bar = $('#ubBar', root);
+        const cue = $('#ubBreathCue', root);
+        if (num) num.textContent = secLeft > 0 ? `${secLeft}s` : '✓';
+        if (bar) bar.style.width = `${Math.min(100, ((10 - Math.max(0, secLeft)) / 10) * 100)}%`;
+        if (cue) cue.textContent = secLeft > 5 ? 'Inspira piano dal naso…' : secLeft > 0 ? 'Espira lungo dalla bocca…' : 'Pronta a scegliere con calma.';
+        if (secLeft <= 0) {
+          stopTimer();
+          setTimeout(() => { if (phase === 'stop' && root.isConnected) { phase = 'start'; draw(); } }, 450);
+        }
+      }, 1000);
+    };
+
+    const draw = () => {
+      const rules = this.rules();
+      const topRule = rules[0] || null;
+      if (phase === 'stop') {
+        root.innerHTML = `
+          <div class="ub-stop">
+            <span class="ub-k">🛑 Stop Scroll · 10 secondi</span>
+            <h2>Fermati un respiro prima di scorrere</h2>
+            <p class="sheet-sub">Quando il compito sembra grosso, il cervello cerca sollievo immediato. Dieci secondi di pausa bastano per passare dal pilota automatico a una scelta tua.</p>
+            <div class="ub-ring-wrap">
+              <div class="ub-ring"><b id="ubSec">${secLeft}s</b></div>
+              <span class="ub-bcue" id="ubBreathCue">Inspira piano dal naso…</span>
+              <div class="ub-prog"><i id="ubBar" style="width:${((10 - secLeft) / 10) * 100}%"></i></div>
+            </div>
+            ${topRule ? `<blockquote class="ub-rule-quote"><b>Se</b> ${esc(topRule.cue)} → <b>allora</b> ${esc(topRule.act)}</blockquote>` : ''}
+            <div class="modal-actions ub-acts">
+              <button type="button" class="btn ghost" data-ub="rules">📋 Le mie regole (${rules.length})</button>
+              <button type="button" class="btn ghost" data-ub="close">Chiudi</button>
+              <button type="button" class="btn primary" data-ub="go-start">Salta e inizia 2 min →</button>
+            </div>
+          </div>`;
+        startFrictionCountdown();
+        return;
+      }
+
+      stopTimer();
+      if (phase === 'rules') {
+        root.innerHTML = `
+          <h2>📋 Regole “Se… allora…”</h2>
+          <p class="sheet-sub">Le <em>Implementation Intentions</em> (Gollwitzer &amp; Sheeran) collegano in anticipo un momento critico a una micro-azione precisa, riducendo lo sforzo di decidere sul momento. Si sincronizzano su Google Drive.</p>
+          <ul class="ub-rules-list">
+            ${rules.map(r => `
+              <li class="ub-rule-it">
+                <div class="ub-rule-txt">
+                  <span><b>Se</b> ${esc(r.cue)}</span>
+                  <span><b>→ allora</b> ${esc(r.act)}</span>
+                  ${r.hits ? `<small class="muted-inline">usata ${r.hits} ${r.hits === 1 ? 'volta' : 'volte'}</small>` : ''}
+                </div>
+                <button type="button" class="btn sm ghost danger" data-ub-del="${esc(r.id)}" aria-label="Elimina regola">✕</button>
+              </li>`).join('') || '<li class="hint">Nessuna regola ancora. Aggiungine una qui sotto.</li>'}
+          </ul>
+          <div class="ub-rule-form">
+            <label class="field"><span>Se… <small class="muted-inline">(il momento in cui ti blocchi)</small></span>
+              <input class="input" id="ubCue" maxlength="120" placeholder="Es. mi siedo dopo pranzo e prendo il telefono"></label>
+            <label class="field"><span>Allora… <small class="muted-inline">(la micro-azione da 2 minuti)</small></span>
+              <input class="input" id="ubAct" maxlength="120" placeholder="Es. apro 🚀 Sblocca e faccio 3 flashcard"></label>
+            <button type="button" class="btn sm" data-ub="add-rule">＋ Aggiungi regola</button>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn primary" data-ub="go-start">← Torna al micro-avvio</button>
+          </div>`;
+        return;
+      }
+
+      // phase === 'start': scelta micro-azione da 2 minuti
+      const cur = starters.length ? starters[pickIdx % starters.length] : null;
+      root.innerHTML = `
+        <span class="ub-k">🚀 Micro-avvio · solo 2 minuti</span>
+        <h2>Qual è la cosa più piccola che puoi fare adesso?</h2>
+        <p class="sheet-sub">Impegno minimo: <b>2 minuti</b>. Quando suona il timer puoi chiudere davvero senza sensi di colpa — spesso però, rotto il ghiaccio, viene naturale continuare.</p>
+        ${cur ? `
+          <div class="ub-card">
+            <div class="ub-card-main">
+              <strong>${esc(cur.t)}</strong>
+              <span>${esc(cur.s)}</span>
+            </div>
+            <div class="ub-card-acts">
+              <button type="button" class="btn primary" data-ub="launch2">▶ Inizia 2 minuti</button>
+              <button type="button" class="btn" data-ub="launch5">5 min</button>
+              ${starters.length > 1 ? '<button type="button" class="btn sm ghost" data-ub="next" title="Proponi un’altra micro-azione">↻ Un’altra</button>' : ''}
+            </div>
+          </div>` : '<p class="hint">Importa prima una sezione o qualche flashcard per avere un micro-avvio automatico.</p>'}
+        ${rules.length ? `
+          <div class="ub-rules-pick">
+            <div class="ub-rp-head">
+              <span>Quale regola “Se… allora…” stai usando?</span>
+              <button type="button" class="link-btn" data-ub="rules">Modifica</button>
+            </div>
+            <div class="ub-rp-chips">
+              ${rules.slice(0, 4).map(r => `<button type="button" class="ub-rp-chip${activeRuleId === r.id ? ' on' : ''}" data-ub-rule="${esc(r.id)}" aria-pressed="${activeRuleId === r.id}"><b>Se</b> ${esc(r.cue)} → ${esc(r.act)}</button>`).join('')}
+            </div>
+          </div>` : ''}
+        <div class="modal-actions ub-acts">
+          <button type="button" class="btn ghost" data-ub="breath">🫁 1 min di respiro prima</button>
+          <button type="button" class="btn ghost" data-ub="rules">📋 Regole</button>
+          <button type="button" class="btn ghost" data-ub="close">Chiudi</button>
+        </div>`;
+    };
+
+    draw();
+
+    root.addEventListener('click', async e => {
+      const del = e.target.closest('[data-ub-del]');
+      if (del) {
+        const next = this.rules().filter(x => x.id !== del.dataset.ubDel);
+        await this.saveRules(next);
+        draw();
+        return;
+      }
+      const rb = e.target.closest('[data-ub-rule]');
+      if (rb) {
+        activeRuleId = activeRuleId === rb.dataset.ubRule ? '' : rb.dataset.ubRule;
+        draw();
+        return;
+      }
+      const act = e.target.closest('[data-ub]')?.dataset.ub;
+      if (!act) return;
+      if (act === 'close') { sh.close(); return; }
+      if (act === 'go-start') { phase = 'start'; draw(); return; }
+      if (act === 'rules') { phase = 'rules'; draw(); return; }
+      if (act === 'next') { pickIdx = (pickIdx + 1) % Math.max(1, starters.length); draw(); return; }
+      if (act === 'breath') { sh.close(); go('#/pausa/breath'); return; }
+      if (act === 'add-rule') {
+        const cue = ($('#ubCue', root)?.value || '').trim().replace(/^se\s+/i, '');
+        const ra = ($('#ubAct', root)?.value || '').trim().replace(/^allora\s+/i, '');
+        if (!cue || !ra) { toast('Compila sia “Se…” sia “Allora…”'); return; }
+        const list = this.rules();
+        list.unshift({ id: uid(), cue, act: ra, hits: 0 });
+        await this.saveRules(list);
+        toast('Regola “Se… allora…” salvata');
+        draw();
+        return;
+      }
+      if (act === 'launch2' || act === 'launch5') {
+        const cur = starters.length ? starters[pickIdx % starters.length] : null;
+        if (!cur) return;
+        const mins = act === 'launch5' ? 5 : 2;
+        if (activeRuleId) await this.bumpRule(activeRuleId);
+        sh.close();
+        Focus.startMicro(cur.goal, cur.href, mins);
+      }
+    });
+  }
+};
+
+/* =====================================================================
+   v4.91 + v5.44: Hub ☕ Pausa rigenerante (il tempo qui NON conta come studio)
+   5 modalità scientificamente fondate:
+   1) 🧩 Sudoku (logica visiva, salvato)
+   2) 🟦 Nonogram 5×5 / 7×7 (micro-puzzle visuo-spaziale a chiusura netta)
+   3) 🔢 Mini-2048 con obiettivo finito (256 / 512 / 1024 — zero loop infinito)
+   4) 🌑 Riposo vigile / Waking Rest (3–5 min senza stimoli per consolidare)
+   5) 🫁 Sospiri ciclici / Cyclic Sighing (doppia inspirazione + espirazione lunga)
+   ===================================================================== */
+const Sudoku = {
+  KEY: 'nb-sudoku',
+  load() { try { return JSON.parse(localStorage.getItem(this.KEY) || 'null'); } catch { return null; } },
+  save(g) { try { localStorage.setItem(this.KEY, JSON.stringify(g)); } catch { /* niente */ } },
+  solve(b, count = false, limit = 2) {
+    let found = 0;
+    const g = b.slice();
+    const ok = (i, v) => {
+      const r = Math.floor(i / 9), c = i % 9, br = r - r % 3, bc = c - c % 3;
+      for (let k = 0; k < 9; k++) if (g[r * 9 + k] === v || g[k * 9 + c] === v || g[(br + Math.floor(k / 3)) * 9 + bc + k % 3] === v) return false;
+      return true;
+    };
+    const rec = () => {
+      let best = -1, bestOpts = null;
+      for (let i = 0; i < 81; i++) if (!g[i]) {
+        const opts = []; for (let v = 1; v <= 9; v++) if (ok(i, v)) opts.push(v);
+        if (!opts.length) return false;
+        if (!bestOpts || opts.length < bestOpts.length) { best = i; bestOpts = opts; if (opts.length === 1) break; }
+      }
+      if (best < 0) { found++; return !count || found >= limit; }
+      const opts = count ? bestOpts : bestOpts.sort(() => Math.random() - 0.5);
+      for (const v of opts) { g[best] = v; if (rec()) return true; }
+      g[best] = 0;
+      return false;
+    };
+    const r = rec();
+    return count ? found : (r ? g : null);
+  },
+  make(level) {
+    const full = this.solve(Array(81).fill(0));
+    const puz = full.slice();
+    const target = { easy: 38, mid: 31, hard: 26 }[level] || 32;
+    const order = [...Array(81).keys()].sort(() => Math.random() - 0.5);
+    let filled = 81;
+    for (const i of order) {
+      if (filled <= target) break;
+      const keep = puz[i]; puz[i] = 0;
+      if (this.solve(puz, true, 2) !== 1) puz[i] = keep; else filled--;
+    }
+    return { level, puz, sol: full, cur: puz.slice(), notes: Array(81).fill(0), t0: Date.now(), spent: 0, errors: 0, done: false };
+  }
+};
+
+/* ---------- 🟦 Nonogram (5×5 e 7×7, micro-puzzle visuo-spaziale a chiusura netta) ---------- */
+const Nonogram = {
+  KEY: 'nb-nonogram',
+  load() { try { return JSON.parse(localStorage.getItem(this.KEY) || 'null'); } catch { return null; } },
+  save(g) { try { localStorage.setItem(this.KEY, JSON.stringify(g)); } catch { /* niente */ } },
+  cluesOf(line) {
+    const out = [];
+    let run = 0;
+    for (const v of line) {
+      if (v === 1) run++;
+      else if (run) { out.push(run); run = 0; }
+    }
+    if (run) out.push(run);
+    return out.length ? out : [0];
+  },
+  gridClues(grid, n) {
+    const rows = [], cols = [];
+    for (let r = 0; r < n; r++) rows.push(this.cluesOf(grid.slice(r * n, (r + 1) * n)));
+    for (let c = 0; c < n; c++) {
+      const col = [];
+      for (let r = 0; r < n; r++) col.push(grid[r * n + c]);
+      cols.push(this.cluesOf(col));
+    }
+    return { rows, cols };
+  },
+  sameClue(a, b) {
+    return a.length === b.length && a.every((v, i) => v === b[i]);
+  },
+  isSolved(g) {
+    if (!g || !Array.isArray(g.cur)) return false;
+    const n = g.n;
+    const curBin = g.cur.map(v => (v === 1 ? 1 : 0));
+    const curC = this.gridClues(curBin, n);
+    return curC.rows.every((r, i) => this.sameClue(r, g.rowClues[i]))
+      && curC.cols.every((c, i) => this.sameClue(c, g.colClues[i]));
+  },
+  make(n = 5) {
+    const size = n === 7 ? 7 : 5;
+    let sol = null;
+    for (let tries = 0; tries < 40; tries++) {
+      const g = Array.from({ length: size * size }, () => (Math.random() < (size === 5 ? 0.56 : 0.54) ? 1 : 0));
+      const { rows, cols } = this.gridClues(g, size);
+      const okRows = rows.every(r => r[0] > 0 && !(r.length === 1 && r[0] === size));
+      const okCols = cols.every(c => c[0] > 0 && !(c.length === 1 && c[0] === size));
+      const filled = g.reduce((a, b) => a + b, 0);
+      if (okRows && okCols && filled >= Math.floor(size * size * 0.42) && filled <= Math.ceil(size * size * 0.68)) {
+        sol = g;
+        break;
+      }
+    }
+    if (!sol) {
+      sol = Array.from({ length: size * size }, (_, i) => ((i + Math.floor(i / size)) % 2 === 0 ? 1 : 0));
+    }
+    const { rows, cols } = this.gridClues(sol, size);
+    return { n: size, sol, cur: Array(size * size).fill(0), rowClues: rows, colClues: cols, spent: 0, done: false };
+  }
+};
+
+/* ---------- 🔢 Mini-2048 con obiettivo finito (256 / 512 / 1024 — chiusura netta) ---------- */
+const Mini2048 = {
+  KEY: 'nb-mini2048',
+  BEST_KEY: 'nb-mini2048-best',
+  load() { try { return JSON.parse(localStorage.getItem(this.KEY) || 'null'); } catch { return null; } },
+  save(g) { try { localStorage.setItem(this.KEY, JSON.stringify(g)); } catch { /* niente */ } },
+  best() { try { return +localStorage.getItem(this.BEST_KEY) || 0; } catch { return 0; } },
+  saveBest(sc) { if (sc > this.best()) { try { localStorage.setItem(this.BEST_KEY, String(sc)); } catch { /* niente */ } } },
+  spawn(board) {
+    const empty = [];
+    for (let i = 0; i < 16; i++) if (!board[i]) empty.push(i);
+    if (!empty.length) return -1;
+    const at = empty[Math.floor(Math.random() * empty.length)];
+    board[at] = Math.random() < 0.88 ? 2 : 4;
+    return at;
+  },
+  make(goal = 256) {
+    const target = [256, 512, 1024].includes(+goal) ? +goal : 256;
+    const board = Array(16).fill(0);
+    this.spawn(board);
+    this.spawn(board);
+    return { board, goal: target, score: 0, moves: 0, won: false, keepGoing: false, over: false };
+  },
+  slideLine(line) {
+    const nz = line.filter(v => v > 0);
+    const out = [];
+    let gained = 0;
+    for (let i = 0; i < nz.length; i++) {
+      if (i + 1 < nz.length && nz[i] === nz[i + 1]) {
+        const v = nz[i] * 2;
+        out.push(v);
+        gained += v;
+        i++;
+      } else {
+        out.push(nz[i]);
+      }
+    }
+    while (out.length < 4) out.push(0);
+    return { line: out, gained };
+  },
+  canMove(b) {
+    for (let i = 0; i < 16; i++) {
+      if (!b[i]) return true;
+      const r = Math.floor(i / 4), c = i % 4;
+      if (c < 3 && b[i] === b[i + 1]) return true;
+      if (r < 3 && b[i] === b[i + 4]) return true;
+    }
+    return false;
+  },
+  move(g, dir) {
+    if (!g || g.over || (g.won && !g.keepGoing)) return { moved: false };
+    const b = g.board.slice();
+    let changed = false, gained = 0;
+    const getLine = k => {
+      if (dir === 'left') return [b[k * 4], b[k * 4 + 1], b[k * 4 + 2], b[k * 4 + 3]];
+      if (dir === 'right') return [b[k * 4 + 3], b[k * 4 + 2], b[k * 4 + 1], b[k * 4]];
+      if (dir === 'up') return [b[k], b[k + 4], b[k + 8], b[k + 12]];
+      return [b[k + 12], b[k + 8], b[k + 4], b[k]];
+    };
+    const setLine = (k, ln) => {
+      const idxs = dir === 'left' ? [k * 4, k * 4 + 1, k * 4 + 2, k * 4 + 3]
+        : dir === 'right' ? [k * 4 + 3, k * 4 + 2, k * 4 + 1, k * 4]
+        : dir === 'up' ? [k, k + 4, k + 8, k + 12]
+        : [k + 12, k + 8, k + 4, k];
+      idxs.forEach((pos, j) => {
+        if (b[pos] !== ln[j]) changed = true;
+        b[pos] = ln[j];
+      });
+    };
+    for (let k = 0; k < 4; k++) {
+      const res = this.slideLine(getLine(k));
+      setLine(k, res.line);
+      gained += res.gained;
+    }
+    if (!changed) return { moved: false };
+    const spawned = this.spawn(b);
+    g.board = b;
+    g.score += gained;
+    g.moves = (g.moves || 0) + 1;
+    this.saveBest(g.score);
+    const maxTile = Math.max(...b);
+    if (!g.won && maxTile >= g.goal) g.won = true;
+    g.over = !this.canMove(b);
+    this.save(g);
+    return { moved: true, gained, spawned };
+  }
+};
+
+// Breve suono dolce (campanella morbida) tramite Web Audio alla fine del Riposo vigile o dei Sospiri ciclici
+function pauseSoftChime() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    const ctx = new AC();
+    const now = ctx.currentTime;
+    [523.25, 659.25].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + i * 0.22);
+      gain.gain.setValueAtTime(0.0001, now + i * 0.22);
+      gain.gain.exponentialRampToValueAtTime(0.12, now + i * 0.22 + 0.05);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.22 + 1.1);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + i * 0.22);
+      osc.stop(now + i * 0.22 + 1.15);
+    });
+    setTimeout(() => { try { ctx.close(); } catch { /* niente */ } }, 1800);
+  } catch { /* niente */ }
+  try { navigator.vibrate?.([70, 60, 90]); } catch { /* niente */ }
+}
+
+const PAUSE_TABS = [
+  ['nonogram', '🟦 Nonogram', 'Micro-puzzle visivo (2–4 min)'],
+  ['2048', '🔢 Mini-2048', 'Obiettivo finito 256 / 512 / 1024'],
+  ['sudoku', '🧩 Sudoku', 'Logica classica con note'],
+  ['rest', '🌑 Riposo vigile', '3–5 min senza stimoli per consolidare'],
+  ['breath', '🫁 Sospiri ciclici', 'Doppia inspirazione + espirazione lunga']
+];
+const PAUSE_TAB_KEY = 'nb-pause-tab';
+
+function viewPause(initialTab = '') {
+  let tab = PAUSE_TABS.some(x => x[0] === initialTab) ? initialTab : (() => {
+    try { const s = localStorage.getItem(PAUSE_TAB_KEY); return PAUSE_TABS.some(x => x[0] === s) ? s : 'nonogram'; } catch { return 'nonogram'; }
+  })();
+  const setTab = next => {
+    tab = next;
+    try { localStorage.setItem(PAUSE_TAB_KEY, tab); } catch { /* niente */ }
+  };
+
+  // Timer globale della pausa (per avvisi morbidi a 5 e 10 min)
+  const pauseStartedAt = Date.now();
+  let warned5 = false, warned10 = false;
+  const fmtSec = sec => { const s = Math.max(0, Math.floor(sec)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+  const fmtMs = ms => fmtSec(ms / 1000);
+
+  // Stato Sudoku
+  let sd = Sudoku.load();
+  let sdSel = -1, sdNote = false;
+  let sdBase = sd ? sd.spent || 0 : 0, sdSince = Date.now();
+  const sdElapsed = () => (sd && sd.done ? sd.spent : sdBase + (Date.now() - sdSince));
+  const sdPersist = () => { if (sd) Sudoku.save({ ...sd, spent: sdElapsed() }); };
+  const SD_LV = { easy: 'Facile', mid: 'Medio', hard: 'Difficile' };
+
+  // Stato Nonogram
+  let ng = Nonogram.load();
+  if (!ng || !Array.isArray(ng.cur)) { ng = Nonogram.make(5); Nonogram.save(ng); }
+  let ngTool = 'fill'; // 'fill' | 'mark'
+  let ngBase = ng.spent || 0, ngSince = Date.now();
+  const ngElapsed = () => (ng.done ? ng.spent : ngBase + (Date.now() - ngSince));
+  const ngPersist = () => { if (ng) Nonogram.save({ ...ng, spent: ngElapsed() }); };
+
+  // Stato Mini-2048
+  let m2 = Mini2048.load();
+  if (!m2 || !Array.isArray(m2.board)) { m2 = Mini2048.make(256); Mini2048.save(m2); }
+  let m2LastSpawn = -1;
+
+  // Stato Riposo vigile (Waking Rest)
+  let wrMins = 3, wrActive = false, wrDone = false, wrUntil = 0, wrWake = null;
+  const wrReleaseWake = () => { if (wrWake) { try { wrWake.release(); } catch { /* niente */ } wrWake = null; } };
+
+  // Stato Sospiri ciclici (Cyclic Sighing: 2.5s in1, 1.2s in2, 6.0s out = 9.7s/ciclo)
+  const CS_PHASES = [
+    { key: 'in1', label: 'Inspira dal naso', sub: 'Riempi i polmoni con calma', ms: 2500 },
+    { key: 'in2', label: '+ Secondo micro-inspiro', sub: 'Un piccolo sorso d’aria extra dal naso', ms: 1200 },
+    { key: 'out', label: 'Espira lentamente', sub: 'Lascia andare tutta l’aria dalla bocca', ms: 6000 }
+  ];
+  const CS_CYCLE = CS_PHASES.reduce((a, p) => a + p.ms, 0);
+  let csMins = 2, csActive = false, csDone = false, csStart = 0, csUntil = 0, csRaf = 0;
+
+  const stopTimers = () => {
+    cancelAnimationFrame(csRaf);
+    csRaf = 0;
+    wrReleaseWake();
+    document.body.classList.remove('wr-dark-on');
+  };
+
+  setView('<div id="pzWrap"></div>');
+  const wrap = $('#pzWrap');
+
+  const navBarHtml = () => `
+    <header class="page-head pz-head">
+      <div>
+        <h1>☕ Pausa rigenerante</h1>
+        <p class="lede">Stacca bene per 2–5 minuti: il tempo passato qui <b>non conta</b> come studio nelle statistiche.</p>
+      </div>
+      <div class="inline">
+        <button type="button" class="btn sm" data-pz="unblock" title="Pronta a riprendere? Micro-avvio da 2 minuti">🚀 Riprendi (2 min)</button>
+        <button type="button" class="btn sm ghost" data-pz="back">Torna indietro</button>
+      </div>
+    </header>
+    <div class="pz-tabs" role="tablist" aria-label="Scegli il tipo di pausa">
+      ${PAUSE_TABS.map(([k, l, tip]) => `<button type="button" role="tab" class="sf-chip${tab === k ? ' on' : ''}" data-pz-tab="${k}" aria-selected="${tab === k}" title="${esc(tip)}">${l}</button>`).join('')}
+    </div>`;
+
+  const renderNonogram = () => {
+    const n = ng.n;
+    const curBin = ng.cur.map(v => (v === 1 ? 1 : 0));
+    const curC = Nonogram.gridClues(curBin, n);
+    const rowOk = ng.rowClues.map((rc, i) => Nonogram.sameClue(rc, curC.rows[i]));
+    const colOk = ng.colClues.map((cc, i) => Nonogram.sameClue(cc, curC.cols[i]));
+    const solvedRows = rowOk.filter(Boolean).length;
+    const solvedCols = colOk.filter(Boolean).length;
+    return `
+      <section class="pz-card">
+        <div class="pz-subhead">
+          <div>
+            <h2>🟦 Nonogram ${n}×${n}</h2>
+            <p class="hint">I numeri indicano i blocchi consecutivi da riempire in ogni riga e colonna · <span id="ngT">${fmtMs(ngElapsed())}</span> · ${solvedRows + solvedCols}/${n * 2} completati.</p>
+          </div>
+          <div class="inline">
+            <button type="button" class="btn sm ${n === 5 ? 'primary' : 'ghost'}" data-ng-new="5">5×5 (lampo)</button>
+            <button type="button" class="btn sm ${n === 7 ? 'primary' : 'ghost'}" data-ng-new="7">7×7 (medio)</button>
+          </div>
+        </div>
+        ${ng.done ? `<div class="sd-win">🎉 Schema completato in ${fmtMs(ng.spent)}! <div class="inline" style="justify-content:center;margin-top:8px"><button type="button" class="btn primary" data-pz="unblock">🚀 Riprendi con 2 min</button><button type="button" class="btn" data-ng-new="${n}">Un altro ${n}×${n}</button></div></div>` : ''}
+        <div class="ng-mode" role="group" aria-label="Strumento Nonogram">
+          <button type="button" class="btn sm ${ngTool === 'fill' ? 'primary' : 'ghost'}" data-ng-tool="fill" aria-pressed="${ngTool === 'fill'}">■ Riempi</button>
+          <button type="button" class="btn sm ${ngTool === 'mark' ? 'primary' : 'ghost'}" data-ng-tool="mark" aria-pressed="${ngTool === 'mark'}">✕ Escludi</button>
+          <button type="button" class="btn sm ghost" data-ng="clear" title="Svuota la griglia">↺ Azzera</button>
+          <small class="muted-inline kbd-hint">Tasto destro = ✕</small>
+        </div>
+        <div class="ng-board n-${n}" style="--n:${n}" role="grid" aria-label="Nonogram ${n} per ${n}">
+          <div class="ng-corner" aria-hidden="true"></div>
+          ${ng.colClues.map((cc, c) => `<div class="ng-clue col${colOk[c] ? ' ok' : ''}">${cc.map(v => `<span>${v}</span>`).join('')}</div>`).join('')}
+          ${Array.from({ length: n }, (_, r) => `
+            <div class="ng-clue row${rowOk[r] ? ' ok' : ''}">${ng.rowClues[r].map(v => `<span>${v}</span>`).join('')}</div>
+            ${Array.from({ length: n }, (_, c) => {
+              const idx = r * n + c;
+              const v = ng.cur[idx];
+              return `<button type="button" class="ng-cell${v === 1 ? ' fill' : v === 2 ? ' mark' : ''}" data-ng-c="${idx}" aria-label="Riga ${r + 1}, colonna ${c + 1}${v === 1 ? ', piena' : v === 2 ? ', esclusa' : ''}">${v === 2 ? '×' : ''}</button>`;
+            }).join('')}
+          `).join('')}
+        </div>
+      </section>`;
+  };
+
+  const render2048 = () => {
+    const maxTile = Math.max(0, ...m2.board);
+    const progPct = Math.min(100, Math.round((Math.log2(Math.max(2, maxTile)) / Math.log2(m2.goal)) * 100));
+    return `
+      <section class="pz-card">
+        <div class="pz-subhead">
+          <div>
+            <h2>🔢 Mini-2048 · Obiettivo ${m2.goal}</h2>
+            <p class="hint">Unisci le tessere uguali fino a <b>${m2.goal}</b> (chiusura netta, niente loop infinito). Punti: <b>${m2.score}</b> · Record: <b>${Mini2048.best()}</b>.</p>
+          </div>
+          <div class="inline">
+            ${[256, 512, 1024].map(g => `<button type="button" class="btn sm ${m2.goal === g ? 'primary' : 'ghost'}" data-m2-new="${g}">${g}</button>`).join('')}
+          </div>
+        </div>
+        <div class="m2-prog-wrap" aria-label="Avanzamento verso ${m2.goal}">
+          <div class="m2-prog"><i style="width:${progPct}%"></i></div>
+          <span>Tessera max: <b>${maxTile}</b> / ${m2.goal}</span>
+        </div>
+        ${m2.won && !m2.keepGoing ? `<div class="sd-win">🎉 Obiettivo ${m2.goal} raggiunto in ${m2.moves} mosse! <div class="inline" style="justify-content:center;margin-top:8px"><button type="button" class="btn primary" data-pz="unblock">🚀 Riprendi con 2 min</button><button type="button" class="btn ghost" data-m2="keep">Continua ancora un po’</button><button type="button" class="btn" data-m2-new="${m2.goal}">Nuova</button></div></div>` : ''}
+        ${m2.over ? `<div class="sd-win">Partita conclusa (${m2.score} punti)! <div class="inline" style="justify-content:center;margin-top:8px"><button type="button" class="btn primary" data-pz="unblock">🚀 Riprendi con 2 min</button><button type="button" class="btn" data-m2-new="${m2.goal}">Riprova</button></div></div>` : ''}
+        <div class="m2-board" id="m2Board" role="grid" aria-label="Griglia Mini-2048">
+          ${m2.board.map((v, i) => `<div class="m2-tile v-${v}${i === m2LastSpawn ? ' is-new' : ''}">${v || ''}</div>`).join('')}
+        </div>
+        <div class="m2-dpad" role="group" aria-label="Controlli direzione">
+          <span></span><button type="button" class="btn sm" data-m2-dir="up" aria-label="Su">↑</button><span></span>
+          <button type="button" class="btn sm" data-m2-dir="left" aria-label="Sinistra">←</button>
+          <button type="button" class="btn sm" data-m2-dir="down" aria-label="Giù">↓</button>
+          <button type="button" class="btn sm" data-m2-dir="right" aria-label="Destra">→</button>
+        </div>
+        <p class="hint" style="text-align:center;margin:4px 0 0">Scorri col dito sulla griglia oppure usa le frecce (o WASD) sulla tastiera.</p>
+      </section>`;
+  };
+
+  const renderSudoku = () => {
+    if (!sd) {
+      return `
+        <section class="pz-card">
+          <h2>🧩 Sudoku</h2>
+          <p class="hint">Scegli il livello per una partita rapida: resta salvata anche se torni a studiare a metà.</p>
+          <div class="sd-new">${Object.entries(SD_LV).map(([k, l]) => `<button type="button" class="btn ${k === 'mid' ? 'primary' : ''}" data-sd-new="${k}">${l}</button>`).join('')}</div>
+        </section>`;
+    }
+    const conflicts = new Set();
+    sd.cur.forEach((v, i) => { if (v && v !== sd.sol[i]) conflicts.add(i); });
+    const sv = sdSel >= 0 ? sd.cur[sdSel] : 0;
+    const peers = i => { if (sdSel < 0) return false; const r = Math.floor(i / 9), c = i % 9, sr = Math.floor(sdSel / 9), scc = sdSel % 9; return r === sr || c === scc || (Math.floor(r / 3) === Math.floor(sr / 3) && Math.floor(c / 3) === Math.floor(scc / 3)); };
+    const counts = Array(10).fill(0); sd.cur.forEach((v, i) => { if (v && v === sd.sol[i]) counts[v]++; });
+    return `
+      <section class="pz-card">
+        <div class="pz-subhead">
+          <div>
+            <h2>🧩 Sudoku ${SD_LV[sd.level]}</h2>
+            <p class="hint"><span id="sdT">${fmtMs(sdElapsed())}</span> · ${sd.errors} ${sd.errors === 1 ? 'errore' : 'errori'}.</p>
+          </div>
+          <button type="button" class="btn sm ghost" data-sd-menu>Cambia livello</button>
+        </div>
+        ${sd.done ? `<div class="sd-win">🎉 Risolto in ${fmtMs(sd.spent)}! <div class="inline" style="justify-content:center;margin-top:8px"><button type="button" class="btn primary" data-pz="unblock">🚀 Riprendi con 2 min</button><button type="button" class="btn" data-sd-new="${sd.level}">Un altro</button></div></div>` : ''}
+        <div class="sd-grid" role="grid" aria-label="Sudoku">${sd.cur.map((v, i) => {
+          const fixed = !!sd.puz[i];
+          const cls = ['sd-c', fixed ? 'fx' : '', i === sdSel ? 'sel' : '', peers(i) && i !== sdSel ? 'peer' : '', v && sv && v === sv ? 'same' : '', conflicts.has(i) ? 'bad' : '', i % 3 === 2 && i % 9 !== 8 ? 'br' : '', Math.floor(i / 9) % 3 === 2 && i < 72 ? 'bb' : ''].filter(Boolean).join(' ');
+          const notes = !v && sd.notes[i] ? `<span class="sd-notes">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<i>${sd.notes[i] & (1 << n) ? n : ''}</i>`).join('')}</span>` : '';
+          return `<button type="button" class="${cls}" data-sd="${i}" aria-label="Riga ${Math.floor(i / 9) + 1}, colonna ${i % 9 + 1}${v ? `: ${v}` : ''}">${v || ''}${notes}</button>`;
+        }).join('')}</div>
+        <div class="sd-pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button type="button" class="sd-k ${counts[n] >= 9 ? 'full' : ''}" data-sdk="${n}">${n}</button>`).join('')}
+          <button type="button" class="sd-k sd-k2 ${sdNote ? 'on' : ''}" data-sdk="notes" aria-pressed="${sdNote}">✎ Note</button>
+          <button type="button" class="sd-k sd-k2" data-sdk="0">⌫</button>
+        </div>
+      </section>`;
+  };
+
+  const renderWakingRest = () => {
+    const leftSec = wrActive ? Math.max(0, Math.ceil((wrUntil - Date.now()) / 1000)) : wrMins * 60;
+    if (wrActive) {
+      document.body.classList.add('wr-dark-on');
+      return `
+        <section class="wr-stage" role="timer" aria-live="off">
+          <div class="wr-inner">
+            <span class="wr-dot" aria-hidden="true"></span>
+            <p class="wr-t" id="wrT">${fmtSec(leftSec)}</p>
+            <p class="wr-msg">Chiudi gli occhi o guarda lontano. Nessuno stimolo: il cervello sta consolidando ciò che hai appena studiato.</p>
+            <button type="button" class="btn sm ghost wr-stop" data-wr="stop">Termina prima</button>
+          </div>
+        </section>`;
+    }
+    document.body.classList.remove('wr-dark-on');
+    return `
+      <section class="pz-card wr-card">
+        <h2>🌑 Riposo vigile (Waking Rest)</h2>
+        <p class="hint">Studi sperimentali sul consolidamento mnestico (Wamsley; Brokaw et al.) mostrano che <b>3–5 minuti di riposo sveglio senza stimoli</b> subito dopo uno studio denso favoriscono la riattivazione ippocampale e migliorano il ricordo molto più dello scorrere il telefono.</p>
+        ${wrDone ? `<div class="sd-win">✨ Riposo completato! La memoria ha avuto spazio per sedimentare. <div class="inline" style="justify-content:center;margin-top:8px"><button type="button" class="btn primary" data-pz="unblock">🚀 Riprendi con 2 min</button><button type="button" class="btn ghost" data-pz="back">Torna agli appunti</button></div></div>` : ''}
+        <div class="inline wr-durs" role="group" aria-label="Durata riposo vigile">
+          ${[3, 5].map(m => `<button type="button" class="btn ${wrMins === m ? 'primary' : 'ghost'}" data-wr-min="${m}">${m} minuti</button>`).join('')}
+        </div>
+        <div class="wr-start-row">
+          <button type="button" class="btn primary" data-wr="start">🌑 Inizia riposo vigile (${wrMins} min)</button>
+        </div>
+        <p class="hint">Allo scadere sentirai un breve suono dolce. Lo schermo resta oscurato e privo di distrazioni.</p>
+      </section>`;
+  };
+
+  const renderCyclicSigh = () => {
+    const leftSec = csActive ? Math.max(0, Math.ceil((csUntil - Date.now()) / 1000)) : csMins * 60;
+    return `
+      <section class="pz-card cs-card">
+        <h2>🫁 Sospiri ciclici (Cyclic Sighing)</h2>
+        <p class="hint">Protocollo validato da Balban et al. (<em>Cell Reports Medicine</em>, 2023): <b>doppia inspirazione nasale + espirazione lunga</b> abbassano rapidamente tensione e stanchezza emotiva, preparando al rientro.</p>
+        ${csDone ? `<div class="sd-win">✨ Respiro completato! <div class="inline" style="justify-content:center;margin-top:8px"><button type="button" class="btn primary" data-pz="unblock">🚀 Riprendi con 2 min</button><button type="button" class="btn ghost" data-pz="back">Torna agli appunti</button></div></div>` : ''}
+        ${!csActive ? `
+          <div class="inline wr-durs" role="group" aria-label="Durata respirazione">
+            ${[1, 2, 3, 5].map(m => `<button type="button" class="btn sm ${csMins === m ? 'primary' : 'ghost'}" data-cs-min="${m}">${m} min</button>`).join('')}
+          </div>` : ''}
+        <div class="cs-stage">
+          <div class="cs-orb" id="csOrb" style="--sc:0.55">
+            <span id="csOrbTxt">${csActive ? 'Inspira' : `${csMins}:00`}</span>
+          </div>
+          <p class="cs-label" id="csLbl">${csActive ? 'Inspira dal naso' : 'Premi Inizia e segui il cerchio'}</p>
+          <p class="hint cs-sub" id="csSub">${csActive ? 'Riempi i polmoni con calma' : '2,5s inspira · 1,2s micro-inspiro extra · 6s espira lentamente'}</p>
+          <p class="cs-meta" id="csMeta">${csActive ? `Tempo rimasto: ${fmtSec(leftSec)}` : ''}</p>
+        </div>
+        <div class="inline" style="justify-content:center">
+          ${csActive
+            ? '<button type="button" class="btn ghost" data-cs="stop">Ferma</button>'
+            : `<button type="button" class="btn primary" data-cs="start">🫁 Inizia (${csMins} min)</button>`}
+        </div>
+      </section>`;
+  };
+
+  const runSighLoop = () => {
+    if (!csActive) return;
+    const now = Date.now();
+    if (now >= csUntil) {
+      csActive = false;
+      csDone = true;
+      cancelAnimationFrame(csRaf);
+      csRaf = 0;
+      pauseSoftChime();
+      draw();
+      return;
+    }
+    const el = now - csStart;
+    const inCycle = el % CS_CYCLE;
+    const cycles = Math.floor(el / CS_CYCLE);
+    let ph = CS_PHASES[0], tInPh = inCycle;
+    if (inCycle < CS_PHASES[0].ms) {
+      ph = CS_PHASES[0]; tInPh = inCycle;
+    } else if (inCycle < CS_PHASES[0].ms + CS_PHASES[1].ms) {
+      ph = CS_PHASES[1]; tInPh = inCycle - CS_PHASES[0].ms;
+    } else {
+      ph = CS_PHASES[2]; tInPh = inCycle - CS_PHASES[0].ms - CS_PHASES[1].ms;
+    }
+    const f = Math.max(0, Math.min(1, tInPh / ph.ms));
+    const ease = x => x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+    let sc = 0.55;
+    if (ph.key === 'in1') sc = 0.55 + ease(f) * 0.31;
+    else if (ph.key === 'in2') sc = 0.86 + ease(f) * 0.14;
+    else sc = 1.0 - ease(f) * 0.45;
+    const orb = $('#csOrb', wrap);
+    if (orb) {
+      orb.style.setProperty('--sc', sc.toFixed(3));
+      orb.dataset.ph = ph.key;
+    }
+    const ot = $('#csOrbTxt', wrap); if (ot) ot.textContent = ph.key === 'in1' ? 'Inspira' : ph.key === 'in2' ? '+ Ancora' : 'Espira';
+    const lb = $('#csLbl', wrap); if (lb) lb.textContent = ph.label;
+    const sb = $('#csSub', wrap); if (sb) sb.textContent = ph.sub;
+    const mt = $('#csMeta', wrap); if (mt) mt.textContent = `Tempo rimasto: ${fmtSec(Math.ceil((csUntil - now) / 1000))} · ${cycles} ${cycles === 1 ? 'ciclo' : 'cicli'}`;
+    csRaf = requestAnimationFrame(runSighLoop);
+  };
+
+  const draw = () => {
+    const content = tab === 'nonogram' ? renderNonogram()
+      : tab === '2048' ? render2048()
+      : tab === 'sudoku' ? renderSudoku()
+      : tab === 'rest' ? renderWakingRest()
+      : renderCyclicSigh();
+    wrap.innerHTML = (wrActive ? '' : navBarHtml()) + content;
+    if (tab === 'breath' && csActive && !csRaf) csRaf = requestAnimationFrame(runSighLoop);
+  };
+
+  const sdPut = n => {
+    if (!sd || sd.done || sdSel < 0 || sd.puz[sdSel]) return;
+    if (sdNote && n) { if (!sd.cur[sdSel]) sd.notes[sdSel] ^= (1 << n); }
+    else {
+      sd.cur[sdSel] = n;
+      sd.notes[sdSel] = 0;
+      if (n && n !== sd.sol[sdSel]) sd.errors++;
+      if (n && n === sd.sol[sdSel]) {
+        const r = Math.floor(sdSel / 9), c = sdSel % 9;
+        for (let i = 0; i < 81; i++) { const rr = Math.floor(i / 9), cc = i % 9; if (rr === r || cc === c || (Math.floor(rr / 3) === Math.floor(r / 3) && Math.floor(cc / 3) === Math.floor(c / 3))) sd.notes[i] &= ~(1 << n); }
+      }
+      if (sd.cur.every((v, i) => v === sd.sol[i])) { sd.spent = sdElapsed(); sd.done = true; Sudoku.save(sd); draw(); return; }
+    }
+    sdPersist();
+    draw();
+  };
+
+  const do2048 = dir => {
+    const r = Mini2048.move(m2, dir);
+    if (!r.moved) return;
+    m2LastSpawn = r.spawned;
+    draw();
+  };
+
+  const applyNgCell = (idx, forceMark = false) => {
+    if (!ng || ng.done) return;
+    const cur = ng.cur[idx];
+    if (forceMark || ngTool === 'mark') ng.cur[idx] = cur === 2 ? 0 : 2;
+    else ng.cur[idx] = cur === 1 ? 0 : 1;
+    if (Nonogram.isSolved(ng)) {
+      ng.spent = ngElapsed();
+      ng.done = true;
+      Nonogram.save(ng);
+      pauseSoftChime();
+      draw();
+      return;
+    }
+    ngPersist();
+    draw();
+  };
+
+  draw();
+
+  // Swipe touch su Mini-2048
+  let m2Swipe = null;
+  wrap.addEventListener('pointerdown', e => {
+    if (tab !== '2048' || !e.target.closest('#m2Board')) return;
+    m2Swipe = { x: e.clientX, y: e.clientY };
+  });
+  wrap.addEventListener('pointerup', e => {
+    if (!m2Swipe || tab !== '2048') { m2Swipe = null; return; }
+    const dx = e.clientX - m2Swipe.x, dy = e.clientY - m2Swipe.y;
+    m2Swipe = null;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 26) return;
+    do2048(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up'));
+  });
+
+  // Tasto destro su Nonogram per mettere/togliere X
+  wrap.addEventListener('contextmenu', e => {
+    const nc = e.target.closest('[data-ng-c]');
+    if (!nc) return;
+    e.preventDefault();
+    applyNgCell(+nc.dataset.ngC, true);
+  });
+
+  wrap.addEventListener('click', async e => {
+    const tb = e.target.closest('[data-pz-tab]');
+    if (tb) {
+      sdPersist(); ngPersist();
+      if (wrActive) { wrActive = false; wrReleaseWake(); document.body.classList.remove('wr-dark-on'); }
+      if (csActive) { csActive = false; cancelAnimationFrame(csRaf); csRaf = 0; }
+      setTab(tb.dataset.pzTab);
+      if (tab === 'sudoku') sdSince = Date.now();
+      if (tab === 'nonogram') ngSince = Date.now();
+      draw();
+      return;
+    }
+    const pz = e.target.closest('[data-pz]')?.dataset.pz;
+    if (pz === 'back') { sdPersist(); ngPersist(); stopTimers(); history.length > 1 ? history.back() : go('#/notebooks'); return; }
+    if (pz === 'unblock') { sdPersist(); ngPersist(); stopTimers(); Unblock.open({ skipFriction: true }); return; }
+
+    // Nonogram
+    const nc = e.target.closest('[data-ng-c]');
+    if (nc) { applyNgCell(+nc.dataset.ngC, false); return; }
+    const ngt = e.target.closest('[data-ng-tool]');
+    if (ngt) { ngTool = ngt.dataset.ngTool; draw(); return; }
+    const ngn = e.target.closest('[data-ng-new]');
+    if (ngn) { ng = Nonogram.make(+ngn.dataset.ngNew); ngBase = 0; ngSince = Date.now(); Nonogram.save(ng); draw(); return; }
+    if (e.target.closest('[data-ng="clear"]')) { ng.cur.fill(0); ng.done = false; Nonogram.save(ng); draw(); return; }
+
+    // Mini-2048
+    const m2d = e.target.closest('[data-m2-dir]');
+    if (m2d) { do2048(m2d.dataset.m2Dir); return; }
+    const m2n = e.target.closest('[data-m2-new]');
+    if (m2n) { m2 = Mini2048.make(+m2n.dataset.m2New); m2LastSpawn = -1; Mini2048.save(m2); draw(); return; }
+    if (e.target.closest('[data-m2="keep"]')) { m2.keepGoing = true; Mini2048.save(m2); draw(); return; }
+
+    // Sudoku
+    const sc = e.target.closest('[data-sd]');
+    if (sc) { sdSel = +sc.dataset.sd; draw(); return; }
+    const sk = e.target.closest('[data-sdk]');
+    if (sk) { if (sk.dataset.sdk === 'notes') { sdNote = !sdNote; draw(); } else sdPut(+sk.dataset.sdk); return; }
+    const sn = e.target.closest('[data-sd-new]');
+    if (sn) { sd = Sudoku.make(sn.dataset.sdNew); sdBase = 0; sdSince = Date.now(); Sudoku.save(sd); sdSel = -1; draw(); return; }
+    if (e.target.closest('[data-sd-menu]')) { sd = null; Sudoku.save(null); draw(); return; }
+
+    // Riposo vigile
+    const wrm = e.target.closest('[data-wr-min]');
+    if (wrm) { wrMins = +wrm.dataset.wrMin; wrDone = false; draw(); return; }
+    const wra = e.target.closest('[data-wr]')?.dataset.wr;
+    if (wra === 'start') {
+      wrActive = true; wrDone = false; wrUntil = Date.now() + wrMins * 60000;
+      try { if (navigator.wakeLock) wrWake = await navigator.wakeLock.request('screen'); } catch { wrWake = null; }
+      draw();
+      return;
+    }
+    if (wra === 'stop') { wrActive = false; wrReleaseWake(); document.body.classList.remove('wr-dark-on'); draw(); return; }
+
+    // Sospiri ciclici
+    const csm = e.target.closest('[data-cs-min]');
+    if (csm) { csMins = +csm.dataset.csMin; csDone = false; draw(); return; }
+    const csa = e.target.closest('[data-cs]')?.dataset.cs;
+    if (csa === 'start') {
+      csActive = true; csDone = false; csStart = Date.now(); csUntil = csStart + csMins * 60000;
+      draw();
+      return;
+    }
+    if (csa === 'stop') { csActive = false; cancelAnimationFrame(csRaf); csRaf = 0; draw(); }
+  });
+
+  const onKey = e => {
+    if ($('#modalRoot').children.length || isTyping()) return;
+    if (tab === 'sudoku') {
+      if (/^[1-9]$/.test(e.key)) sdPut(+e.key);
+      else if (e.key === 'Backspace' || e.key === 'Delete' || e.key === '0') sdPut(0);
+      else if (e.key === 'n') { sdNote = !sdNote; draw(); }
+      else if (sdSel >= 0 && /^Arrow/.test(e.key)) { const d = { ArrowUp: -9, ArrowDown: 9, ArrowLeft: -1, ArrowRight: 1 }[e.key]; sdSel = Math.max(0, Math.min(80, sdSel + d)); draw(); e.preventDefault(); }
+    } else if (tab === '2048') {
+      const map = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', w: 'up', s: 'down', a: 'left', d: 'right' };
+      const dir = map[e.key] || map[e.key.toLowerCase()];
+      if (dir) { e.preventDefault(); do2048(dir); }
+    } else if (tab === 'nonogram' && e.key.toLowerCase() === 'x') {
+      ngTool = ngTool === 'fill' ? 'mark' : 'fill';
+      draw();
+    }
+  };
+  document.addEventListener('keydown', onKey);
+
+  const tick = setInterval(() => {
+    if (tab === 'sudoku' && sd && !sd.done) {
+      const t = $('#sdT', wrap); if (t) t.textContent = fmtMs(sdElapsed());
+    }
+    if (tab === 'nonogram' && ng && !ng.done) {
+      const t = $('#ngT', wrap); if (t) t.textContent = fmtMs(ngElapsed());
+    }
+    if (tab === 'rest' && wrActive) {
+      const left = Math.ceil((wrUntil - Date.now()) / 1000);
+      const t = $('#wrT', wrap);
+      if (t) t.textContent = fmtSec(left);
+      if (left <= 0) {
+        wrActive = false; wrDone = true; wrReleaseWake();
+        document.body.classList.remove('wr-dark-on');
+        pauseSoftChime();
+        draw();
+      }
+    }
+    const mins = Math.floor((Date.now() - pauseStartedAt) / 60000);
+    if (mins >= 5 && !warned5 && !wrActive && !csActive) {
+      warned5 = true;
+      toast('☕ Sono passati 5 minuti di pausa: quando vuoi, basta un micro-avvio da 2 minuti', '', { label: '🚀 Sblocca', fn: () => Unblock.open({ skipFriction: true }) });
+    }
+    if (mins >= 10 && !warned10 && !wrActive && !csActive) {
+      warned10 = true;
+      toast('☕ Sono passati 10 minuti di pausa: la partita resta salvata per la prossima', '', { label: '🚀 Riprendi 2 min', fn: () => Unblock.open({ skipFriction: true }) });
+    }
+  }, 1000);
+
+  addCleanup(() => {
+    clearInterval(tick);
+    document.removeEventListener('keydown', onKey);
+    sdPersist();
+    ngPersist();
+    stopTimers();
+  });
+}

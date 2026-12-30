@@ -10,14 +10,14 @@
    ripetizione dilazionata SM-2.
    ===================================================================== */
 
-const APP_VERSION = '5.43';
+const APP_VERSION = '5.44';
 /* v5.13: ogni file dice la sua versione (la riga in cima a ogni file e, per lo stile e la pagina,
    --nb-css-ver e <meta name="nb-ver">). Qui c’è quella che serve: se su GitHub resta un file
    vecchio, l’app se ne accorge e lo dice, invece di funzionare a metà. */
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.43';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['01-base.js'] = '5.44';
 const NB_FILE_WANT = {
-  '01-base.js': '5.43', '02-notebook.js': '5.43', '03-flashcard.js': '5.43', '04-pdf.js': '5.32', '05-clinica.js': '5.41',
-  '06-app.js': '5.43', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.39', '10-connessioni.js': '5.43', 'style.css': '5.43', 'index.html': '5.43'
+  '01-base.js': '5.44', '02-notebook.js': '5.43', '03-flashcard.js': '5.43', '04-pdf.js': '5.32', '05-clinica.js': '5.44',
+  '06-app.js': '5.44', '07-schemi.js': '5.13', '08-vie.js': '5.13', '09-cura.js': '5.44', '10-connessioni.js': '5.43', 'style.css': '5.44', 'index.html': '5.44'
 };
 const verNo = v => { const m = String(v || '').match(/(\d+)\.(\d+)/); return m ? +m[1] * 1000 + +m[2] : 0; };
 function fileVersions() {
@@ -3336,7 +3336,7 @@ async function createNotebookFlow() {
 /* ---------------------------------------------------------------------
    Router
    --------------------------------------------------------------------- */
-const MORE_KEYS = ['recenti', 'misto', 'scioltezza', 'suoni', 'pausa', 'doppioni', 'versioni', 'search', 'more', 'settings', 'links', 'guide', 'calendar', 'clinic', 'glossary', 'cases', 'incomplete', 'lab', 'semei', 'examq', 'micro', 'atlas', 'anat', 'pharma', 'diary', 'scores', 'viva', 'papers', 'graph', 'formato', 'ask', 'inbox', 'raccolta', 'pad', 'quiz'];
+const MORE_KEYS = ['recenti', 'misto', 'scioltezza', 'suoni', 'pausa', 'sblocca', 'doppioni', 'versioni', 'search', 'more', 'settings', 'links', 'guide', 'calendar', 'clinic', 'glossary', 'cases', 'incomplete', 'lab', 'semei', 'examq', 'micro', 'atlas', 'anat', 'pharma', 'diary', 'scores', 'viva', 'papers', 'graph', 'formato', 'ask', 'inbox', 'raccolta', 'pad', 'quiz'];
 function route() {
   cleanups.forEach(fn => { try { fn(); } catch { /* ignora */ } });
   cleanups = [];
@@ -3406,6 +3406,7 @@ function route() {
     case 'ask': return viewAsk(p1);
     case 'inbox': return viewInbox();
     case 'cinque': location.replace('#/notebooks'); setTimeout(() => Micro.open(), 0); return;
+    case 'sblocca': location.replace('#/notebooks'); setTimeout(() => { if (typeof Unblock !== 'undefined') Unblock.open(); }, 0); return;
     case 'focus': location.replace('#/notebooks'); setTimeout(() => Focus.start(Resume.target()?.sec?.id || ''), 0); return;
     case 'papers': return viewPapers(p1, p2);
     case 'raccolta': return viewClips(p1, p2);
@@ -3416,7 +3417,7 @@ function route() {
     case 'doppioni': return viewDuplicates(p1 || '');
     case 'versioni': return viewVersions(p1 || '');
     case 'suoni': return viewSounds();
-    case 'pausa': return viewPause();
+    case 'pausa': return viewPause(p1);
     case 'split': {
       const prev = Nav.from() && !/^#\/split(?:\/|$)/.test(Nav.from()) ? Nav.from() : '#/notebooks';
       location.replace(prev);
@@ -5964,6 +5965,7 @@ const ICONS = {
   scioltezza: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></svg>',
   suoni: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></svg>',
   pausa: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9h11v5a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5z"/><path d="M16 10h1.5a2.5 2.5 0 0 1 0 5H16"/><path d="M9 3c-.8 1 .8 2 0 3M12.5 3c-.8 1 .8 2 0 3"/></svg>',
+  sblocca: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>',
   doppioni: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="11" height="13" rx="2"/><path d="M8 8h3M8 11h3"/><circle cx="16.5" cy="15.5" r="3.5"/><path d="m19 18 2.5 2.5"/></svg>',
   graph: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="7" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8.3 7.1l7.4-.2M7.3 8.2l3.6 7.6M16.8 9.2l-3.6 6.6"/></svg>',
   ask: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/><path d="M10 9.5a2 2 0 1 1 2.8 1.8c-.5.3-.8.7-.8 1.2M12 14.5v.01"/></svg>',
@@ -7426,7 +7428,7 @@ const Nav = {
     const p = String(h || '').replace(/^#\/?/, '').split('/');
     if (p[0] === 'sec') { const s = secById(p[1]); return s ? `Torna a “${s.title}”` : 'Indietro'; }
     if (p[0] === 'nb') { const n = nbById(p[1]); const g = n && p[2] ? groupsOf(n).find(x => x.id === p[2]) : null; return g ? `Torna a ${g.name}` : n ? `Torna a ${n.name}` : 'Indietro'; }
-    const names = { recenti: 'Sezioni recenti', misto: 'Sessione mista', ascolta: 'Ascolto a occhi chiusi', vie: 'Vie nervose', presenta: 'Presentazione', scaletta: 'Scaletta', quiz: 'Allenamento', pad: 'Blocco note', scores: 'Score clinici', viva: 'Interrogazione', papers: 'Articoli', raccolta: 'Raccolta', micro: 'Microbiologia', pharma: 'Farmacologia', anat: 'Atlante di anatomia', atlas: 'Atlante diagnostico', diary: 'Diario di tirocinio', examq: 'Domande d’esame', semei: 'Semeiotica', lab: 'Medicina di laboratorio', cases: 'Casi clinici', incomplete: 'Da completare', review: 'Ripasso', search: 'Cerca', calendar: 'Calendario', clinic: 'Note cliniche', glossary: 'Glossario', cards: 'Flashcard', pdfs: 'PDF', pdf: 'PDF', notebooks: 'Notebook', tag: p[1] ? `#${p[1]}` : 'Tag', exam: 'Simulazione' };
+    const names = { pausa: 'Pausa', recenti: 'Sezioni recenti', misto: 'Sessione mista', ascolta: 'Ascolto a occhi chiusi', vie: 'Vie nervose', presenta: 'Presentazione', scaletta: 'Scaletta', quiz: 'Allenamento', pad: 'Blocco note', scores: 'Score clinici', viva: 'Interrogazione', papers: 'Articoli', raccolta: 'Raccolta', micro: 'Microbiologia', pharma: 'Farmacologia', anat: 'Atlante di anatomia', atlas: 'Atlante diagnostico', diary: 'Diario di tirocinio', examq: 'Domande d’esame', semei: 'Semeiotica', lab: 'Medicina di laboratorio', cases: 'Casi clinici', incomplete: 'Da completare', review: 'Ripasso', search: 'Cerca', calendar: 'Calendario', clinic: 'Note cliniche', glossary: 'Glossario', cards: 'Flashcard', pdfs: 'PDF', pdf: 'PDF', notebooks: 'Notebook', tag: p[1] ? `#${p[1]}` : 'Tag', exam: 'Simulazione' };
     return names[p[0]] ? `Torna a ${names[p[0]]}` : 'Indietro';
   },
   init() {

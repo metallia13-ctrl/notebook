@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.43';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['06-app.js'] = '5.44';
 /* StudyHub Notebook — 06-app.js
    L’app intorno: impostazioni, StudyHub, link, guida, aiuto e tutorial, pagina Altro, Affianca, blocco note, Riprendi, protezione dei dati, avvio.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -1289,7 +1289,8 @@ const MORE_ITEMS = [
   ['fs', 'Schermo intero', 'Nasconde le barre del tablet, in alto e in basso'],
   ['split', 'Affianca', 'Una sezione o un PDF di fianco, per confrontare due cose'],
   ['suoni', 'Suoni per studiare', 'Rumore marrone, rosa, bianco, pioggia, onde, ventilatore, o un video di YouTube, mentre studi'],
-  ['pausa', 'Pausa: Sudoku', 'Cinque minuti per staccare; il tempo qui non conta come studio'],
+  ['pausa', 'Pausa rigenerante', 'Sudoku, Nonogram, Mini-2048, Riposo vigile (3–5 min) e Sospiri ciclici; non conta come studio'],
+  ['sblocca', 'Sblocca lo studio (2 min)', 'Anti-doomscrolling: 10 s di stop, micro-avvio da 2 minuti e regole personali “Se… allora…”'],
   ['doppioni', 'Trova i doppioni', 'Sezioni doppie da unire (anche scritte con parole diverse) e frasi ripetute dentro le sezioni'],
   ['search', 'Cerca ovunque', 'Appunti, flashcard, testo dei PDF, glossario, note cliniche'],
   ['studyhub', 'StudyHub', 'Il tuo planner, aperto qui accanto senza lasciare il Notebook'],
@@ -1438,7 +1439,7 @@ function initEmbed() {
     toParent({ nbEmbed: 'state', hash: location.hash || '#/notebooks', kind: info.kind, title: info.title });
   };
   // Solo le azioni di shell esterna (StudyHub, Affianca, Schermo intero) non si annidano dentro il pannello
-  const OUTER_ONLY = new Set(['split', 'studyhub', 'fs', 'focus', 'resume', 'cinque']);
+  const OUTER_ONLY = new Set(['split', 'studyhub', 'fs', 'focus', 'resume', 'cinque', 'sblocca']);
   document.addEventListener('click', e => {
     const a = e.target.closest('a[href^="#/"]');
     if (!a) return;
@@ -1866,6 +1867,10 @@ const DataGuard = {
 
 /* ---------- Novità dopo ogni aggiornamento ---------- */
 const CHANGES = [
+  { v: "5.44", title: "Hub ☕ Pausa rigenerante (Nonogram, Mini-2048, Riposo vigile, Sospiri ciclici) + 🚀 Sblocca lo studio (anti-doomscrolling)", html: `      <ul>
+        <li><strong>☕ Pausa rigenerante (5 modalità basate su evidenze)</strong>: accanto al <em>Sudoku</em> trovi <strong>🟦 Nonogram (5×5 e 7×7)</strong> e <strong>🔢 Mini-2048 a chiusura netta (256 / 512 / 1024)</strong> — micro-giochi visuo-spaziali brevi per una spinta motivazionale senza interferenza verbale — più <strong>🌑 Riposo vigile (3–5 min)</strong> per favorire il consolidamento mnestico e <strong>🫁 Sospiri ciclici</strong> (doppia inspirazione + espirazione lunga) per resettare la tensione. Avviso morbido a 5 e 10 minuti con rientro diretto allo studio.</li>
+        <li><strong>🚀 Sblocca lo studio (2 min)</strong>: accessibile dalla Home, dal menu e a fine pausa, combina 3 strategie replicate in letteratura contro blocco iniziale e doomscrolling: <em>Frizione “Stop Scroll” da 10 secondi</em>, <em>Micro-avvio da 2 minuti</em> pescato dai tuoi appunti reali (con timer Focus da 2 min e libertà di fermarti o continuare) e <em>Regole personali “Se… allora…”</em> sincronizzate su Google Drive.</li>
+      </ul>` },
   { v: "5.43", title: "Afferenze & Efferenze in Allenamento (IN/OUT, Coppie inverse) collegate ai Ripassi", html: `      <ul>
         <li><strong>⇄ Nuovo modulo Afferenze &amp; Efferenze</strong> (in <em>Allenamento</em> e <em>Altro</em>): scheda visiva a 3 colonne (<code>← IN · Struttura · OUT →</code>) con fascio, segno (<code>+</code>/<code>−</code>/<code>±</code>), neurotrasmettitore e ruolo funzionale.</li>
         <li><strong>Tre allenamenti anti-inversione</strong>: <em>Smistamento IN/OUT</em> con distrattori plausibili (e fasci nascosti fino alla risposta), <em>Richiamo a memoria</em> a colonne vuote con SRS e <em>Coppie inverse (“Chi proietta a chi?”)</em> focalizzato sulle coppie che inverti più spesso.</li>
@@ -3825,11 +3830,11 @@ const NavPins = {
 /* ---------- v4.14: Voci attivabili/disattivabili e Tema rapido nella barra laterale ---------- */
 const NavVis = {
   GROUPS: [
-    ['Strumenti', [['recenti', 'Recenti'], ['search', 'Cerca fonti'], ['quiz', 'Allenamento'], ['studyhub', 'StudyHub'], ['pad', 'Blocco note'], ['split', 'Affianca'], ['doppioni', 'Trova doppioni'], ['suoni', 'Suoni'], ['pausa', 'Pausa'], ['calendar', 'Calendario']]],
+    ['Strumenti', [['recenti', 'Recenti'], ['search', 'Cerca fonti'], ['quiz', 'Allenamento'], ['studyhub', 'StudyHub'], ['pad', 'Blocco note'], ['split', 'Affianca'], ['doppioni', 'Trova doppioni'], ['suoni', 'Suoni'], ['pausa', 'Pausa'], ['sblocca', 'Sblocca (2 min)'], ['calendar', 'Calendario']]],
     ['Clinica', [['clinic', 'Note cliniche'], ['examq', 'Domande d’esame'], ['cases', 'Casi clinici'], ['lab', 'Laboratorio'], ['semei', 'Semeiotica'], ['papers', 'Articoli'], ['raccolta', 'Raccolta'], ['viva', 'Interrogazione'], ['scores', 'Score clinici'], ['micro', 'Microbiologia'], ['pharma', 'Farmacologia'], ['anat', 'Atlante di anatomia'], ['atlas', 'Atlante diagnostico'], ['diary', 'Diario di tirocinio']]],
     ['Altro', [['glossary', 'Glossario'], ['incomplete', 'Da completare'], ['links', 'Link utili'], ['guide', 'Guida']]]
   ],
-  ESSENTIAL: new Set(['recenti', 'search', 'quiz', 'studyhub', 'pad', 'split', 'calendar', 'examq', 'viva', 'incomplete']),
+  ESSENTIAL: new Set(['recenti', 'search', 'quiz', 'studyhub', 'pad', 'split', 'pausa', 'sblocca', 'calendar', 'examq', 'viva', 'incomplete']),
   hiddenSet() { return new Set(Array.isArray(S().navHidden) ? S().navHidden : []); },
   setHidden(key, hide) {
     const set = this.hiddenSet();
@@ -9949,131 +9954,4 @@ async function viewSounds() {
   });
   $('#ambMin').addEventListener('change', e => { Ambient.setPrefs({ min: +e.target.value }); if (Ambient.kind) Ambient.armTimer(); });
 }
-
-/* =====================================================================
-   v4.91: ☕ Pausa — Sudoku (il tempo qui non conta come studio)
-   ===================================================================== */
-const Sudoku = {
-  KEY: 'nb-sudoku',
-  load() { try { return JSON.parse(localStorage.getItem(this.KEY) || 'null'); } catch { return null; } },
-  save(g) { try { localStorage.setItem(this.KEY, JSON.stringify(g)); } catch { /* niente */ } },
-  solve(b, count = false, limit = 2) {
-    let found = 0;
-    const g = b.slice();
-    const ok = (i, v) => {
-      const r = Math.floor(i / 9), c = i % 9, br = r - r % 3, bc = c - c % 3;
-      for (let k = 0; k < 9; k++) if (g[r * 9 + k] === v || g[k * 9 + c] === v || g[(br + Math.floor(k / 3)) * 9 + bc + k % 3] === v) return false;
-      return true;
-    };
-    const rec = () => {
-      let best = -1, bestOpts = null;
-      for (let i = 0; i < 81; i++) if (!g[i]) {
-        const opts = []; for (let v = 1; v <= 9; v++) if (ok(i, v)) opts.push(v);
-        if (!opts.length) return false;
-        if (!bestOpts || opts.length < bestOpts.length) { best = i; bestOpts = opts; if (opts.length === 1) break; }
-      }
-      if (best < 0) { found++; return !count || found >= limit; }
-      const opts = count ? bestOpts : bestOpts.sort(() => Math.random() - 0.5);
-      for (const v of opts) { g[best] = v; if (rec()) return true; }
-      g[best] = 0;
-      return false;
-    };
-    const r = rec();
-    return count ? found : (r ? g : null);
-  },
-  make(level) {
-    const full = this.solve(Array(81).fill(0));
-    const puz = full.slice();
-    const target = { easy: 38, mid: 31, hard: 26 }[level] || 32;
-    const order = [...Array(81).keys()].sort(() => Math.random() - 0.5);
-    let filled = 81;
-    for (const i of order) {
-      if (filled <= target) break;
-      const keep = puz[i]; puz[i] = 0;
-      if (this.solve(puz, true, 2) !== 1) puz[i] = keep; else filled--;
-    }
-    return { level, puz, sol: full, cur: puz.slice(), notes: Array(81).fill(0), t0: Date.now(), spent: 0, errors: 0, done: false };
-  }
-};
-function viewPause() {
-  let g = Sudoku.load();
-  let sel = -1, noteMode = false, tick = 0;
-  const LV = { easy: 'Facile', mid: 'Medio', hard: 'Difficile' };
-  const startedAt = Date.now();
-  let base = g ? g.spent || 0 : 0, since = Date.now();
-  const elapsed = () => (g && g.done ? g.spent : base + (Date.now() - since));
-  const fmt = ms => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
-  const persist = () => { if (g) { const x = { ...g, spent: elapsed() }; Sudoku.save(x); } };
-  const draw = () => {
-    if (!g) {
-      $('#view').innerHTML = `<header class="page-head"><div><h1>☕ Pausa</h1><p class="lede">Cinque minuti per staccare: un Sudoku e poi si torna a studiare. Il tempo passato qui <b>non conta</b> come studio nelle statistiche.</p></div></header>
-        <div class="sd-new">${Object.entries(LV).map(([k, l]) => `<button type="button" class="btn ${k === 'mid' ? 'primary' : ''}" data-sd-new="${k}">${l}</button>`).join('')}</div>`;
-      return;
-    }
-    const conflicts = new Set();
-    g.cur.forEach((v, i) => { if (v && v !== g.sol[i]) conflicts.add(i); });
-    const sv = sel >= 0 ? g.cur[sel] : 0;
-    const peers = i => { if (sel < 0) return false; const r = Math.floor(i / 9), c = i % 9, sr = Math.floor(sel / 9), scc = sel % 9; return r === sr || c === scc || (Math.floor(r / 3) === Math.floor(sr / 3) && Math.floor(c / 3) === Math.floor(scc / 3)); };
-    const counts = Array(10).fill(0); g.cur.forEach((v, i) => { if (v && v === g.sol[i]) counts[v]++; });
-    $('#view').innerHTML = `
-      <header class="page-head sd-head"><div><h1>☕ Pausa</h1><p class="lede">Sudoku ${LV[g.level]} · <span id="sdT">${fmt(elapsed())}</span> · ${g.errors} ${g.errors === 1 ? 'errore' : 'errori'}. Il tempo qui non conta come studio.</p></div></header>
-      ${g.done ? `<div class="sd-win">🎉 Risolto in ${fmt(g.spent)}! <button type="button" class="btn primary" data-sd-back>Torna a studiare</button> <button type="button" class="btn" data-sd-new="${g.level}">Un altro</button></div>` : ''}
-      <div class="sd-grid" role="grid" aria-label="Sudoku">${g.cur.map((v, i) => {
-        const fixed = !!g.puz[i];
-        const cls = ['sd-c', fixed ? 'fx' : '', i === sel ? 'sel' : '', peers(i) && i !== sel ? 'peer' : '', v && sv && v === sv ? 'same' : '', conflicts.has(i) ? 'bad' : '', i % 3 === 2 && i % 9 !== 8 ? 'br' : '', Math.floor(i / 9) % 3 === 2 && i < 72 ? 'bb' : ''].filter(Boolean).join(' ');
-        const notes = !v && g.notes[i] ? `<span class="sd-notes">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<i>${g.notes[i] & (1 << n) ? n : ''}</i>`).join('')}</span>` : '';
-        return `<button type="button" class="${cls}" data-sd="${i}" aria-label="Riga ${Math.floor(i / 9) + 1}, colonna ${i % 9 + 1}${v ? `: ${v}` : ''}">${v || ''}${notes}</button>`;
-      }).join('')}</div>
-      <div class="sd-pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button type="button" class="sd-k ${counts[n] >= 9 ? 'full' : ''}" data-sdk="${n}">${n}</button>`).join('')}
-        <button type="button" class="sd-k sd-k2 ${noteMode ? 'on' : ''}" data-sdk="notes" aria-pressed="${noteMode}">✎ Note</button>
-        <button type="button" class="sd-k sd-k2" data-sdk="0">⌫</button>
-      </div>
-      <div class="sd-foot"><button type="button" class="btn ghost" data-sd-menu>Nuova partita</button><button type="button" class="btn ghost" data-sd-back>Torna a studiare</button></div>`;
-  };
-  const put = n => {
-    if (!g || g.done || sel < 0 || g.puz[sel]) return;
-    if (noteMode && n) { if (!g.cur[sel]) g.notes[sel] ^= (1 << n); }
-    else {
-      g.cur[sel] = n;
-      g.notes[sel] = 0;
-      if (n && n !== g.sol[sel]) g.errors++;
-      if (n && n === g.sol[sel]) {
-        // toglie quel numero dalle note della riga, colonna e quadrato
-        const r = Math.floor(sel / 9), c = sel % 9;
-        for (let i = 0; i < 81; i++) { const rr = Math.floor(i / 9), cc = i % 9; if (rr === r || cc === c || (Math.floor(rr / 3) === Math.floor(r / 3) && Math.floor(cc / 3) === Math.floor(c / 3))) g.notes[i] &= ~(1 << n); }
-      }
-      if (g.cur.every((v, i) => v === g.sol[i])) { g.spent = elapsed(); g.done = true; Sudoku.save(g); draw(); return; }
-    }
-    persist();
-    draw();
-  };
-  setView('<div></div>');
-  draw();
-  const v = $('#view');
-  v.onclick = e => {
-    const c = e.target.closest('[data-sd]');
-    if (c) { sel = +c.dataset.sd; draw(); return; }
-    const k = e.target.closest('[data-sdk]');
-    if (k) { if (k.dataset.sdk === 'notes') { noteMode = !noteMode; draw(); } else put(+k.dataset.sdk); return; }
-    const nw = e.target.closest('[data-sd-new]');
-    if (nw) { g = Sudoku.make(nw.dataset.sdNew); base = 0; since = Date.now(); Sudoku.save(g); sel = -1; draw(); return; }
-    if (e.target.closest('[data-sd-menu]')) { g = null; Sudoku.save(null); draw(); return; }
-    if (e.target.closest('[data-sd-back]')) { persist(); history.length > 1 ? history.back() : go('#/notebooks'); }
-  };
-  const onKey = e => {
-    if (!location.hash.startsWith('#/pausa')) { document.removeEventListener('keydown', onKey); return; }
-    if (/^[1-9]$/.test(e.key)) put(+e.key);
-    else if (e.key === 'Backspace' || e.key === 'Delete' || e.key === '0') put(0);
-    else if (e.key === 'n') { noteMode = !noteMode; draw(); }
-    else if (sel >= 0 && /^Arrow/.test(e.key)) { const d = { ArrowUp: -9, ArrowDown: 9, ArrowLeft: -1, ArrowRight: 1 }[e.key]; sel = Math.max(0, Math.min(80, sel + d)); draw(); e.preventDefault(); }
-  };
-  document.addEventListener('keydown', onKey);
-  // l’orologio della pausa; uscendo si salva la partita
-  tick = setInterval(() => {
-    if (!location.hash.startsWith('#/pausa')) { clearInterval(tick); persist(); return; }
-    const t = $('#sdT'); if (t && g && !g.done) t.textContent = fmt(elapsed());
-    const m = Math.floor((Date.now() - startedAt) / 60000);
-    if (m === 10 && !viewPause.warned) { viewPause.warned = true; toast('☕ Sono passati 10 minuti di pausa: la partita resta salvata per la prossima'); }
-  }, 1000);
-  viewPause.warned = false;
-}
+/* v5.44: Sudoku e Hub ☕ Pausa spostati e ampliati in 09-cura.js */

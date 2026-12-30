@@ -1,5 +1,5 @@
 'use strict';
-(self.NB_FILE_VER = self.NB_FILE_VER || {})['05-clinica.js'] = '5.41';
+(self.NB_FILE_VER = self.NB_FILE_VER || {})['05-clinica.js'] = '5.44';
 /* StudyHub Notebook — 05-clinica.js
    Materie cliniche: glossario e note cliniche, diagnosi differenziale, sezioni speciali (microbiologia, atlanti, farmacologia, diario), score, domande d’esame, semeiotica, laboratorio, casi clinici.
    I moduli si caricano in ordine (vedi index.html) e condividono le stesse variabili globali. */
@@ -12574,11 +12574,12 @@ const Focus = {
     document.title = s.phase === 'work' ? `${time} · ${s.goal}` : 'Notebook';
     document.body.classList.toggle('focus-on', s.phase === 'work');
   },
-  // v4.72: “Solo 5 minuti”: un timer corto su una cosa piccola; alla fine puoi davvero fermarti
-  startMicro(goal, href) {
+  // v4.72 + v5.44: “Solo 5 minuti” e “Sblocca (2 minuti)”: timer corto su una micro-azione; alla fine puoi davvero fermarti
+  startMicro(goal, href, mins = 5) {
+    const dur = Math.max(1, Math.min(30, Math.round(+mins || 5)));
     if (this.st) { toast('C’è già una sessione in corso: la trovi in alto'); if (href) go(href); return; }
     const now = Date.now();
-    this.st = { secId: '', title: '', goal, href: href || '', micro: true, work: 5, brk: 0, phase: 'work', until: now + 5 * 60000, started: now, worked: 0, blocks: 0, paused: 0 };
+    this.st = { secId: '', title: '', goal, href: href || '', micro: true, work: dur, brk: 0, phase: 'work', until: now + dur * 60000, started: now, worked: 0, blocks: 0, paused: 0 };
     this.save();
     this.resume();
     if (href) go(href);
@@ -12587,17 +12588,25 @@ const Focus = {
     const show = () => {
       if (!this.st || this.st.phase !== 'ready') return;
       if ($('#modalRoot').children.length) { setTimeout(show, 2500); return; }
+      const dur = Math.max(1, Math.round(this.st.work || 5));
       const sh = openSheet(`
-        <h2>5 minuti fatti ✓</h2>
-        <p class="sheet-sub">Ti sei messa a studiare, ed era la parte difficile. Puoi fermarti qui: conta anche questo.</p>
-        <div class="modal-actions"><button class="btn ghost" type="button" data-fm="more">Altri 5 minuti</button><button class="btn primary" type="button" data-fm="end">Basta così</button></div>`, { label: 'Cinque minuti fatti' });
+        <h2>${dur} ${dur === 1 ? 'minuto fatto' : 'minuti fatti'} ✓</h2>
+        <p class="sheet-sub">Hai superato l’attrito iniziale, ed era la parte più difficile. Ora puoi fermarti senza sensi di colpa — oppure sfruttare lo slancio.</p>
+        <div class="modal-actions">
+          <button class="btn ghost" type="button" data-fm="more5">＋5 minuti</button>
+          <button class="btn ghost" type="button" data-fm="more15">＋15 minuti</button>
+          <button class="btn primary" type="button" data-fm="end">Basta così ✓</button>
+        </div>`, { label: 'Micro-sessione completata' });
       sh.el.addEventListener('click', e => {
         const b = e.target.closest('[data-fm]');
         if (!b) return;
         sh.close(null);
         const s = this.st;
         if (!s) return;
-        if (b.dataset.fm === 'more') { s.phase = 'work'; s.until = Date.now() + 5 * 60000; this.save(); this.tick(); return; }
+        if (b.dataset.fm === 'more5' || b.dataset.fm === 'more15') {
+          const add = b.dataset.fm === 'more15' ? 15 : 5;
+          s.phase = 'work'; s.work = add; s.until = Date.now() + add * 60000; this.save(); this.tick(); return;
+        }
         const mins = Math.max(1, Math.round(s.worked / 60000));
         try { const log = JSON.parse(localStorage.getItem(this.LOG) || '[]'); log.push({ d: todayStr(), m: mins, goal: s.goal, sec: '', ok: 'si', micro: 1 }); localStorage.setItem(this.LOG, JSON.stringify(log.slice(-200))); } catch { /* niente */ }
         this.st = null; this.save();
@@ -12623,8 +12632,8 @@ const Focus = {
       <h2>Pausa: ${s.brk} minuti</h2>
       <p class="sheet-sub">${s.blocks === 1 ? 'Primo blocco fatto.' : `${s.blocks} blocchi fatti.`} Alzati, bevi, guarda lontano. Quando finisce te lo dico io.</p>
       ${CardReminder.learningDue().some(c => c.srs.due <= Date.now()) ? '<p class="hint">Hai flashcard tornate: puoi farle adesso, durante la pausa.</p>' : ''}
-      <div class="modal-actions"><button class="btn ghost" type="button" data-fb="end">Basta per oggi</button><button class="btn primary" type="button" data-fb="ok">Va bene</button></div>`, { label: 'Pausa' });
-    sh.el.addEventListener('click', e => { const b = e.target.closest('[data-fb]'); if (!b) return; sh.close(null); if (b.dataset.fb === 'end') this.finish(); else CardReminder.check(); });
+      <div class="modal-actions"><button class="btn ghost" type="button" data-fb="end">Basta per oggi</button><button class="btn" type="button" data-fb="pausa">☕ Apri Pausa</button><button class="btn primary" type="button" data-fb="ok">Va bene</button></div>`, { label: 'Pausa' });
+    sh.el.addEventListener('click', e => { const b = e.target.closest('[data-fb]'); if (!b) return; sh.close(null); if (b.dataset.fb === 'end') this.finish(); else if (b.dataset.fb === 'pausa') go('#/pausa'); else CardReminder.check(); });
   },
   readySheet() {
     const s = this.st;
